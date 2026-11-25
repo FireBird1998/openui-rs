@@ -55,3 +55,37 @@ fn native_export_maps_invalid_json_and_explicit_limits() {
         ));
     }
 }
+
+#[test]
+fn native_export_writes_outcomes_at_the_value_size_ceiling() {
+    // Object coercion expands the text past the response JSON's byte length.
+    let content = r#""content":[{"type":"text","text":[{},{},{},{},{},{},{}]}]"#;
+    let projected = format!("\"{}[object Object]\"", "[object Object],".repeat(6));
+    for (field, response) in [
+        ("value", format!("{{{content}}}")),
+        ("error", format!(r#"{{"isError":true,{content}}}"#)),
+    ] {
+        let ceiling = projected.len() as u64;
+        assert_eq!(
+            extract_mcp_tool_result(
+                response.clone(),
+                ParseLimits {
+                    result_size: Some(ceiling),
+                    ..ParseLimits::default()
+                },
+            )
+            .unwrap(),
+            format!(r#"{{"{field}":{projected}}}"#)
+        );
+        assert!(matches!(
+            extract_mcp_tool_result(
+                response,
+                ParseLimits {
+                    result_size: Some(ceiling - 1),
+                    ..ParseLimits::default()
+                },
+            ),
+            Err(OpenUiError::LimitExceeded { .. })
+        ));
+    }
+}

@@ -55,7 +55,10 @@ The MCP result helper is compared against lang-core's `extractToolResult` in
 result JSON, raw `McpToolError.toolErrorText` and the class and failing
 operation of JavaScript `TypeError`s from malformed response shapes.
 The Rust test also observes top-level negative zero and infinity before JSON
-projection.
+projection. Upstream returns joined text as a string when parsing it as JSON
+fails. The helper refuses with a depth-limit error as soon as that parse
+crosses the depth limit, even when the remaining text would make the JSON
+invalid.
 
 <!-- runtime-counts -->
 Runtime trees: 1190 total, 1178 matching, 0 pending, 12 divergences.

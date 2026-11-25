@@ -16,7 +16,13 @@ reports as `mcp-error` (a `tool-error` is a call that failed). The text is a
 would throw a JavaScript TypeError, and a limit refusal raise `InvalidJson`,
 `Evaluation`, and `LimitExceeded`, respectively. The helper applies
 `resultSize` (fixed result ceiling), `work`, and `depth` before producing
-the outcome. See the Rust runtime's `extract_mcp_tool_result` for details.
+the outcome. `peakMemory` is an expression-evaluation limit. The helper's
+byte ceiling bounds JSON size, and parsing can allocate more than that ceiling.
+
+The helper projects infinity to `null` and negative zero to `0` in JSON.
+To preserve those values in a live program, pass the original MCP response
+JSON text in the `mcpResponseJson` field of a `completeToolCall` outcome. The
+session extracts and delivers the value inside Rust.
 
 A component library comes from the JSON Schema upstream's
 `library.toJSONSchema()` prints, or from a library definition in plain-data

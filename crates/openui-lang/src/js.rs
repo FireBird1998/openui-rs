@@ -14,10 +14,6 @@ use std::fmt::Write as _;
 
 use crate::progress::Progress;
 
-#[path = "host_json.rs"]
-mod host_json;
-pub use host_json::write_host_json;
-
 /// Stands in for the lone surrogate U+D800; U+D801 is the next code point, and so on.
 const LONE_SURROGATE_BASE: u32 = 0x10_F800;
 
@@ -311,7 +307,7 @@ pub(crate) fn array_index(key: &str) -> Option<u32> {
 
 /// Positions of `keys` in JavaScript property order: array indices ascending,
 /// then the other keys in insertion order.
-fn js_property_order<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<usize> {
+pub(crate) fn js_property_order<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut order: Vec<(Option<u32>, usize)> =
         keys.enumerate().map(|(i, k)| (array_index(k), i)).collect();
     if order.iter().any(|(index, _)| index.is_some()) {
@@ -427,6 +423,11 @@ impl<V> JsObject<V> {
     /// The own property `key`.
     pub fn get(&self, key: &str) -> Option<&V> {
         self.entries.get(key)
+    }
+
+    /// The own property at an insertion-order index.
+    pub(crate) fn entry_at(&self, index: usize) -> Option<(&String, &V)> {
+        self.entries.get_index(index)
     }
 
     /// The own property `key`, to change.

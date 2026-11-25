@@ -1,6 +1,6 @@
 //! Stack-constant JSON projection for host data.
 
-use super::{js_property_order, write_json_number, write_json_string};
+use crate::js::{js_property_order, write_json_number, write_json_string};
 use crate::{JsObject, Value, json_number_len, json_string_len};
 
 /// Measure a host JSON value under a byte ceiling, optionally appending its
@@ -75,7 +75,7 @@ impl<'a> Frame<'a> {
     fn object(fields: &'a JsObject<Value>, writing: bool) -> Self {
         let order = if writing {
             FieldOrder::JavaScript(
-                js_property_order(fields.entries.keys().map(String::as_str)).into_iter(),
+                js_property_order(fields.iter_unordered().map(|(key, _)| key.as_str())).into_iter(),
             )
         } else {
             FieldOrder::Insertion(0..fields.len())
@@ -101,7 +101,7 @@ impl<'a> Frame<'a> {
                 let Some((index, position)) = indices.next() else {
                     return Some(None);
                 };
-                let (key, value) = fields.entries.get_index(position)?;
+                let (key, value) = fields.entry_at(position)?;
                 if index != 0 {
                     output.token(",")?;
                 }

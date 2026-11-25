@@ -127,7 +127,32 @@ error the tool reported (the Rust helper's `ToolReported` outcome, the query
 manager's `mcp-error`), not a failed call (`tool-error`). Malformed JSON,
 JavaScript TypeErrors, and limit refusals throw `InvalidJson`, `Evaluation`,
 and `LimitExceeded`, respectively. The helper uses the result-size ceiling,
-work and depth from the supplied `ParseLimits`.
+work and depth from the supplied `ParseLimits`. `peakMemory` applies to
+expression evaluation. Parsing the response can allocate more memory than
+the JSON byte ceiling.
+
+When the MCP client gives you a response object, pass `JSON.stringify`
+output. It escapes lone surrogates before the string crosses into WebAssembly,
+where a raw lone surrogate would become U+FFFD. Run this example from the
+repository root after building the package.
+
+```javascript
+const { extractMcpToolResult, ParseLimits } = require('./target/wasm-pkg/node/openui_wasm.js');
+const response = { content: [{ type: 'text', text: '\ud800' }] };
+const limits = new ParseLimits();
+try {
+  const outcome = extractMcpToolResult(JSON.stringify(response), limits);
+  console.log(outcome); // {"value":"\ud800"}
+} finally {
+  limits.free();
+}
+```
+
+The helper's JSON outcome projects infinity to `null` and negative zero to
+`0`. To preserve those values in a live program, use the original response
+JSON text as the `mcpResponseJson` field of a manual `completeToolCall`
+outcome. If you stringify a JavaScript response object, `JSON.stringify`
+already projects those numeric values in the object.
 
 `new ParseLimits()` has optional bigint properties programSize, resultSize,
 resultFloor, amplification, resultCeiling, depth, work, peakMemory; defaults are undefined.

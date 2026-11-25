@@ -488,6 +488,11 @@ argument) is the same operation.
 | `failed` | Call failure message |
 | `mcpResponseJson` | Raw MCP response JSON text. Extracts the result inside Rust and preserves JavaScript numbers and lone surrogates through delivery. |
 
+Use `mcpResponseJson` with the original response JSON when a live program
+needs to distinguish infinity from `null` or negative zero from `0`. The
+standalone helper's JSON outcome projects infinity to `null` and negative
+zero to `0`.
+
 After any operation, call `takeQueryUpdate()` to receive the wanted calls
 and redraw flag. Writes, action runs, and completions can all use the same
 driver loop. A query completion dispatches its remembered run first, then

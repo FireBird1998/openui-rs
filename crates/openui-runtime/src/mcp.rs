@@ -51,7 +51,9 @@ impl std::error::Error for McpResponseError {}
 /// bytes read and the joined text built. Each open JSON object or array counts
 /// toward the depth limit, including in content ignored by the extractor and
 /// in JSON parsed from text. The returned data or error text additionally has
-/// to fit as JSON under the same byte bounds.
+/// to fit as JSON under the same byte bounds. [`Limits::peak_memory`] applies
+/// to expression evaluation. The result-size ceiling here bounds JSON bytes,
+/// and parsing can allocate more than that ceiling.
 pub fn extract_mcp_tool_result(
     response_json: &str,
     limits: Limits,

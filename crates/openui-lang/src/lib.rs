@@ -405,6 +405,7 @@ mod enrich;
 mod evaluate;
 mod expr;
 mod free;
+mod host_json;
 mod js;
 mod lexer;
 mod library;
@@ -450,6 +451,7 @@ pub use evaluate::{
 };
 pub use expr::{parse_expression, parse_expression_with_limits};
 pub use free::free_json;
+pub use host_json::write_host_json;
 pub use js::{
     JsObject, JsonError, parse_json, parse_json_value, parse_json_with_limits, stringify_json,
 };
@@ -501,7 +503,7 @@ static TEST_ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(t
 /// Allocation-free JSON number sizing for embedders preparing input allowances.
 pub use js::{
     json_number_len, json_string_len, normalize_surrogate_pairs, number_to_string,
-    utf16_unit_string, utf16_units, write_host_json,
+    utf16_unit_string, utf16_units,
 };
 
 /// JSON values used for runtime schema configuration, without a second dependency.

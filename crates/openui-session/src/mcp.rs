@@ -15,11 +15,11 @@ pub fn extract_mcp_tool_result(response_json: &str, limits: Limits) -> Result<St
         McpToolOutcome::ToolReported { message } => (r#"{"error":"#, Value::Str(message)),
     };
     let mut json = prefix.to_owned();
-    openui_lang::write_host_json(&value, limits.result_size(), Some(&mut json)).ok_or_else(
-        || OpenUiError::LimitExceeded {
-            reason: "tool outcome JSON size limit exceeded".into(),
-        },
-    )?;
+    // Extraction already measured this value's JSON under the same or a
+    // tighter ceiling. The writer counts only the value, leaving the envelope
+    // out of the limit.
+    openui_lang::write_host_json(&value, limits.result_size(), Some(&mut json))
+        .expect("the MCP extractor admitted the outcome's JSON value");
     json.push('}');
     Ok(json)
 }

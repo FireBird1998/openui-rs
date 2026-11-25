@@ -664,6 +664,8 @@ pub struct ParseLimits {
 /// `error` (the text of an error the tool reported). Throws InvalidJson,
 /// Evaluation or LimitExceeded on refusal. A free function, like the native
 /// binding's and like the other stateless helpers: it needs no session.
+/// Pass `JSON.stringify(response)` for an object so lone surrogates cross
+/// the binding as JSON escapes.
 #[wasm_bindgen(js_name = extractMcpToolResult)]
 pub fn extract_mcp_tool_result(
     response_json: &str,

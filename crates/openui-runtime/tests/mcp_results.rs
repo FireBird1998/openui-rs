@@ -110,12 +110,21 @@ fn response_depth_includes_unused_fields() {
 }
 
 #[test]
-fn depth_refusal_in_text_is_not_a_plain_text_fallback() {
+fn inner_text_depth_is_checked_before_plain_text_fallback() {
     let input = r#"{"content":[{"type":"text","text":"[[[[0]]]]"}]}"#;
     assert!(extract_mcp_tool_result(input, LIMITS.with_depth(5)).is_ok());
     assert_limit(extract_mcp_tool_result(input, LIMITS.with_depth(3)), true);
-    let input = r#"{"content":[{"type":"text","text":"not [[[[0]]]]"}]}"#;
-    assert!(extract_mcp_tool_result(input, LIMITS.with_depth(3)).is_ok());
+    let malformed = r#"{"content":[{"type":"text","text":"[[[[!"}]}"#;
+    assert_limit(
+        extract_mcp_tool_result(malformed, LIMITS.with_depth(3)),
+        true,
+    );
+    assert_eq!(
+        extract_mcp_tool_result(malformed, LIMITS.with_depth(4)).unwrap(),
+        McpToolOutcome::Result(Value::Str("[[[[!".into()))
+    );
+    let plain = r#"{"content":[{"type":"text","text":"not [[[[0]]]]"}]}"#;
+    assert!(extract_mcp_tool_result(plain, LIMITS.with_depth(3)).is_ok());
 }
 
 #[test]
