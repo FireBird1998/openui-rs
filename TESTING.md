@@ -2601,18 +2601,23 @@ invocation's share of the skips) must skip, naming that. On GitHub Actions no
 test may skip, and elsewhere no other test may. The probe also prints whether
 the session's screen is locked, for the log only.
 For OpenUINative the gate runs one `swift test` per test target, each filtered
-to its target: `OpenUINativeTests` in parallel, then `OpenUIIntelligentUITests`
-with `--no-parallel` (`NATIVE_RUNS` in the script). Each invocation has its
-own event stream, and the gate audits it against its own target's slice of
-the inventory, so a declared test that one invocation misses, or that runs in
-both, fails the gate. A test target the package declares without an entry in
-`NATIVE_RUNS` fails it too. Each invocation must print one passing summary
-with its target's declared count, and every runner must exit zero. A bare
+to its target, plus one per suite that runs on its own, in this order (`NATIVE_RUNS`
+in the script): `OpenUINativeTests` in parallel with `--skip` for
+`MainThreadStallTests`, then `MainThreadStallTests` alone, filtered to that
+suite, with `--no-parallel`, then `OpenUIIntelligentUITests` with
+`--no-parallel`. Each invocation has its own event stream, and the gate audits
+it against its own slice of the inventory, so a declared test that one
+invocation misses, or that runs in two, fails the gate. A test target the
+package declares without an entry in `NATIVE_RUNS` fails it too, and so does a
+suite named there that declares no tests. Each invocation must print one
+passing summary with its slice's declared count, plus one passing zero-test
+summary for each test target its filter excludes, and every runner must exit
+zero. A bare
 `swift test` exit status alone is insufficient: an early runner exit can be
 zero. Counts are discovered each run, including top-level and parameterized
 tests (cases are not separate declared tests). The guard rejects filters and
 parallelism options from its callers; only it filters, internally. The whole
-package shares one 10-minute budget: discovery and both invocations together.
+package shares one 10-minute budget: discovery and all three invocations together.
 If it runs out, the gate names the invocation that was running and how long
 it had run.
 `scripts/check-viewer.sh` applies it to OpenUINative, the viewer and the chat app,
@@ -2693,6 +2698,12 @@ the prepare takes that long is being measured separately.
 (`appendedRawResponses`), the 3-minute `.timeLimit` it had since #246: it
 re-enters the main actor for each of about a hundred pieces. There is no
 runner sample of its body time yet; set it from runner logs.
+`MainThreadStallTests.largeToolResultDelivery` uses 180 s
+(`mainThreadStall`) for an exit-test child with its own 160 s deadline: the
+measurement took about 56 s in-process alone and 63.4 s in the full gate on
+a development Mac.
+That is provisional and says nothing about the runner; set it from the body
+times the test prints.
 Call `NativeTestWatchdog.waitingFor("…")` immediately before a
 potentially blocking operation. Helpers can pair `beginWaiting`
 and `finishedWaiting` to restore the caller's label on return. Labels do
@@ -3791,6 +3802,31 @@ tests and the chart image tests run headlessly. `ChartScaleTests` draws a
 `drawsSparseScatterFromAdmittedToolResult` to rerun the 8 MiB input and report
 wall time and peak RSS. The full run stays under the 60 s watchdog (36.5 s on
 a development Mac).
+`MainThreadStallTests.largeToolResultDelivery` (OpenUINativeTests) runs in
+its own process: an exit-test child delivers the same 8 MiB scatter on every
+run to a live program with no view, under a 2 ms main-queue heartbeat, then
+makes one edit that re-evaluates the root. The child's main thread stops for
+about 26 s twice, so the shared test process's main thread, which queued
+`@MainActor` tests wait for, is never the one blocked. The parent prints the
+child's `Main-thread stall child: delivery <ms> ms (n ticks), interaction
+<ms> ms (n ticks), body <duration>`, the longest gap between heartbeat ticks
+in each window. That is a tracked number for #256, not a bound: the child
+asserts with `#require`, so its exit status carries it, only that the result
+arrived whole and unlimited and that each window holds at least 10 ticks.
+The parent runs its own 2 ms main-queue heartbeat while it waits and prints
+`Main-thread stall parent: longest main-queue gap <ms> ms (n ticks) while the
+child ran, body <duration>`; that is printed, not asserted.
+The Swift gate runs the suite on its own, in its own `swift test` invocation
+after the parallel `OpenUINativeTests` one, which skips it. While the child
+runs, Swift Testing's exit test reads the child's back channel, standard
+output and standard error with blocking reads on three Swift concurrency
+threads. GitHub's macOS runner has 3 cores, so that is its whole pool: in the
+parallel run no other test could start. The viewer job of #256 failed that
+way: the watchdog stopped
+`AToolProviderDriver.aMutationInFlightWhenQueriesPauseIsReportedOnceAsTheActionsFailure`
+at 60 s, still waiting for the test body. Its backtraces of all 127 threads
+showed the main thread idle, every core and runtime worker thread idle, and
+no pool thread other than those three reads.
 
 ### Pie and donut drawing (#180)
 

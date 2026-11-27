@@ -3,8 +3,8 @@
 
 Usage: python3 scripts/check-swift-tests.py PACKAGE [SwiftPM build options...]
 Expected tests are discovered with `swift test list` on every invocation.
-OpenUINative runs as one `swift test` per test target (see NATIVE_RUNS);
-other packages run in one.
+OpenUINative runs as one `swift test` per test target, plus one per suite that
+runs on its own (see NATIVE_RUNS); other packages run in one.
 """
 import collections
 from contextlib import nullcontext
@@ -133,12 +133,21 @@ MainActor.assumeIsolated {
 # target. OpenUIIntelligentUITests runs serially: its suites share one main
 # actor, so in parallel a test's reported time is mostly queueing behind other
 # tests (runs 46073653498 and 46073658039: parallel 111.8 s with bodies up to
-# 52.8 s, serial 128.7 s with none over 11.2 s). Every test target the package
-# declares must be listed here; the audit proves each declared test ran
-# exactly once, in its own target's invocation.
+# 52.8 s, serial 128.7 s with none over 11.2 s).
+# An entry naming a suite runs only that suite, and its target's whole-target
+# entry skips it. MainThreadStallTests runs alone: its exit test reads the
+# child's back channel, standard output and standard error with blocking
+# reads on three Swift concurrency threads for as long as the child runs.
+# GitHub's runner has 3 cores, so its pool has 3 threads, and in the parallel
+# run no other test could start (the watchdog's backtraces of all 127
+# threads, viewer job of #256: main thread idle, every core thread idle, the
+# only pool threads those three reads). Every test target the package declares
+# must be listed here; the audit proves each declared test ran exactly once,
+# in its own invocation.
 NATIVE_RUNS = (
-    ("OpenUINativeTests", ()),
-    ("OpenUIIntelligentUITests", ("--no-parallel",)),
+    ("OpenUINativeTests", None, ()),
+    ("OpenUINativeTests", "MainThreadStallTests", ("--no-parallel",)),
+    ("OpenUIIntelligentUITests", None, ("--no-parallel",)),
 )
 DISCOVERY_TIMEOUT = 15 * 60
 DISPLAY_PROBE_TIMEOUT = 30
@@ -368,25 +377,44 @@ def test_target(test):
     return test.split(".", 1)[0]
 
 
-def test_runs(package, tests):
-    """Split the inventory into invocations: a list of (target, options, tests).
+def test_suite(test):
+    return test.split(".", 1)[1].split("/", 1)[0]
 
-    Every declared test lands in exactly one invocation. target is None for a
-    package that runs in one unfiltered invocation.
+
+def suite_pattern(target, suite):
+    # Swift Testing matches --filter and --skip against the test ID,
+    # "Target.Suite/test()", so this selects every test in the suite.
+    return re.escape(f"{target}.{suite}") + "/"
+
+
+def test_runs(package, tests):
+    """Split the inventory into invocations: a list of (name, options, tests).
+
+    Every declared test lands in exactly one invocation. name is the target,
+    or "Target.Suite" for a suite that runs on its own, and None for a package
+    that runs in one unfiltered invocation.
     """
     if Path(package).resolve() != NATIVE_PACKAGE:
         return [(None, (), tests)]
-    planned = [target for target, _ in NATIVE_RUNS]
+    planned = [target for target, _, _ in NATIVE_RUNS]
     unplanned = sorted({test_target(test) for test in tests} - set(planned))
     if unplanned:
         raise IncompleteRun(f"no invocation runs the test targets {unplanned}; add them to NATIVE_RUNS")
+    alone = collections.defaultdict(list)
+    for target, suite, _ in NATIVE_RUNS:
+        if suite is not None:
+            alone[target].append(suite)
     runs = []
-    for target, options in NATIVE_RUNS:
-        subset = [test for test in tests if test_target(test) == target]
+    for target, suite, options in NATIVE_RUNS:
+        if suite is None:
+            subset = [test for test in tests if test_target(test) == target and test_suite(test) not in alone[target]]
+            skips = [option for other in alone[target] for option in ("--skip", suite_pattern(target, other))]
+            runs.append((target, ("--filter", re.escape(target) + r"\.", *skips, *options), subset))
+        else:
+            subset = [test for test in tests if test_target(test) == target and test_suite(test) == suite]
+            runs.append((f"{target}.{suite}", ("--filter", suite_pattern(target, suite), *options), subset))
         if not subset:
-            raise IncompleteRun(f"{target} declares no tests")
-        # Swift Testing matches --filter against the test ID, "Target.Suite/test()".
-        runs.append((target, ("--filter", re.escape(target) + r"\.", *options), subset))
+            raise IncompleteRun(f"{runs[-1][0]} declares no tests; update NATIVE_RUNS")
     if collections.Counter(test for _, _, subset in runs for test in subset) != collections.Counter(tests):
         raise IncompleteRun("the invocations do not cover each declared test exactly once")
     return runs
@@ -600,6 +628,9 @@ def run_gate(package, command, token_check, running=None):
     with tempfile.TemporaryDirectory(prefix="swift-test-gate-") as directory:
         # Every invocation runs, even after an earlier one fails, so one log
         # shows each target's result. The gate deadline bounds them together.
+        # A filtered invocation still starts every test target; each one its
+        # filter selects nothing from writes a zero-test summary (see audit).
+        targets = {test_target(test) for test in tests}
         for index, (target, run_options, subset) in enumerate(runs):
             label = package if target is None else f"{package} {target}"
             if target is not None:
@@ -622,7 +653,8 @@ def run_gate(package, command, token_check, running=None):
                 run_skips = {name: reason for name, reason in run_skips.items() if name not in optional}
                 with event_path.open(encoding="utf-8") as events:
                     outcomes.append((target, status, audit(subset, events, run_skips, token_check,
-                                                                 0 if target is None else len(runs) - 1,
+                                                                 0 if target is None else
+                                                                 len(targets - {test_target(t) for t in subset}),
                                                                  optional, display)))
             except (OSError, UnicodeError, json.JSONDecodeError) as error:
                 report(f"Swift test gate: INCOMPLETE: could not read Swift Testing events for {label}: {error} "
