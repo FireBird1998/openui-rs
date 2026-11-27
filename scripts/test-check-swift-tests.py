@@ -22,6 +22,19 @@ TWO_TARGETS = f"{ONE}\n{TWO}\n{THREE}\n"
 NATIVE_PACKAGE = SCRIPT.resolve().parents[1] / "swift/OpenUINative"
 NATIVE = "OpenUINativeTests"
 INTELLIGENT_UI = "OpenUIIntelligentUITests"
+# The suite the gate runs on its own, and the run's name in the gate's output.
+STALL_RUN = f"{NATIVE}.MainThreadStallTests"
+STALL_NAME = "largeToolResultDelivery()"
+STALL = f"{STALL_RUN}/{STALL_NAME}"
+# A test ID each native invocation selects, by run name.
+PROBES = {NATIVE: f"{NATIVE}.Suite/x()", STALL_RUN: STALL, INTELLIGENT_UI: f"{INTELLIGENT_UI}.Suite/x()"}
+
+
+def selected_by(argv, key):
+    """Whether a `swift test` invocation's --filter and --skip select key."""
+    skips = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--skip"]
+    return (re.search(argv[argv.index("--filter") + 1], key) is not None
+            and not any(re.search(skip, key) for skip in skips))
 # Shared by the fake `swift` commands. Like SwiftPM (run 46083290042,
 # reproduced with Xcode 27.2), a --filter run reports only the matching tests
 # and its target's summary, and each filtered-out target still writes a
@@ -37,17 +50,32 @@ import json, re
 with Path(__file__).with_name('invocations.jsonl').open('a') as invocations:
     invocations.write(json.dumps(sys.argv[1:]) + '\\n')
 
+def selects(key):
+    # Like Swift Testing: a test runs when --filter matches its ID and no
+    # --skip does.
+    if '--filter' not in sys.argv:
+        return True
+    skips = [sys.argv[i + 1] for i, arg in enumerate(sys.argv) if arg == '--skip']
+    return (re.search(sys.argv[sys.argv.index('--filter') + 1], key) is not None
+            and not any(re.search(skip, key) for skip in skips))
+
 def run_log(log, also, mode=None):
     mode = mode or {}
     if '--filter' not in sys.argv:
         return log
-    filter_ = sys.argv[sys.argv.index('--filter') + 1]
-    pattern = re.compile(filter_)
+    payloads = [json.loads(line)['payload'] for line in log.splitlines()]
+    tests = {payload['testID'].rsplit('/', 1)[0] for payload in payloads if 'testID' in payload}
     kept = []
-    for line in log.splitlines(keepends=True):
-        payload = json.loads(line)['payload']
+    for line, payload in zip(log.splitlines(keepends=True), payloads):
         if payload['kind'] == 'runEnded' and 'target' in payload:
-            if pattern.search(payload['target'] + '.'):
+            target = payload['target']
+            own = [test for test in tests if test.startswith(target + '.')]
+            ran = [test for test in own if selects(test)]
+            if ran:
+                # A filter that selects only part of the target reports the
+                # tests it ran.
+                if len(ran) != len(own) or not selects(target + '.'):
+                    line = re.sub(r'with [0-9]+ tests', f"with {len(ran)} tests", line)
                 if 'count' in mode:
                     line = re.sub(r'with [0-9]+ tests', f"with {mode['count']} tests", line)
                 if 'result' in mode:
@@ -59,9 +87,9 @@ def run_log(log, also, mode=None):
                 kept += [json.dumps(empty) + '\\n'] * mode.get('empty', 1)
             continue
         key = payload['testID'] if 'testID' in payload else payload.get('target', '') + '.'
-        if pattern.search(key):
+        if selects(key):
             kept.append(line)
-    kept += [extra for target, extra in also.items() if pattern.search(target + '.')]
+    kept += [extra for target, extra in also.items() if selects(target + '.')]
     return ''.join(kept)
 """
 RUN_WITH_SHORT_DEADLINE = """
@@ -173,7 +201,13 @@ def summary(count, result="passed", target=None):
 def native_target(name):
     # Mirrors the package: the menu tests are in OpenUINativeTests, the frame
     # and reduced-motion tests in OpenUIIntelligentUITests.
-    return NATIVE if name in SwiftTestGate.MENU_TESTS or name == "ordinary()" else INTELLIGENT_UI
+    return NATIVE if name in SwiftTestGate.MENU_TESTS or name in ("ordinary()", STALL_NAME) else INTELLIGENT_UI
+
+
+def native_ids(names):
+    """Test IDs for names: each in its own suite, the stall test in its own."""
+    return [STALL if name == STALL_NAME else f"{native_target(name)}.Suite{i}/{name}"
+            for i, name in enumerate(names)]
 
 
 def target_summaries(tests, result="passed"):
@@ -259,7 +293,7 @@ sys.exit(gate([root]))
             packages = {}
             for package in ("swift/OpenUINative", "tools/viewer", "tools/chat"):
                 if package == "swift/OpenUINative":
-                    tests = [f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS]
+                    tests = [f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS] + [STALL]
                     summaries = target_summaries(tests)
                 else:
                     tests = [f"Example.Suite/{name}" for name in ("one()", "two()")]
@@ -305,7 +339,7 @@ sys.exit(gate([root]))
     def test_viewer_gate_passes_only_when_every_package_finishes(self):
         result = self.run_viewer_gate("no-package")
         self.assertEqual(result.returncode, 0, result.stderr)
-        native_count = len(self.NATIVE_TESTS)
+        native_count = len(self.NATIVE_TESTS) + 1  # and the stall test
         self.assertIn(f"complete {native_count}/{native_count}", result.stdout)
         self.assertEqual(result.stdout.count("complete 2/2"), 2)
 
@@ -423,9 +457,8 @@ sys.exit(gate([root]))
                              # status, summary result or sleep.
                              "mode = {}\n"
                              "if '--filter' in sys.argv:\n"
-                             "    pattern = re.compile(sys.argv[sys.argv.index('--filter') + 1])\n"
                              f"    mode = next((m for t, m in {per_target or {}!r}.items()"
-                             " if pattern.search(t + '.')), {})\n"
+                             " if selects(t + '.')), {})\n"
                              f"run = run_log({log!r}, {also!r}, mode)\n"
                              "Path(sys.argv[sys.argv.index('--event-stream-output-path') + 1]).write_text(run)\n"
                              f"if {hang!r}: time.sleep(8)\n"
@@ -490,14 +523,17 @@ sys.exit(gate([root]))
     ASLEEP = "display asleep, no frames"
     REFUSED = "AppKit refused to minimise a window in this process (unbundled test host)"
 
-    def menu_run(self, skips, reasons=None, names=None, drop=(), cancels=(), **options):
+    def menu_run(self, skips, reasons=None, names=None, drop=(), cancels=(), stall=True, **options):
         """cancels are tests cancelled as they start, as RequiresDisplayFrames
-        cancels one when the display fell asleep after the run was planned."""
+        cancels one when the display fell asleep after the run was planned.
+        stall adds the stall test, which the gate runs on its own."""
         if names is None:
             names = (*self.NATIVE_TESTS, "ordinary()")
+        if stall:
+            names = (*names, STALL_NAME)
         if reasons is None:
             reasons = {}
-        tests = [f"{native_target(name)}.Suite{i}/{name}" for i, name in enumerate(names)]
+        tests = native_ids(names)
         ids = dict(zip(names, tests))
         records = finished(*(test for name, test in zip(names, tests) if name not in skips + drop + cancels))
         for name in skips:
@@ -510,14 +546,14 @@ sys.exit(gate([root]))
                              package=NATIVE_PACKAGE, **options)
 
     def native_test_runs(self, result):
-        """The gate's test invocations, by the target their filter selects."""
+        """The gate's test invocations, in order, by the run (a target, or
+        the stall suite) whose tests their filter and skips select."""
         runs = {}
         for argv in result.invocations:
             if "--event-stream-output-path" not in argv:
                 continue
             self.assertIn("--filter", argv)
-            pattern = argv[argv.index("--filter") + 1]
-            selected = [target for target in (NATIVE, INTELLIGENT_UI) if re.search(pattern, f"{target}.Suite/x()")]
+            selected = [run for run, probe in PROBES.items() if selected_by(argv, probe)]
             self.assertEqual(len(selected), 1, argv)
             self.assertNotIn(selected[0], runs)
             runs[selected[0]] = argv
@@ -527,7 +563,7 @@ sys.exit(gate([root]))
         result = self.menu_run(())
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.native_test_runs(result)
-        self.assertEqual(sorted(runs), sorted([NATIVE, INTELLIGENT_UI]))
+        self.assertEqual(list(runs), [NATIVE, STALL_RUN, INTELLIGENT_UI])
         self.assertIn("--no-parallel", runs[INTELLIGENT_UI])
         self.assertIn(f"{INTELLIGENT_UI}: ", result.stdout)
         # Discovery lists the whole package, unfiltered.
@@ -539,18 +575,58 @@ sys.exit(gate([root]))
         result = self.menu_run(())
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.native_test_runs(result)
-        self.assertEqual(sorted(runs), sorted([NATIVE, INTELLIGENT_UI]))
+        self.assertEqual(list(runs), [NATIVE, STALL_RUN, INTELLIGENT_UI])
         self.assertNotIn("--no-parallel", runs[NATIVE])
         self.assertNotIn("--parallel", runs[NATIVE])
 
+    def test_the_main_thread_stall_suite_runs_alone_after_the_parallel_native_run(self):
+        # Its exit test holds three Swift concurrency threads in blocking
+        # reads while the child runs; on GitHub's 3-core runner that was the
+        # whole pool and starved the parallel run's other tests (#256).
+        result = self.menu_run(())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.native_test_runs(result)
+        self.assertEqual(list(runs), [NATIVE, STALL_RUN, INTELLIGENT_UI])
+        # The parallel run skips the suite and nothing else of its target.
+        self.assertIn("--skip", runs[NATIVE])
+        self.assertFalse(selected_by(runs[NATIVE], STALL))
+        self.assertFalse(selected_by(runs[NATIVE], f"{STALL_RUN}/another()"))
+        for test in (f"{NATIVE}.Suite0/ordinary()", f"{STALL_RUN}Too/ordinary()", f"{NATIVE}.Main/ordinary()"):
+            self.assertTrue(selected_by(runs[NATIVE], test), test)
+        # Its own invocation selects only the suite, one test at a time.
+        self.assertIn("--no-parallel", runs[STALL_RUN])
+        self.assertNotIn("--skip", runs[STALL_RUN])
+        self.assertTrue(selected_by(runs[STALL_RUN], f"{STALL_RUN}/another()"))
+        for test in (f"{NATIVE}.Suite0/ordinary()", f"{STALL_RUN}Too/ordinary()", PROBES[INTELLIGENT_UI]):
+            self.assertFalse(selected_by(runs[STALL_RUN], test), test)
+        self.assertIn(f"{NATIVE_PACKAGE} {STALL_RUN}: 1 tests, --filter ", result.stdout)
+        count = len(self.NATIVE_TESTS) + 2
+        self.assertIn(f"complete {count}/{count}; summary passed; runner exit 0\n", result.stdout)
+
+    def test_the_stall_suite_must_be_declared(self):
+        # Renaming or removing it would otherwise put a stall measurement
+        # back into the parallel run unnoticed.
+        result = self.menu_run((), stall=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{STALL_RUN} declares no tests; update NATIVE_RUNS", result.stderr)
+        self.assertEqual([argv for argv in result.invocations if "--event-stream-output-path" in argv], [])
+
+    def test_a_stall_test_the_parallel_run_also_runs_fails(self):
+        # As when a skip stops matching the suite: the test then runs, and
+        # finishes, in the parallel invocation too.
+        result = self.menu_run((), also={NATIVE: finished(STALL)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"INCOMPLETE: {NATIVE}: finished", result.stderr)
+        self.assertIn(f"unexpected=['{STALL}']", result.stderr)
+
     def test_one_failing_invocation_fails_the_gate_whichever_it_is(self):
-        # The other invocation passes, so a gate that kept only one
+        # The other invocations pass, so a gate that kept only one
         # invocation's exit status, summary or completeness would pass.
         modes = {"exit": {"status": 1}, "summary": {"result": "failed"}, "timeout": {"sleep": 5}}
-        for target in (NATIVE, INTELLIGENT_UI):
+        for target in (NATIVE, STALL_RUN, INTELLIGENT_UI):
             for kind, mode in modes.items():
                 with self.subTest(target=target, failure=kind):
-                    result = self.menu_run((), per_target={target: mode},
+                    result = self.menu_run((), per_target={PROBES[target]: mode},
                                            overrides={"RUN_TIMEOUT": 1.5})
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     if kind == "timeout":
@@ -562,26 +638,31 @@ sys.exit(gate([root]))
                         status = 1 if kind == "exit" else 0
                         verdict = "failed" if kind == "summary" else "passed"
                         self.assertIn(f"({target}: summary {verdict}, runner exit {status})", line)
-                        other = INTELLIGENT_UI if target == NATIVE else NATIVE
-                        self.assertNotIn(f"{other}: summary", line)
+                        for other in {NATIVE, STALL_RUN, INTELLIGENT_UI} - {target}:
+                            self.assertNotIn(f"({other}: summary", line)
+                            self.assertNotIn(f"; {other}: summary", line)
 
     def test_filtered_runs_set_aside_one_zero_test_summary_per_other_target(self):
         # The real shape: each filtered invocation's event stream has its own
         # target's summary plus a passing zero-test summary from the other.
+        # The stall suite's run reports its target's summary with its one test.
         result = self.menu_run(())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("summary passed; runner exit 0\n", result.stdout)
-        for target in (NATIVE, INTELLIGENT_UI):
-            count = sum(native_target(name) == target for name in (*self.NATIVE_TESTS, "ordinary()"))
+        for target in (NATIVE, STALL_RUN, INTELLIGENT_UI):
+            count = (1 if target == STALL_RUN else
+                     sum(native_target(name) == target for name in (*self.NATIVE_TESTS, "ordinary()")))
             for mode, message in [
                 ({"empty": 0}, "expected 1 passing zero-test summaries from filtered-out test targets, found 0"),
                 ({"empty": 2}, "expected 1 passing zero-test summaries from filtered-out test targets, found 2"),
                 ({"empty_result": "failed"}, "found 0"),
-                ({"count": count - 1}, f"summary reports {count - 1}/{count} declared tests"),
+                ({"count": count - 1}, f"summary reports {count - 1}/{count} declared tests" if count > 1
+                 else "found 2"),
+                ({"count": count + 1}, f"summary reports {count + 1}/{count} declared tests"),
                 ({"count": 0}, "found 2"),
             ]:
                 with self.subTest(target=target, mode=mode):
-                    result = self.menu_run((), per_target={target: mode})
+                    result = self.menu_run((), per_target={PROBES[target]: mode})
                     self.assertEqual(result.returncode, 1, result.stdout)
                     self.assertIn(f"INCOMPLETE: {target}: ", result.stderr)
                     self.assertIn(message, result.stderr)
@@ -594,8 +675,8 @@ sys.exit(gate([root]))
                                         rf"\S+ {INTELLIGENT_UI} for [0-9]+s \(2.5s shared by the whole package\)")
 
     def test_a_test_missing_from_either_invocation_fails(self):
-        for name in ("ordinary()", self.REDUCED_MOTION_TESTS[0]):
-            target = native_target(name)
+        for name in ("ordinary()", STALL_NAME, self.REDUCED_MOTION_TESTS[0]):
+            target = STALL_RUN if name == STALL_NAME else native_target(name)
             with self.subTest(target=target):
                 result = self.menu_run((), drop=(name,))
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -604,10 +685,11 @@ sys.exit(gate([root]))
 
     def test_a_test_in_both_invocations_fails(self):
         names = (*self.NATIVE_TESTS, "ordinary()")
-        for name, invocation in (("ordinary()", INTELLIGENT_UI), (self.REDUCED_MOTION_TESTS[0], NATIVE)):
+        for name, invocation in (("ordinary()", INTELLIGENT_UI), ("ordinary()", STALL_RUN),
+                                 (self.REDUCED_MOTION_TESTS[0], NATIVE)):
             test = f"{native_target(name)}.Suite{names.index(name)}/{name}"
             with self.subTest(test=test, also_in=invocation):
-                result = self.menu_run((), also={invocation: finished(test)})
+                result = self.menu_run((), also={PROBES[invocation]: finished(test)})
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"INCOMPLETE: {invocation}: finished", result.stderr)
                 self.assertIn(f"unexpected=['{test}']", result.stderr)
@@ -616,19 +698,24 @@ sys.exit(gate([root]))
         result = self.menu_run((), names=(*self.NATIVE_TESTS, "ordinary()"))
         self.assertEqual(result.returncode, 0, result.stderr)
         inventory = "\n".join([f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS]
-                              + ["OpenUINewTests.Suite/added()"])
+                              + [STALL, "OpenUINewTests.Suite/added()"])
         result = self.run_gate([], inventory=inventory, package=NATIVE_PACKAGE)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no invocation runs the test targets ['OpenUINewTests']", result.stderr)
         self.assertEqual([argv for argv in result.invocations if "list" not in argv], [])
 
     def test_a_target_listed_twice_in_native_runs_fails(self):
+        tests = [f"{NATIVE}.Suite/one()", STALL, f"{INTELLIGENT_UI}.Suite/two()"]
         gate = runpy.run_path(str(SCRIPT))
-        tests = [f"{NATIVE}.Suite/one()", f"{INTELLIGENT_UI}.Suite/two()"]
-        self.assertEqual([run[2] for run in gate["test_runs"](NATIVE_PACKAGE, tests)], [tests[:1], tests[1:]])
-        gate["test_runs"].__globals__["NATIVE_RUNS"] += ((INTELLIGENT_UI, ()),)
-        with self.assertRaisesRegex(gate["IncompleteRun"], "exactly once"):
-            gate["test_runs"](NATIVE_PACKAGE, tests)
+        runs = gate["test_runs"](NATIVE_PACKAGE, tests)
+        self.assertEqual([(name, subset) for name, _, subset in runs],
+                         [(NATIVE, tests[:1]), (STALL_RUN, tests[1:2]), (INTELLIGENT_UI, tests[2:])])
+        for extra in [(INTELLIGENT_UI, None, ()), (NATIVE, "MainThreadStallTests", ())]:
+            with self.subTest(extra=extra):
+                gate = runpy.run_path(str(SCRIPT))
+                gate["test_runs"].__globals__["NATIVE_RUNS"] += (extra,)
+                with self.assertRaisesRegex(gate["IncompleteRun"], "exactly once"):
+                    gate["test_runs"](NATIVE_PACKAGE, tests)
 
     def test_callers_cannot_filter_or_change_parallelism(self):
         for options in (["--filter", "x"], ["--skip=x"], ["--no-parallel"], ["--parallel"], ["--num-workers", "1"]):
@@ -679,7 +766,7 @@ sys.exit(gate([root]))
         result = self.menu_run(self.MINIMISE_TESTS, minimises=False, reasons=refused)
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.native_test_runs(result)
-        self.assertEqual(set(runs), {NATIVE, INTELLIGENT_UI})
+        self.assertEqual(set(runs), {NATIVE, STALL_RUN, INTELLIGENT_UI})
         self.assertIn("--no-parallel", runs[INTELLIGENT_UI])
         # The skip's event comes only through that target's filtered stream, so
         # an Intelligent UI invocation that ran the test instead fails the gate.
@@ -822,8 +909,8 @@ sys.exit(gate([root]))
         every other native test finishing."""
         real = {test.rsplit("/", 1)[0] for _, test, _, _ in REAL_CANCELS}
         real_names = {test.rsplit("/", 1)[-1]: test for test in real}
-        names = [name for name in (*self.NATIVE_TESTS, "ordinary()") if name not in real_names]
-        tests = [f"{native_target(name)}.Suite{i}/{name}" for i, name in enumerate(names)] + sorted(real)
+        names = [name for name in (*self.NATIVE_TESTS, "ordinary()", STALL_NAME) if name not in real_names]
+        tests = native_ids(names) + sorted(real)
         records = finished(*tests[:len(names)]) + real_cancel_records(reword) + list(extra)
         return self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
                              package=NATIVE_PACKAGE, **options)
@@ -864,8 +951,8 @@ sys.exit(gate([root]))
 
     def test_a_cancel_with_no_reason_fails(self):
         name = "codeCopyWritesToTheSystemPasteboard()"
-        names = (*self.NATIVE_TESTS, "ordinary()")
-        tests = [f"{native_target(n)}.Suite{i}/{n}" for i, n in enumerate(names)]
+        names = (*self.NATIVE_TESTS, "ordinary()", STALL_NAME)
+        tests = native_ids(names)
         test = next(t for t in tests if t.endswith("/" + name))
         # Test.cancel() with no comment.
         bare = [event("testCancelled", test), event("testEnded", test, f"Test {name} was cancelled after 0.001 seconds.")]
