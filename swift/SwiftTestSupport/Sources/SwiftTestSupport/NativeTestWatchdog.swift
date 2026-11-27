@@ -87,6 +87,19 @@ public struct NativeTestWatchdog: SuiteTrait, TestTrait, TestScoping {
         /// logs.
         public static let appendedRawResponses = Limit(seconds: 180)
 
+        /// `MainThreadStallTests.largeToolResultDelivery` delivers an 8 MiB
+        /// tool result (1,398,080 rows) and then re-evaluates the root over
+        /// it once (#256), all in an exit-test child that has its own 160 s
+        /// deadline; the parent case only waits for the child. In a debug
+        /// build on a development Mac the measurement took about 56 s
+        /// (delivery stall 26.3 s, edit stall 25.8 s) in-process alone and
+        /// 63.4 s inside the full Swift gate, over 60 s, and the parent's
+        /// body took 56.7 s with the child. 180 s is provisional, about 3×
+        /// those local samples, and says nothing about GitHub's runner: the
+        /// test prints the child's and the parent's body time on every run,
+        /// so set it from runner logs.
+        public static let mainThreadStall = Limit(seconds: 180)
+
         /// How long after the case starts the outer limit fires. Queue waits
         /// for the main actor of up to about 57 s were measured on GitHub's
         /// runner in run 46036129851, so a standard case can legitimately

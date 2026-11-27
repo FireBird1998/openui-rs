@@ -2691,6 +2691,12 @@ the prepare takes that long is being measured separately.
 (`appendedRawResponses`), the 3-minute `.timeLimit` it had since #246: it
 re-enters the main actor for each of about a hundred pieces. There is no
 runner sample of its body time yet; set it from runner logs.
+`MainThreadStallTests.largeToolResultDelivery` uses 180 s
+(`mainThreadStall`) for an exit-test child with its own 160 s deadline: the
+measurement took about 56 s in-process alone and 63.4 s in the full gate on
+a development Mac.
+That is provisional and says nothing about the runner; set it from the body
+times the test prints.
 Call `NativeTestWatchdog.waitingFor("…")` immediately before a
 potentially blocking operation. Helpers can pair `beginWaiting`
 and `finishedWaiting` to restore the caller's label on return. Labels do
@@ -3789,6 +3795,21 @@ tests and the chart image tests run headlessly. `ChartScaleTests` draws a
 `drawsSparseScatterFromAdmittedToolResult` to rerun the 8 MiB input and report
 wall time and peak RSS. The full run stays under the 60 s watchdog (36.5 s on
 a development Mac).
+`MainThreadStallTests.largeToolResultDelivery` (OpenUINativeTests) runs in
+its own process: an exit-test child delivers the same 8 MiB scatter on every
+run to a live program with no view, under a 2 ms main-queue heartbeat, then
+makes one edit that re-evaluates the root. The child's main thread stops for
+about 26 s twice, so the shared test process's main thread, which queued
+`@MainActor` tests wait for, is never the one blocked. The parent prints the
+child's `Main-thread stall child: delivery <ms> ms (n ticks), interaction
+<ms> ms (n ticks), body <duration>`, the longest gap between heartbeat ticks
+in each window. That is a tracked number for #256, not a bound: the child
+asserts with `#require`, so its exit status carries it, only that the result
+arrived whole and unlimited and that each window holds at least 10 ticks.
+The parent runs its own 2 ms main-queue heartbeat while it waits and prints
+`Main-thread stall parent: longest main-queue gap <ms> ms (n ticks) while the
+child ran, body <duration>`; that is printed, not asserted, because other
+tests in the parallel run share the parent's main thread.
 
 ### Pie and donut drawing (#180)
 
