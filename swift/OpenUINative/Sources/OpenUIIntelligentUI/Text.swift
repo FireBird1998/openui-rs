@@ -56,9 +56,9 @@ extension IntelligentUI {
             .init("code", .string),
             .init("language", .string, optional: true),
         ]) { element, _ in CodeDrawing(element: element) },
-        component("Math", #"LaTeX formula, e.g. Math("E = mc^2"); inline true to sit in a Text list."#, [
+        defineComponent(name: "Math", description: #"LaTeX formula, e.g. Math("E = mc^2"); inline true to sit in a Text list."#, props: [
             .init("tex", .string),
             .init("inline", .boolean, optional: true),
-        ]),
+        ]) { element, _ in MathDrawing(element: element) },
     ]
 }

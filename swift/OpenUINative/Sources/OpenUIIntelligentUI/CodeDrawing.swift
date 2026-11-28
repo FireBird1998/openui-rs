@@ -56,7 +56,9 @@ extension EnvironmentValues {
     @Entry var codeFeedbackClock: any Clock<Duration> = ContinuousClock()
 }
 
-private func codeString(_ value: PropValue?) -> String {
+/// Upstream's `str` in `shared/text.ts`: null and undefined become "", and
+/// anything else goes through JavaScript's `String`.
+func jsString(_ value: PropValue?) -> String {
     guard let value else { return "" }
     if case .scalar(.string(let text)) = value { return text }
     // JavaScript String(array) joins recursively. Keep the traversal iterative
@@ -105,7 +107,7 @@ struct CodeDrawing: View {
         }
     }
 
-    private var code: String { codeString(element.prop("code")) }
+    private var code: String { jsString(element.prop("code")) }
 
     private func write(_ text: String) -> Bool {
         CodePasteboard.write(text, to: pasteboards.open(.general))
@@ -124,7 +126,7 @@ struct CodeDrawing: View {
     }
 
     private var header: some View {
-        let language = codeString(element.prop("language"))
+        let language = jsString(element.prop("language"))
         let label = language.isEmpty ? "code" : Self.languageLabel(language)
         let copy = feedback.presentation
         return HStack(spacing: 0) {

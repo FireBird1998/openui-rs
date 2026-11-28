@@ -6,6 +6,15 @@ struct MarkdownTableContent: Equatable {
     let rows: [[String]]
     let compact: Bool
 
+    /// Compares cells by their bytes. With String equality, SwiftUI and the
+    /// sizing cache would keep the old cells after an equivalent respelling.
+    /// Unchanged cells share storage, so this is O(1) on each scroll step.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.compact == rhs.compact
+            && ExactTexts(texts: lhs.head) == ExactTexts(texts: rhs.head)
+            && ExactRows(rows: lhs.rows) == ExactRows(rows: rhs.rows)
+    }
+
     var inset: CGFloat { compact ? 12 : 16 }
     func padding(header: Bool) -> CGFloat { header || compact ? 11 : 13 }
     var columnCount: Int { rows.reduce(head.count) { max($0, $1.count) } }

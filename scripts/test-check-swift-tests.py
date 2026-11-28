@@ -512,6 +512,8 @@ sys.exit(gate([root]))
         "aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_:)",
         "loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_:)",
         "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
+    # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
+    "mathInlineCopyWritesEverySourceByte()",
     )
     DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
     REDUCED_MOTION_TESTS = (

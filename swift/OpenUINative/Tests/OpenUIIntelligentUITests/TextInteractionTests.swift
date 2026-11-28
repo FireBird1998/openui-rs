@@ -79,6 +79,10 @@ struct IntrinsicText: TextRenderer {
         return try #require(view.accessibilityAttributedString(for: NSRange(location: 0, length: label.utf16.count)))
     }
 
+    func accessibleText(_ label: String) throws -> (view: NSView, value: NSAttributedString) {
+        (try textView(label), try attributed(label))
+    }
+
     func textView(_ label: String) throws -> NSView {
         NativeTestWatchdog.beginWaiting("AppKit to find accessible text for \(label)")
         defer { NativeTestWatchdog.finishedWaiting() }
@@ -150,6 +154,151 @@ extension TextDrawingTests {
 }
 
 extension TextDrawingTests {
+    @Test func mathShowsVerbatimSourceInlineWithProse() async throws {
+        let window = try await TextWindow(#"""
+        root = Col([Text(["Before ", Math("  \\frac{α}{2}  **x**  ", true), " after"], "lg", "danger")])
+        """#, width: 500)
+        defer { window.window.closeForTest() }
+
+        let source = "  \\frac{α}{2}  **x**  "
+        let drawn = try window.attributed(source)
+        #expect(drawn.string == source)
+        let font = try #require(drawn.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(abs(font.pointSize - 20.16) < 0.01)
+        let narrow = NSAttributedString(string: "iiii", attributes: [.font: font]).size().width
+        let wide = NSAttributedString(string: "WWWW", attributes: [.font: font]).size().width
+        #expect(abs(narrow - wide) < 0.01, "\(font.fontName)")
+        let ink = try #require((drawn.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?
+            .usingColorSpace(.extendedSRGB))
+        #expect(abs(ink.redComponent - IntelligentTheme.light.danger.red) < 0.005)
+
+        let paragraph = try #require(window.frames["/children/0"])
+        let formula = try #require(window.frames["/children/0/text/1"])
+        #expect(formula.minX > paragraph.minX)
+        #expect(formula.maxX < paragraph.maxX)
+        #expect(abs(formula.midY - paragraph.midY) <= 1)
+        #expect(paragraph.height <= 29)
+    }
+
+    @Test func mathBlockDefaultsToCenteredSourceWithVerticalPadding() async throws {
+        let window = try await TextWindow(#"""
+        root = Col([Math("a = b"), Math("c = d", false), Math("e = f", true), Card([Math("g = h")])], 0)
+        """#)
+        defer { window.window.closeForTest() }
+
+        let block = try #require(window.frames["/children/0"])
+        let explicitBlock = try #require(window.frames["/children/1"])
+        let inline = try #require(window.frames["/children/2"])
+        #expect(block.width == 300)
+        #expect(explicitBlock.height == block.height)
+        #expect(abs(block.height - inline.height - 8) <= 1)
+        // The block's drawing surface spans the viewport, so its frame says
+        // nothing about centring; `mathBlockCentersSourceThatFits` checks the ink.
+
+        for (formula, pointSize) in [("a = b", 17.92), ("g = h", 15.68)] {
+            let drawn = try window.attributed(formula)
+            let font = try #require(drawn.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+            #expect(abs(font.pointSize - pointSize) < 0.01)
+        }
+    }
+
+    @Test func mathBlockScrollsAndOnlySelectsTextInsideItsViewport() async throws {
+        let source = "first + " + String(repeating: "term + ", count: 14) + "last"
+        let window = try await TextWindow("""
+        root = Col([Grid([Math("\(source)")], 2, null, 0)], 0)
+        """, width: 360)
+        defer { window.window.closeForTest() }
+
+        let path = "/children/0/children/0"
+        let block = try #require(window.frames[path])
+        let text = try window.accessibleText(source).view
+        let scroll = try #require(text.enclosingScrollView)
+        let clip = scroll.contentView
+        let viewport = window.host.convert(clip.bounds, from: clip)
+        // The scroll document carries the source's full width; the text view may draw only its visible part.
+        let documentView = try #require(scroll.documentView)
+        let document = window.host.convert(documentView.bounds, from: documentView)
+        #expect(abs(viewport.width - block.width) <= 1)
+        #expect(document.maxX > viewport.maxX + 20)
+        #expect(abs(clip.documentRect.height - clip.bounds.height) <= 1)
+
+        func selected() -> String? {
+            (window.window.firstResponder as? NSAccessibilityProtocol)?.accessibilitySelectedText()
+        }
+        func doubleClick(_ x: CGFloat) async throws {
+            // The native overlay scrollbar can cover the bottom of this line after a scroll.
+            let point = CGPoint(x: x, y: viewport.minY + viewport.height * 0.2)
+            try #require(block.contains(point) == (x < viewport.maxX))
+            try await window.select(at: point)
+            try await window.select(at: point, count: 2)
+        }
+
+        try await doubleClick(viewport.maxX + 15)
+        #expect(selected()?.isEmpty ?? true)
+        try await doubleClick(viewport.minX + 15)
+        #expect(selected() == "first")
+
+        let end = clip.documentRect.maxX - clip.bounds.width
+        clip.scroll(to: CGPoint(x: end, y: clip.bounds.minY))
+        scroll.reflectScrolledClipView(clip)
+        await window.settle()
+        #expect(abs(clip.bounds.minX - end) <= 1)
+        let scrolled = window.host.convert(documentView.bounds, from: documentView)
+        #expect(abs(scrolled.maxX - viewport.maxX) <= 1, "viewport \(viewport), document \(scrolled)")
+        try await doubleClick(viewport.maxX - 15)
+        #expect(selected() == "last", "viewport \(viewport), document \(scrolled), clip \(clip.bounds)")
+    }
+
+    @Test func mathDrawsEmptyAndMalformedStreamingSource() async throws {
+        let window = try await TextWindow(#"root = Col([Math("", true), Math("")], 0)"#)
+        defer { window.window.closeForTest() }
+        #expect(window.frames["/children/0"]?.height == 0)
+        #expect(window.frames["/children/1"]?.height == 8)
+
+        for (program, source, streaming) in [
+            (#"root = Col([Math("\\fra"#, #"\fra"#, true),
+            (#"root = Col([Math("\\frac{α"#, #"\frac{α"#, true),
+            (#"root = Col([Math("\\frac{α}{")])"#, #"\frac{α}{"#, false),
+            (#"root = Col([Math("\\unknown{<tag>  }\n next")])"#, "\\unknown{<tag>  }\n next", false),
+        ] {
+            try await window.live.show(response: program, streaming: streaming)
+            await window.settle()
+            #expect(try window.attributed(source).string == source)
+        }
+    }
+
+    @Test func mathKeepsDeepSourceWholePastSixteenKiB() async throws {
+        let prefix = String(repeating: "{", count: 16 * 1024 - 1)
+        let source = prefix + "α" + String(repeating: "}", count: prefix.count)
+        let window = try await TextWindow("""
+        root = Col([Math("\(source)")], 0)
+        """)
+        defer { window.window.closeForTest() }
+        let drawn = try window.attributed(source)
+        #expect(drawn.string.utf8.count == source.utf8.count)
+        #expect(drawn.string.utf8.elementsEqual(source.utf8))
+    }
+
+    @Test func mathWrapsLongInlineSourceWithoutAScrollView() async throws {
+        let tex = "a + b + c + d + e + f + g + h"
+        let program = """
+        root = Col([Text(["Before ", Math("\(tex)", true), " after"])], 0)
+        """
+        let wide = try await TextWindow(program, width: 500)
+        defer { wide.window.closeForTest() }
+        let narrow = try await TextWindow(program, width: 135)
+        defer { narrow.window.closeForTest() }
+
+        let path = "/children/0/text/1"
+        let wideFormula = try #require(wide.frames[path])
+        let narrowFormula = try #require(narrow.frames[path])
+        let text = try narrow.accessibleText(tex)
+        #expect(text.value.string == tex)
+        #expect(text.view.enclosingScrollView == nil)
+        #expect(narrowFormula.width <= 135)
+        #expect(narrowFormula.height > wideFormula.height)
+    }
+
     @Test func doubleClickSelectsTheDrawnWord() async throws {
         let window = try await TextWindow(#"root = Col([Text("selectable words")], 0, "start")"#)
         defer { window.window.closeForTest() }

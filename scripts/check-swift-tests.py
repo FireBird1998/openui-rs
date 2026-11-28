@@ -73,6 +73,8 @@ FRAME_TESTS = (
     "aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_:)",
     "loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_:)",
     "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
+    # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
+    "mathInlineCopyWritesEverySourceByte()",
 )
 DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
 # The reduced halves of the Carousel motion tests. They pin Reduce Motion on
