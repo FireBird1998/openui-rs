@@ -62,6 +62,17 @@
   line, through `os.Logger` at fault level and once per process, when a
   photo-budget invariant is violated. It logged nothing before (#173).
 
+- The Swift Intelligent UI library draws `Math` as selectable monospaced
+  LaTeX source (#185). Inline formulas sit with prose. Display formulas use
+  Code's viewport, center when they fit and scroll horizontally when they
+  overflow. Selection covers every byte of the source, as does a display
+  formula's Copy. Numbers and
+  booleans show as text, and a truthy `inline` value makes the formula inline.
+- Swift Intelligent UI text components, Markdown (including table cells) and
+  Code now redraw when their text changes to a canonically equivalent
+  spelling, such as a composed "é" replaced by "e" and a combining accent
+  (#185). Until now they kept drawing and selecting the old bytes, because
+  SwiftUI compared the views' strings with Swift's `String` equality.
 - The Mac chat app stores its threads in Thesys Conversations (#152). The
   sidebar opens saved chats newest first and lets you start, rename and delete
   them. Reopened threads draw from their stored messages and carry the same

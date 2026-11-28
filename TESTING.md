@@ -3736,6 +3736,37 @@ that holds the connection open ends only at the 15 s resource timeout). How
 far past 8 MiB the fixture got is socket buffering, so it is not bounded. The
 bytes the loader itself consumes are not observable from a test.
 
+### Math drawing (#185)
+
+The Math tests in `TextInteractionTests.swift` and `MathDrawingTests.swift`
+mount the registered library through `LiveProgram` and `ElementView`. They
+read the exact source and font from accessible text, measure inline flow and
+block padding, and check wrapping, empty formulas, malformed streaming
+updates and a deeply nested formula past 16 KiB kept whole. The scroll test
+takes click points from the native viewport and verifies that text can be
+selected only inside it, including at the far end after scrolling.
+
+`MathDrawingTests.swift` sends Select All to a 16 KiB + 4-byte formula in
+each form's own view and requires every byte back, and sends the block Copy,
+which writes to a recording pasteboard. Inline Copy needs a screen
+(`.requiresDisplay`): the test points `NSPasteboard.general` at a private,
+uniquely named pasteboard, sends the real Copy for "xéy" with a composed
+"é" and then with "e" and a combining accent, each with a 16 KiB tail, requires the exact bytes there and requires
+the general pasteboard unchanged. Because that redirect is unproven and a
+miss would overwrite a developer's clipboard, the test runs only on GitHub
+Actions or with `OPENUI_PASTEBOARD_TEST=1`, and returns elsewhere. A 1 MiB block, set through a state variable so the
+program stays small, must paint glyph pixels at both ends of its viewport
+and give all 1,048,576 bytes to Select All and Copy. Other tests check that
+evaluated numbers and booleans show as text, that `inline` follows
+JavaScript truthiness in a paragraph and a ListItem, and that a block that
+fits is centred by its glyph pixels. Two tests replace a composed "é" with
+"e" and a combining accent in a mounted program and compare the accessible,
+drawn and selected UTF-8 bytes: one for both Math forms, and one for Text,
+Caption, Title, Markdown, a Markdown table cell, a ListItem string and Code.
+Without a screen, clicks on the AppKit block go to its hit target, as in
+Code's tests. The other twelve Math tests and the text respelling test run
+headlessly and on the macOS CI runner.
+
 ### HtmlView drawing (#183)
 
 `HtmlViewDocumentTests` checks the policy and base styles against the

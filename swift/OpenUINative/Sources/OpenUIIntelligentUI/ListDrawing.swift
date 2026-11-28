@@ -23,7 +23,7 @@ struct ListItemDrawing: View {
         switch child.typeName {
         case "Badge", "Link", "Icon", "IconButton", "Label", "Checkbox", "Popover": false
         case "Button", "SegmentedControl": child.flag("block")
-        case "Math": !child.flag("inline")
+        case "Math": !child.truthy("inline")
         default: true
         }
     }
@@ -44,7 +44,7 @@ struct ListItemDrawing: View {
                         case let .element(child):
                             ElementView(element: child, path: ElementPath.child(of: path, item.id))
                                 .layoutValue(key: ListBlock.self, value: isBlock(child))
-                        case let .text(text): Text(verbatim: text).textSelection(.enabled)
+                        case let .text(text): Text(verbatim: text).textSelection(.enabled).id(ExactText(text: text))
                         }
                     }
                 }

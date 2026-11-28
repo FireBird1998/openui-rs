@@ -29,6 +29,74 @@ struct TextMetrics {
 extension Element {
     func word(_ name: String) -> String? { prop(name)?.ruleScalar?.string }
     func flag(_ name: String) -> Bool { prop(name)?.ruleScalar == .bool(true) }
+
+    /// JavaScript truthiness of an evaluated prop, as a JSX `cond ? a : b`
+    /// sees it. Absent props, and props whose evaluation failed, are falsy.
+    func truthy(_ name: String) -> Bool {
+        switch prop(name) {
+        case nil, .expression?: false
+        case .element?, .list?, .record?, .binding?, .plan?: true
+        case let .scalar(value)?:
+            switch value {
+            case .null: false
+            case let .bool(flag): flag
+            case let .number(number): number != 0 && !number.isNaN
+            case let .string(text): !text.isEmpty
+            case .array, .object: true
+            }
+        }
+    }
+}
+
+/// A string compared by its UTF-8 bytes. Swift's `String` and
+/// `AttributedString` equality is canonical equivalence, and SwiftUI compares
+/// a view's stored properties with it before running its body or updating its
+/// native view. A view that stores only the string keeps drawing and selecting
+/// the old bytes when the source changes to an equivalent spelling, such as a
+/// composed "é" replaced by "e" and a combining accent. Store one of these too.
+struct ExactText: Hashable {
+    let text: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.text.utf8.count == rhs.text.utf8.count else { return false }
+        var a = lhs.text, b = rhs.text
+        return a.withUTF8 { x in b.withUTF8 { y in x.baseAddress == y.baseAddress || x.elementsEqual(y) } }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(text.utf8.count)
+        for byte in text.utf8.prefix(32) { hasher.combine(byte) }
+    }
+}
+
+/// Strings compared by their UTF-8 bytes, in order, as `ExactText` compares one.
+struct ExactTexts: Equatable {
+    let texts: [String]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        sharesStorage(lhs.texts, rhs.texts) || lhs.texts.count == rhs.texts.count
+            && zip(lhs.texts, rhs.texts).allSatisfy { ExactText(text: $0) == ExactText(text: $1) }
+    }
+}
+
+/// Rows of strings compared by their UTF-8 bytes, as `ExactTexts` compares one row.
+struct ExactRows: Equatable {
+    let rows: [[String]]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        sharesStorage(lhs.rows, rhs.rows) || lhs.rows.count == rhs.rows.count
+            && zip(lhs.rows, rhs.rows).allSatisfy { ExactTexts(texts: $0) == ExactTexts(texts: $1) }
+    }
+}
+
+/// Whether two arrays are one buffer, so their elements are the same values.
+/// SwiftUI compares a view's stored arrays whenever its body runs; copies of an
+/// unchanged array share a buffer, which keeps that check O(1) instead of a
+/// byte comparison of every element.
+func sharesStorage<Element>(_ lhs: [Element], _ rhs: [Element]) -> Bool {
+    lhs.count == rhs.count && lhs.withUnsafeBufferPointer { a in
+        rhs.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+    }
 }
 
 struct WordStyle {
@@ -56,9 +124,11 @@ extension EnvironmentValues {
 }
 
 struct StyledWords: View {
-    var words: AttributedString
+    let words: AttributedString
     var style: WordStyle
     var preserveLines: Bool? = false
+    /// The words' exact bytes, so SwiftUI sees an equivalent respelling as a change.
+    private let exact: ExactText
     @Environment(\.intelligentTheme) private var theme
 
     @Environment(\.lineHeight) private var inheritedHeight
@@ -67,6 +137,7 @@ struct StyledWords: View {
         self.words = words
         self.style = style
         self.preserveLines = preserveLines
+        exact = ExactText(text: String(words.characters))
     }
 
     init(words: AttributedString, metrics: TextMetrics, color: ThemeColor, strong: CGFloat = 640) {
@@ -80,6 +151,9 @@ struct StyledWords: View {
             .tint(style.color.color)
             .lineHeight(style.metrics.height.map { .exact(points: $0) } ?? inheritedHeight)
             .textSelection(.enabled)
+            // Recreate the native text view when the drawn bytes change, even to an
+            // equivalent spelling that AttributedString equality treats as unchanged.
+            .id(exact)
             .frame(height: isEmpty ? 0 : nil)
     }
 

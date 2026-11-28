@@ -2,6 +2,17 @@ import AppKit
 import CoreText
 import SwiftUI
 
+/// The monospaced font and spacing a source viewport lays out with. Code
+/// uses the defaults. Math passes its 1.12em font, the font's natural line
+/// height and 4 points of vertical inset, and centers source that fits.
+struct SourceMetrics: Equatable {
+    var fontSize: CGFloat = 13
+    /// Nil uses the font's natural line height.
+    var lineHeight: CGFloat? = 20.8
+    var inset = CGPoint(x: 16, y: 14)
+    var centered = false
+}
+
 /// A source index, with one byte offset per row and horizontal checkpoints
 /// only on long rows. No text views or shaped glyphs are kept for the document.
 @MainActor private struct CodeDocument {
@@ -10,29 +21,42 @@ import SwiftUI
         let x: CGFloat
     }
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    static let advance = (" " as NSString).size(withAttributes: [.font: font]).width
+    struct Face {
+        let font: NSFont
+        let advance: CGFloat
+    }
+
     private static let paragraphStyle: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
         style.baseWritingDirection = .leftToRight
         return style
     }()
     private static let segmentBytes = 256
-    static let lineHeight: CGFloat = 20.8
-    static let inset = CGPoint(x: 16, y: 14)
 
     let source: String
+    let metrics: SourceMetrics
+    let face: Face
+    let lineHeight: CGFloat
     private(set) var width: CGFloat = 0
     private var starts = [0]
     private var longRows: [Int: [Segment]] = [:]
 
+    var font: NSFont { face.font }
+    var inset: CGPoint { metrics.inset }
     var rowCount: Int { starts.count - 1 }
     var size: CGSize {
-        CGSize(width: width + 2 * Self.inset.x,
-               height: CGFloat(rowCount) * Self.lineHeight + 2 * Self.inset.y)
+        CGSize(width: width + 2 * inset.x,
+               height: CGFloat(rowCount) * lineHeight + 2 * inset.y)
     }
 
-    init(_ source: String) {
+    init(_ source: String, metrics: SourceMetrics) {
+        let size = metrics.fontSize.isFinite && metrics.fontSize > 0 ? metrics.fontSize : 13
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let face = Face(font: font, advance: (" " as NSString).size(withAttributes: [.font: font]).width)
+        self.metrics = metrics
+        self.face = face
+        let natural = font.ascender - font.descender + font.leading
+        lineHeight = metrics.lineHeight.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? natural.rounded(.up)
         var source = source
         source.makeContiguousUTF8()
         self.source = source
@@ -52,9 +76,9 @@ import SwiftUI
                 let segment = Segment(bytes: start..<offset, x: x)
                 let end: CGFloat
                 if !needsMetrics {
-                    end = x + CGFloat(columns) * Self.advance
+                    end = x + CGFloat(columns) * face.advance
                 } else if hasTab && x != 0 {
-                    end = Self.measure(bytes, segment: segment)
+                    end = Self.measure(bytes, segment: segment, face: face)
                 } else {
                     // Fallback fonts have variable advances. Measure each small
                     // slice without retaining glyphs, and reuse repeated slices.
@@ -62,7 +86,7 @@ import SwiftUI
                     if let width = widths[key] {
                         end = x + width
                     } else {
-                        end = Self.measure(bytes, segment: segment)
+                        end = Self.measure(bytes, segment: segment, face: face)
                         if widths.count < 512 { widths[key] = end - x }
                     }
                 }
@@ -99,7 +123,7 @@ import SwiftUI
                     switch byte {
                     case 9:
                         hasTab = true
-                        let column = Int((x / Self.advance + 0.000001).rounded(.down)) + columns
+                        let column = Int((x / face.advance + 0.000001).rounded(.down)) + columns
                         columns += 8 - column % 8
                     case 13: break
                     case 32...126: columns += 1
@@ -138,7 +162,8 @@ import SwiftUI
         return segments.dropFirst(max(0, low - 1))
     }
 
-    func matches(_ candidate: String) -> Bool {
+    func matches(_ candidate: String, metrics: SourceMetrics) -> Bool {
+        guard self.metrics == metrics else { return false }
         var current = source
         var candidate = candidate
         return current.withUTF8 { lhs in
@@ -150,7 +175,7 @@ import SwiftUI
 
     func runs(_ segment: Segment) -> [Run] {
         var source = source
-        return source.withUTF8 { Self.runs($0, segment: segment).runs }
+        return source.withUTF8 { Self.runs($0, segment: segment, face: face).runs }
     }
 
     struct Run {
@@ -177,11 +202,12 @@ import SwiftUI
         }
     }
 
-    private static func measure(_ bytes: UnsafeBufferPointer<UInt8>, segment: Segment) -> CGFloat {
-        autoreleasepool { runs(bytes, segment: segment).end }
+    private static func measure(_ bytes: UnsafeBufferPointer<UInt8>, segment: Segment, face: Face) -> CGFloat {
+        autoreleasepool { runs(bytes, segment: segment, face: face).end }
     }
 
-    private static func runs(_ bytes: UnsafeBufferPointer<UInt8>, segment: Segment) -> (runs: [Run], end: CGFloat) {
+    private static func runs(_ bytes: UnsafeBufferPointer<UInt8>, segment: Segment,
+                             face: Face) -> (runs: [Run], end: CGFloat) {
         var runs: [Run] = []
         var x = segment.x
         var start = segment.bytes.lowerBound
@@ -190,7 +216,7 @@ import SwiftUI
             guard start < end else { return }
             let text = String(decoding: bytes.dropFirst(start).prefix(end - start), as: UTF8.self)
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-                .font: font, .ligature: 0, .paragraphStyle: paragraphStyle,
+                .font: face.font, .ligature: 0, .paragraphStyle: paragraphStyle,
                 NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
             ]))
             let endX = x + CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
@@ -202,7 +228,7 @@ import SwiftUI
             let offset = segment.bytes.lowerBound + i
             appendText(until: offset)
             if byte == 9 {
-                let stop = 8 * advance
+                let stop = 8 * face.advance
                 let end = ((x / stop + 0.000001).rounded(.down) + 1) * stop
                 runs.append(Run(bytes: offset..<(offset + 1), x: x, end: end, text: "", line: nil))
                 x = end
@@ -216,15 +242,28 @@ import SwiftUI
 
 struct CodeBody: NSViewRepresentable {
     let source: String
+    let metrics: SourceMetrics
     let ink: ThemeColor
     let write: @MainActor (String) -> Bool
+    /// SwiftUI compares a representable's stored properties before calling
+    /// `updateNSView`. String equality alone would skip an equivalent respelling.
+    private let exact: ExactText
+
+    init(source: String, metrics: SourceMetrics = SourceMetrics(), ink: ThemeColor,
+         write: @escaping @MainActor (String) -> Bool) {
+        self.source = source
+        self.metrics = metrics
+        self.ink = ink
+        self.write = write
+        exact = ExactText(text: source)
+    }
 
     func makeNSView(context: Context) -> CodeScrollView {
-        CodeScrollView(source: source, ink: ink, write: write)
+        CodeScrollView(source: source, metrics: metrics, ink: ink, write: write)
     }
 
     func updateNSView(_ scroll: CodeScrollView, context: Context) {
-        scroll.update(source: source, ink: ink, write: write)
+        scroll.update(source: source, metrics: metrics, ink: ink, write: write)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: CodeScrollView, context: Context) -> CGSize? {
@@ -243,8 +282,8 @@ final class CodeScrollView: NSScrollView {
 
     var documentSize: CGSize { surface.code.size }
 
-    init(source: String, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
-        surface = CodeSurface(source: source, ink: ink, write: write)
+    init(source: String, metrics: SourceMetrics, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
+        surface = CodeSurface(source: source, metrics: metrics, ink: ink, write: write)
         super.init(frame: .zero)
         drawsBackground = false
         hasHorizontalScroller = true
@@ -261,9 +300,11 @@ final class CodeScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { return nil }
 
-    func update(source: String, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
-        if !surface.code.matches(source) {
-            surface.code = CodeDocument(source)
+    func update(source: String, metrics: SourceMetrics, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
+        // Compare bytes: Swift's String equality would keep the old bytes of a
+        // canonically equivalent spelling.
+        if !surface.code.matches(source, metrics: metrics) {
+            surface.code = CodeDocument(source, metrics: metrics)
             resizeDocument()
         }
         if surface.ink != ink { surface.ink = ink }
@@ -291,7 +332,11 @@ final class CodeScrollView: NSScrollView {
 
     override func layout() {
         super.layout()
-        updateSurface()
+        if document.frame.width != documentWidth {
+            resizeDocument()
+        } else {
+            updateSurface()
+        }
     }
 
     override func viewWillDraw() {
@@ -299,8 +344,17 @@ final class CodeScrollView: NSScrollView {
         super.viewWillDraw()
     }
 
+    /// A centered document spans the viewport, and the surface draws the
+    /// source in its middle.
+    private var documentWidth: CGFloat {
+        let width = documentSize.width
+        return surface.code.metrics.centered ? max(width, contentView.bounds.width) : width
+    }
+
     private func resizeDocument() {
-        document.setFrameSize(documentSize)
+        let width = documentWidth
+        surface.shift = max(0, (width - documentSize.width) / 2)
+        document.setFrameSize(CGSize(width: width, height: documentSize.height))
         contentView.scroll(to: contentView.constrainBoundsRect(contentView.bounds).origin)
         reflectScrolledClipView(contentView)
         invalidateIntrinsicContentSize()
@@ -329,12 +383,13 @@ final class CodeScrollView: NSScrollView {
         }
     }
     var ink: ThemeColor { didSet { needsDisplay = true } }
+    var shift: CGFloat = 0 { didSet { if shift != oldValue { needsDisplay = true } } }
     var write: @MainActor (String) -> Bool
     private var anchor: Int?
     private var selection = 0..<0 { didSet { needsDisplay = true } }
 
-    init(source: String, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
-        code = CodeDocument(source)
+    init(source: String, metrics: SourceMetrics, ink: ThemeColor, write: @escaping @MainActor (String) -> Bool) {
+        code = CodeDocument(source, metrics: metrics)
         self.ink = ink
         self.write = write
         super.init(frame: .zero)
@@ -350,18 +405,18 @@ final class CodeScrollView: NSScrollView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let lineHeight = CodeDocument.lineHeight
-        let inset = CodeDocument.inset
+        let lineHeight = code.lineHeight
+        let inset = code.inset
         // AppKit's document coordinates are bottom-up.
         let top = code.size.height - frame.maxY - inset.y
         let first = max(0, Int(((top + bounds.maxY - dirtyRect.maxY) / lineHeight).rounded(.down)))
         let last = min(code.rowCount, Int(((top + bounds.maxY - dirtyRect.minY) / lineHeight).rounded(.up)))
         guard first < last else { return }
-        let originX = frame.minX - inset.x
+        let originX = frame.minX - inset.x - shift
         let left = originX + dirtyRect.minX
         let right = originX + dirtyRect.maxX
         guard left < right else { return }
-        let font = CodeDocument.font
+        let font = code.font
         NSColor(srgbRed: ink.red, green: ink.green, blue: ink.blue, alpha: ink.alpha).setFill()
         context.textMatrix = .identity
         for row in first..<last {
@@ -390,11 +445,11 @@ final class CodeScrollView: NSScrollView {
 
     private func byte(at event: NSEvent) -> Int {
         let point = convert(event.locationInWindow, from: nil)
-        let inset = CodeDocument.inset
+        let inset = code.inset
         let y = code.size.height - (frame.minY + point.y) - inset.y
-        let index = max(0, Int((y / CodeDocument.lineHeight).rounded(.down)))
+        let index = max(0, Int((y / code.lineHeight).rounded(.down)))
         guard let row = code.row(index) else { return code.source.utf8.count }
-        let x = frame.minX + point.x - inset.x
+        let x = frame.minX + point.x - inset.x - shift
         guard x > 0 else { return row.lowerBound }
         for segment in code.segments(row: index, visible: x..<x.nextUp) {
             for run in code.runs(segment) where x <= run.end { return run.byte(at: x) }
@@ -447,6 +502,6 @@ final class CodeScrollView: NSScrollView {
         let text = code.source as NSString
         guard range.location >= 0, range.length >= 0, range.location <= text.length,
               range.length <= text.length - range.location else { return nil }
-        return NSAttributedString(string: text.substring(with: range), attributes: [.font: CodeDocument.font])
+        return NSAttributedString(string: text.substring(with: range), attributes: [.font: code.font])
     }
 }

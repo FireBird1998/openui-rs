@@ -3,12 +3,23 @@ import SwiftUI
 struct MarkdownTable: View {
     let head: [String]
     let rows: [[String]]
+    /// The cells' exact bytes, so SwiftUI sees an equivalent respelling as a
+    /// change. Kept as the caller's arrays, so an unchanged table compares in O(1).
+    private let exactHead: ExactTexts
+    private let exactRows: ExactRows
     @State private var sizing = MarkdownTableSizing()
     @State private var measureInHost = false
     @State private var scrollbarHeight: CGFloat = 0
     @Environment(\.intelligentViewport) private var viewport
     @Environment(\.intelligentTheme) private var theme
     @Environment(\.self) private var environment
+
+    init(head: [String], rows: [[String]]) {
+        self.head = head
+        self.rows = rows
+        exactHead = ExactTexts(texts: head)
+        exactRows = ExactRows(rows: rows)
+    }
 
     var body: some View {
         let content = MarkdownTableContent(head: head, rows: rows, compact: (viewport?.width ?? .infinity) <= 640)
@@ -226,13 +237,14 @@ private struct MarkdownTableRows: View {
     }
 
     private func row(_ values: [String], height: CGFloat, header: Bool, divider: Bool) -> some View {
-        MarkdownTableRow(values: values, widths: geometry.tracks.widths, width: geometry.tracks.width,
+        MarkdownTableRow(values: ExactTexts(texts: values), widths: geometry.tracks.widths, width: geometry.tracks.width,
                          height: height, inset: content.inset, header: header, divider: divider)
     }
 }
 
 private struct MarkdownTableRow: View {
-    let values: [String]
+    /// Compared by bytes, so SwiftUI redraws an equivalent respelling.
+    let values: ExactTexts
     let widths: [CGFloat]
     let width: CGFloat
     let height: CGFloat
@@ -247,7 +259,7 @@ private struct MarkdownTableRow: View {
         let cellHeight = height - (divider ? 1 : 0)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                ForEach(Array(zip(values, widths).enumerated()), id: \.offset) { _, pair in
+                ForEach(Array(zip(values.texts, widths).enumerated()), id: \.offset) { _, pair in
                     let (text, width) = pair
                     MarkdownTableContent.words(text, metrics: metrics, theme: theme)
                         .fixedSize(horizontal: header, vertical: true)

@@ -793,6 +793,7 @@ and [the plain-data form](docs/library-definition.md).
 | Intelligent UI HtmlView | A sandboxed WebKit frame runs inline scripts under the same content policy. Every instance uses an ephemeral data store. The viewport uses the page's reported height or the explicit height, clamped to 80–2400 points, and shows a preparation message while streaming. | [Swift policy, geometry and WebKit tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/HtmlViewTests.swift) |
 | Intelligent UI Input and TextArea (#175) | Native editors read bindings or form fields and write completed edits as they happen. Numeric Input accepts finite JavaScript numbers after removing commas, supplies null when emptied, and retains a typed draft through outside writes until blur. Both controls disable when their response is blocked. Form fields validate on blur and clear errors on admitted edits. | [State and rule tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/TextInputTests.swift), [mounted editor tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/TextInputDrawingTests.swift) |
 | Intelligent UI Image (#173) | Draws a photo at the available width, with the strict ratio range, the media-row override, cover or contain fit, the theme radius and the trimmed alt label. The request starts when the source has settled and the mounted photo intersects its window and scroll viewports. Loading shimmers, a successful photo fades in, and failed or absent sources show the theme's empty glyph. | [Layout and empty-state paint](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ImageDrawingTests.swift), [mounted drawing](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ImageWindowTests.swift), [loader tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PhotoLoaderTests.swift) |
+| Intelligent UI Math (#185) | Selectable monospaced LaTeX source at 1.12em, with inline paragraph flow and a centered block with 4 points of padding above and below. A wide block scrolls horizontally in Code's viewport. Every source byte is drawn and selected in both forms and copied from a block; inline Copy is tested only on a screen. | [Native text and interaction tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/TextInteractionTests.swift), [source, size and update tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/MathDrawingTests.swift), [source drawing differences](#intelligent-ui-math-drawing-185) |
 | `@openuidev/intelligent-ui-library` 0.0.2: its theme tokens and prop value rules (`shared/tokens.ts`, `shared/props.ts`) | `IntelligentTheme.light` and `.dark` hold every token as react-components' default light and dark resolve it, following the system's setting unless the host forces one; `ColorValue`, `Length`, `Radius` and `Spacing.points` accept and drop what upstream's `fg`, `bg`, `size`, `radius` and `space` do. The system font stands in for Inter (OFL, not approved). | [Upstream's resolved tokens and helper results](conformance/real-libraries/intelligent-ui-theme.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ThemeTests.swift) |
 
 ### Intelligent UI Image loading and limits (#173)
@@ -1076,6 +1077,37 @@ the visible rows and bounded horizontal segments of those rows.
 On lines longer than 256 bytes, combining marks, joined emoji and right-to-left
 runs can draw incorrectly when they straddle a 256-byte segment boundary. A
 language label with spaces stays on one line where Chromium wraps it.
+
+### Intelligent UI Math drawing (#185)
+
+Math draws the literal source, as upstream's `str(props.tex)` gives it, in
+the system monospaced font: a number or boolean that `tex` evaluates to
+shows as text (`Math(6*7)` shows 42). This replaces upstream's KaTeX
+notation, fonts and MathML under spec #128. `inline` is decided by
+JavaScript truthiness, as upstream's JSX does, so `Math("x", 1+1)` is inline
+and `Math("x", 1-1)` is a block. Whitespace and explicit newlines stay in the
+source. Long inline formulas break with native text wrapping, so break
+points differ from KaTeX's mathematical break points.
+
+A block uses Code's viewport (#171), with Math's 1.12em font, the font's
+natural line height and 4 points of padding above and below. It centers
+source that fits. Wider source keeps its lines and scrolls horizontally
+with the system's scrollbar and scroll physics. As in Code, rows longer
+than 256 bytes are shaped in 256-byte segments, so combining marks, joined
+emoji and right-to-left runs that straddle a segment boundary can draw
+incorrectly. An inline formula is one native text in the paragraph, with no
+cap of its own beyond the session's limits.
+
+No byte of the source is dropped. Native selection and Select All give the
+source's exact bytes in both forms, and Copy gives them from a block. Inline
+Copy is SwiftUI's own and writes to the general pasteboard; its test needs a
+screen and has not yet passed on one, so it is not claimed. An update to a canonically
+equivalent spelling replaces the drawn and selectable bytes. The source is
+visible as soon as the parser supplies it, including during streaming, while
+upstream waits for the KaTeX stylesheet. Malformed formulas show the same
+literal source and ink as other formulas. Upstream can style invalid source
+as an error and expose diagnostics on hover. An empty source draws no glyphs,
+and the empty native block retains its vertical padding.
 
 ### Intelligent UI layout: CSS flex fidelity at the margins
 

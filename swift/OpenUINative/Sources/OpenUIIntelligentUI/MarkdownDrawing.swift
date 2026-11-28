@@ -3,10 +3,14 @@ import SwiftUI
 
 struct MarkdownDrawing: View {
     let blocks: [MarkdownBlock]
+    /// The source's exact bytes, so SwiftUI sees an equivalent respelling as a change.
+    private let exact: ExactText
     @Environment(\.intelligentTheme) private var theme
 
     init(element: Element) {
-        blocks = MarkdownBlock.parse(element.word("text") ?? "")
+        let source = element.word("text") ?? ""
+        blocks = MarkdownBlock.parse(source)
+        exact = ExactText(text: source)
     }
 
     var body: some View {
