@@ -14,6 +14,8 @@ import dev.openui.compose.ffi.parse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -525,19 +527,21 @@ public class LiveProgram internal constructor(
      * recorded, every tab's.
      *
      * The fields are read in the click's turn; their rules are checked after
-     * it, on the worker dispatcher and outside the call lock, so other calls
-     * go on meanwhile; the action then runs in a second turn, on what is drawn
-     * then (a click from a draw that has gone is refused as stale). **A
-     * `pattern` rule is written by the model, and a pattern such as
-     * `^(a+)+$` can keep one click busy without end** (catastrophic
-     * backtracking, as in JavaScript; no limit is set, #253): the click
-     * occupies a worker thread until its coroutine is cancelled or this live
-     * program is disposed, which ends the match where the platform's matcher
-     * lets it (on the JVM; ART's matcher can't be ended from outside, so
-     * there the match runs to its end and only then is the click ended, and
-     * hung clicks can occupy every thread of `Dispatchers.Default`).
-     * A cancelled click ends with its cancellation, a disposed one with
-     * [OpenUIException.Kind.Disposed], never with a validation answer.
+     * it, outside the call lock, on the one thread the library keeps for form
+     * checks (never the main thread, never `Dispatchers.Default`), and the
+     * action then runs in a second turn, on what is drawn then (a click from a
+     * draw that has gone is refused as stale).
+     *
+     * **A `pattern` rule is written by the model, and a match can take
+     * arbitrarily long** (a pattern such as `^(a+)+$` backtracks
+     * exponentially, as in JavaScript; no limit is set, #253). On Android a
+     * running match cannot be stopped: while one runs, every other form check
+     * in the process waits behind it, and that one thread stays busy until the
+     * match ends. Cancelling the click or disposing this live program takes
+     * effect only before its match starts or after it ends: a click still
+     * waiting for the thread then checks nothing and ends with its
+     * cancellation or [OpenUIException.Kind.Disposed], and a click whose match
+     * is running ends that way when the match ends, never with an answer.
      */
     public suspend fun click(button: Element, form: String? = null): ActionResult {
         val fields = call { current ->
@@ -552,7 +556,21 @@ public class LiveProgram internal constructor(
             Turn(null, checked)
         }
         if (fields.isNotEmpty()) {
-            val errors = withContext(work) { checked(fields) }
+            val errors = coroutineScope {
+                val check = async {
+                    PatternThread.turn.withLock { withContext(PatternThread.dispatcher) { checked(fields) } }
+                }
+                waitingChecks.add(check)
+                if (lifetime.isEnded) check.cancel()
+                try {
+                    check.await()
+                } catch (cancelled: CancellationException) {
+                    if (lifetime.isEnded) throw disposed()
+                    throw cancelled
+                } finally {
+                    waitingChecks.remove(check)
+                }
+            }
             if (errors.isNotEmpty()) return ActionResult(fieldErrors = errors)
         }
         return call { current ->
@@ -582,39 +600,32 @@ public class LiveProgram internal constructor(
         if (index == null) selectedTabs.remove(items) else selectedTabs[items] = index
     }
 
+    /** The clicks' form checks in progress or waiting for [PatternThread], which [dispose] cancels. */
+    private val waitingChecks: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** A field to check: its name, what it holds and its rules. */
     private class FieldCheck(val name: String, val value: JsonElement?, val rules: PropValue?)
 
     /**
-     * [fields]' errors, by name, in order, on the worker and outside the call
-     * lock. A pattern's match asks at every character whether the click was
-     * cancelled or this live program disposed, and ends there.
+     * [fields]' errors, by name, in order, on [PatternThread] and outside the
+     * call lock. A click cancelled or disposed while it waits for that thread
+     * checks nothing; one cancelled or disposed while its match runs ends,
+     * with that cancellation or Disposed, only when the match ends.
      */
     private suspend fun checked(fields: List<FieldCheck>): Map<String, String> {
-        val job = currentCoroutineContext()[Job]
-        val stop = Interrupt { if (lifetime.isEnded || job?.isActive == false) throw MatchStopped() }
         val errors = LinkedHashMap<String, String>()
-        try {
-            for (field in fields) {
-                // Also between fields, so a click whose turn on the worker came
-                // after it was cancelled or disposed checks nothing.
-                stop.check()
-                validationError(field.value, field.rules, stop)?.let { errors[field.name] = it }
-            }
-            // And after the last: on ART a match can't be ended from outside, so
-            // a click cancelled or disposed during it ends here, not with an answer.
-            stop.check()
-        } catch (_: MatchStopped) {
-            if (lifetime.isEnded) throw disposed()
-            currentCoroutineContext().ensureActive()
-            throw CancellationException("the click was cancelled")
+        for (field in fields) {
+            stopIfEnded()
+            validationError(field.value, field.rules)?.let { errors[field.name] = it }
         }
+        stopIfEnded()
         return errors
     }
 
-    /** Thrown inside a pattern match to end it. */
-    private class MatchStopped : RuntimeException() {
-        override fun fillInStackTrace(): Throwable = this
+    /** Ends the click: Disposed after [dispose], its cancellation once cancelled. */
+    private suspend fun stopIfEnded() {
+        if (lifetime.isEnded) throw disposed()
+        currentCoroutineContext().ensureActive()
     }
 
     /**
@@ -789,6 +800,9 @@ public class LiveProgram internal constructor(
      */
     public fun dispose() {
         if (lifetime.end()) release()
+        // A click waiting for the form-check thread ends now, Disposed; one
+        // whose match is running ends so when the match ends.
+        waitingChecks.forEach { it.cancel() }
     }
 
     /** [dispose], so a view model can hand a live program to `addCloseable`. */

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.coroutines.asCoroutineDispatcher
 import java.math.BigDecimal
 import java.math.BigInteger
 import dev.openui.compose.ffi.buildMessage as coreBuildMessage
@@ -36,36 +37,38 @@ import java.util.regex.PatternSyntaxException
  * drawing reaches it through [LiveProgram.click].
  *
  * A `pattern` is written by the model and matched as JavaScript would
- * match it, which can take without end (catastrophic backtracking); no
- * limit is set (#253). [stop] is asked at every character the match reads
- * and ends the match by throwing; never call this on the main thread.
+ * match it, which can take arbitrarily long (catastrophic backtracking); no
+ * limit is set (#253), and a match once started can't be stopped. Call this
+ * only on [PatternThread], never on the main thread.
  */
-internal fun validationError(value: JsonElement?, rules: PropValue?, stop: Interrupt = Interrupt {}): String? {
+internal fun validationError(value: JsonElement?, rules: PropValue?): String? {
     for ((type, arg) in rulesOf(rules)) {
-        check(value, type, arg, stop)?.let { return it }
+        check(value, type, arg)?.let { return it }
     }
     return null
 }
 
-/** Asked at every character a pattern match reads; throws to end the match. */
-internal fun interface Interrupt {
-    fun check()
-}
-
 /**
- * [text] for java.util.regex, asking [stop] at every character the match
- * reads, so a match that would run without end can be ended. HotSpot's
- * matcher reads its input through `charAt`; ART's hands the text to ICU as a
- * String, so there the match can't be ended from here (#253).
+ * The one thread the library matches form patterns on (interim containment
+ * until #253): made when first needed, a daemon so it never keeps the
+ * process alive, and running nothing but form checks. A match that runs
+ * without end holds this thread, and every other form check in the process
+ * waits behind it, while the app's own threads and `Dispatchers.Default`
+ * stay free.
  */
-private class Interruptible(private val text: String, private val stop: Interrupt) : CharSequence {
-    override val length: Int get() = text.length
-    override fun get(index: Int): Char {
-        stop.check()
-        return text[index]
+internal object PatternThread {
+    const val NAME = "openui-form-patterns"
+    val dispatcher by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, NAME).apply { isDaemon = true }
+        }.asCoroutineDispatcher()
     }
-    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = Interruptible(text.substring(startIndex, endIndex), stop)
-    override fun toString(): String = text
+    /**
+     * The turn on the thread, taken in order. A click waits for it here,
+     * suspended and cancellable at once, rather than in the thread's queue,
+     * where a cancelled click would still wait for the match ahead of it.
+     */
+    val turn = kotlinx.coroutines.sync.Mutex()
 }
 
 /** react-ui's `parseStructuredRules`: each key whose value isn't false or null, with its value unless it is true. */
@@ -81,7 +84,7 @@ internal fun rulesOf(rules: PropValue?): List<Pair<String, JsonElement?>> {
     }
 }
 
-private fun check(value: JsonElement?, type: String, arg: JsonElement?, stop: Interrupt): String? {
+private fun check(value: JsonElement?, type: String, arg: JsonElement?): String? {
     val empty = isEmpty(value)
     return when (type) {
         "required" -> when {
@@ -93,7 +96,7 @@ private fun check(value: JsonElement?, type: String, arg: JsonElement?, stop: In
         "email" -> when {
             empty -> null
             value !is JsonPrimitive || !value.isString -> "Please enter a valid email"
-            jsRegexMatches(emailPattern, value.content, stop) == true -> null
+            jsRegexMatches(emailPattern, value.content) == true -> null
             else -> "Please enter a valid email"
         }
         "url" -> when {
@@ -132,7 +135,7 @@ private fun check(value: JsonElement?, type: String, arg: JsonElement?, stop: In
         "pattern" -> {
             if (empty || value !is JsonPrimitive || !value.isString) return null
             val pattern = (arg as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-            if (jsRegexMatches(pattern, value.content, stop) == false) "Invalid format" else null
+            if (jsRegexMatches(pattern, value.content) == false) "Invalid format" else null
         }
         else -> null
     }
@@ -340,7 +343,7 @@ internal fun jsFormat(n: Double): String {
  * keeps a stack of its own, and V8 throws a RangeError there, which
  * upstream's `try` treats as no error) is no error too.
  */
-internal fun jsRegexMatches(pattern: String, text: String, stop: Interrupt = Interrupt {}): Boolean? {
+internal fun jsRegexMatches(pattern: String, text: String): Boolean? {
     val translated = translateJsRegex(pattern) ?: return null
     val compiled = try {
         Pattern.compile(translated)
@@ -348,7 +351,7 @@ internal fun jsRegexMatches(pattern: String, text: String, stop: Interrupt = Int
         return null
     }
     return try {
-        compiled.matcher(Interruptible(text, stop)).find()
+        compiled.matcher(text).find()
     } catch (_: StackOverflowError) {
         null
     }
