@@ -132,6 +132,9 @@ import Testing
     private static func hasPaint(_ image: CGImage) -> Bool { paintedPixels(image) > 0 }
 
     func rect(_ path: String) throws -> CGRect { try #require(frames[path], "Missing frame at \(path)") }
+
+    /// The frame drawn at `path`, or nil where nothing was laid out there.
+    func frame(at path: String) -> CGRect? { frames[path] }
 }
 
 extension LayoutPicture {

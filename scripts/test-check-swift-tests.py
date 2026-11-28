@@ -514,6 +514,29 @@ sys.exit(gate([root]))
         "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
     # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
     "mathInlineCopyWritesEverySourceByte()",
+        # YouTubePlayerTests: the mounted player against its loopback fixture.
+        "onlyTheBuiltEmbedAddressLoadsWithNoReferrerOrSharedCookie()",
+        "navigationFramesAndPopupsOutsideTheEmbedAreRefusedAndClickedLinksGoToTheBrowser()",
+        "aRedirectedEmbedIsRefusedBeforeItsTargetIsRequested()",
+        "theVideoLoadsOnlyOnceItsBoxComesIntoView()",
+        "aStreamedVideoWaitsForItsFullStatement()",
+        "aPlayingVideoKeepsItsPageWhenItsWindowHidesAndShows(_:)",
+        "closingTheWindowStopsTheVideoAndReopeningLoadsItAfresh()",
+        "removingTheVideoClosesItsPage()",
+        "onlyClicksInsideTheVideoReachIt()",
+        "aCrossOriginRedirectIsRefusedAndTheOtherOriginGetsNoRequest()",
+        "aRedirectPastTheRequestPolicyIsRefusedByTheResponsePolicy()",
+        "aServiceWorkerDoesNotOutliveItsClosedWindow()",
+        "aSourcelessFrameNavigatedByScriptIsRefused()",
+        "newWindowLinksWithOtherSchemesOpenNothing()",
+        "anEmbedServedAsADownloadIsRefusedAndNothingIsWritten()",
+        "aBasicChallengeShowsNoSheetAndIsNotRetriedWithCredentials()",
+        "javaScriptPanelsAndTheFilePickerOpenNothing()",
+        "aScriptClickOnANewWindowLinkIsNotHandedOff()",
+        "closingTheWindowDuringFullscreenReleasesThePlayer()",
+        "oneRealClickHandsOffAtMostOnce()",
+        "anEndedPageIsReopenedOnceWhileItsWindowShows()",
+        "anEndedPageInAHiddenWindowIsNotReopened()",
     )
     DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
     REDUCED_MOTION_TESTS = (

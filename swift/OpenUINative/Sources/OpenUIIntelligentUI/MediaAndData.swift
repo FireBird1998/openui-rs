@@ -35,9 +35,9 @@ extension IntelligentUI {
             .init("stacked", .boolean, optional: true),
             .init("height", .number, optional: true),
         ]) { element, _ in IntelligentChart(element: element) },
-        component("YouTube", "Embedded YouTube video by id or URL. Only a video you know exists.", [
+        defineComponent(name: "YouTube", description: "Embedded YouTube video by id or URL. Only a video you know exists.", props: [
             .init("video", .string),
             .init("title", .string, optional: true),
-        ]),
+        ]) { element, _ in YouTubeView(element: element) },
     ]
 }
