@@ -30,6 +30,12 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 uniffi = { version = "0.32", default-features = false }
 
 [dev-dependencies]
+# The pattern rule's differential golden (tests/pattern_golden.rs) runs here
+# because no proptest is in this crate's test graph, so regex-syntax builds
+# without its Unicode tables, as in release (#271). Not exported to Swift or Kotlin.
+openui-lang = { path = "../openui-lang", features = ["form-rules"] }
+# Only to prove, in that test, that regex-syntax has no Unicode tables.
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax"] }
 # Already used by the core; only measures ordinary stacks in binding tests.
 stacker = "0.1"
 test-alloc = { path = "../test-alloc" }

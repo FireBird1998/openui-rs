@@ -11,12 +11,23 @@ categories = ["parser-implementations"]
 
 [features]
 query-audit = []
+# lang-core's form rules (`form_rules`): the `pattern` rule's linear engine.
+# Off by default, so the WebAssembly package, which leaves it off, keeps its
+# size (#271). Nothing in a binding calls it yet.
+form-rules = ["dep:regex-automata", "dep:regex-syntax"]
 
 [dependencies]
 indexmap = "2"
 ryu-js = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 stacker = "0.1"
+# The `pattern` rule's linear engine (#271): a PikeVM built from a Thompson NFA.
+# No `perf` (aho-corasick and memchr stay out) and no `unicode` tables: the
+# translator spells out every class itself.
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "nfa-pikevm"], optional = true }
+# Already in the tree through regex-automata; used directly to put the scalar
+# prefix that keeps every match on a character boundary in front of a parsed pattern.
+regex-syntax = { version = "0.8.11", default-features = false, features = ["std"], optional = true }
 
 [dev-dependencies]
 openui-runtime = { path = "../openui-runtime" }
@@ -31,3 +42,13 @@ similar = "2"
 [[example]]
 name = "fuzz"
 test = true
+
+# The pattern rule's budget and size-limit edges (#271) need the feature.
+[[test]]
+name = "form_rules"
+required-features = ["form-rules"]
+
+# Times the pattern rule's linear engine per counted step (#271); run it in release.
+[[example]]
+name = "pattern_cost"
+required-features = ["form-rules"]

@@ -1167,6 +1167,21 @@ thread stack. Other workspace `stack_size` tests check deep completion, explicit
 limit cuts or injected stalls; none requires the first call to grow solely
 because of a requested thread stack size.
 
+## The pattern rule (#271)
+
+```bash
+cargo test -p openui-lang --features form-rules form_rules        # translator unit tests and the limits
+OPENUI_REQUIRE_NO_UNICODE_TABLES=1 cargo test -p openui-ffi --test pattern_golden
+scripts/regen-pattern-golden.sh                                    # needs Bun and Node; installs nothing
+cargo run --release -p openui-lang --features form-rules --example pattern_cost
+```
+
+The core's `form_rules` module (behind the `form-rules` feature, which the WebAssembly package leaves off) answers lang-core's `pattern` rule, `new RegExp(arg).test(value)`, on a PikeVM. `conformance/pattern-golden.tsv` records that call's result, or its throw, from Bun (JavaScriptCore) and Node (V8) for the recorded model patterns, the Swift form-validation cases, every construct row of #253's appendix A and addendum, and 640 generated patterns over values with astral characters, lone surrogates and line terminators; `reference/pattern-golden.mjs` makes it. Strings are ASCII JSON literals, so lone surrogates survive. Where the engines differ, Node 22's V8 throws on ES2025 syntax (`(?i:…)` modifiers, a group name repeated in different alternatives) and the test expects JavaScriptCore's answer; the file's header lists every such row by name. `tests/pattern_golden.rs` requires every row the linear engine answers to equal JavaScript, except the rows it names: one whose NFA no size limit holds (refused); two that show a genuine U+10F800+ character read as the lone surrogate it stands in for; four group names JavaScriptCore throws on where V8 and the specification accept, and one (U+2E2F, Pattern_Syntax) it accepts where they throw, all with V8 expected; and four case pairs added in Unicode 16, which the core (Rust's case data, Unicode 17) folds as V8 and the specification's Canonicalize do, and JavaScriptCore doesn't. V8's column shows a throw for those only because V8 12.4 lacks modifier syntax. Group names are judged by Unicode 16.0's ID_Start and ID_Continue, in `crates/openui-lang/src/form_rules/id_tables.rs`, which `scripts/gen-id-tables.py` generates from regex-syntax's tables in the cargo cache. Rows that need lookaround or a backreference are counted and left to #272.
+
+The golden lives in `openui-ffi` because no proptest is in that crate's test graph, so regex-syntax has no Unicode tables there, as in a release build. `cargo test --all` turns them back on for the whole workspace, so `scripts/check.sh` runs the golden again on its own with `OPENUI_REQUIRE_NO_UNICODE_TABLES=1`, which makes it fail if the tables are present. A unit test (`the_translator_emits_only_its_own_small_grammar`) checks that every translated golden pattern stays inside the translator's output grammar, which needs no tables.
+
+`tests/form_rules.rs` counts work in steps, never time: the freezing patterns (`(a+)+$`, `(a|aa)+$`, `(a*)*b`, `(x+x+)+y`) cost exactly their NFA's weight times the value's bytes plus one, up to 100,000 units; the step budget gives the answer at the cost and `OverBudget` one below; the size limit, found by bisection, gives the answer at its edge and `OverBudget` one byte below. `no_match_ends_inside_a_character_so_the_engine_searches_once` pins the one-pass search: the engine starts matches only at character boundaries, so on an NFA without UTF-8 filtering no match ends inside a character (with regex-automata's byte-wise unanchored start, `\B` on `"a-" × 10,000 + "aéa"` made it search again from every later byte). The stack tests run a 249-level pattern on a 64 KiB thread and on threads just above the 128 KiB red zone, also at opt-level 0. The `pattern_cost` example prints time per counted step and the compile's time at each size limit, with the load average, for choosing the two limits; no default is chosen in the code.
+
 ## Invariants
 
 ```bash

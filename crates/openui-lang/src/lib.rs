@@ -404,6 +404,11 @@ mod defined_library;
 mod enrich;
 mod evaluate;
 mod expr;
+// lang-core's form rules: the `pattern` rule on a linear engine with a step
+// budget (#271). Behind the `form-rules` feature, which the WebAssembly
+// package leaves off.
+#[cfg(feature = "form-rules")]
+pub mod form_rules;
 mod free;
 mod host_json;
 mod js;
