@@ -85,6 +85,26 @@ class LiveProgramScreenTest {
     }
 
     @Test
+    fun aLongTextIsLaidOutAgainAfterTheActivityIsRecreatedAndAfterTheBackground() {
+        val model = screen.activity.model
+        // Longer than Material's Text draws here, so laid out on a worker.
+        val text = "word ".repeat(2_000).trim()
+        assertTrue(text.length > longTextFrom)
+        onMain { model.live.show("root = TextContent(\"$text\")") }
+        screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
+
+        screen.activityRule.scenario.recreate()
+        screen.waitForIdle()
+        // A new composition, laid out again from nothing.
+        screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
+
+        screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(model.cleared)
+    }
+
+    @Test
     fun finishingTheActivityDisposesTheLiveProgram() {
         val model = screen.activity.model
         onMain { model.live.show(greeting) }

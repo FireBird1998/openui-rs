@@ -92,4 +92,7 @@ cancellation and disposal in flight are proved the same way.
   the main thread.
 - Forms, actions and host events (#261) are calls of the same kind.
 - A drawing of a large tree still costs what Compose spends on it on the
-  main thread; that is #262's.
+  main thread. #262 moved the one such cost that grows with a single
+  element, laying out a long text, to a worker, drawing only the lines in
+  view (`kotlin/OpenUICompose/README.md`, "Long text"); a tree of very many
+  elements is still composed and laid out on the main thread.
