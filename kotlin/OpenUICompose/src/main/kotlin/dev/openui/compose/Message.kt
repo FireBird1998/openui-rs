@@ -66,7 +66,10 @@ public sealed interface McpToolOutcome {
  * surrogate included; a lone surrogate in an attribute is refused by the
  * core as [OpenUIException.Kind.InvalidAttribute] (upstream's `URIError`).
  * Parts past the core's message size limit are refused with
- * [OpenUIException.Kind.LimitExceeded].
+ * [OpenUIException.Kind.LimitExceeded], and so is a list of more attribute
+ * pairs than can fit in a message, before anything is built, as
+ * OpenUINative refuses it. More pairs than can fit in a message are refused
+ * even when keys repeat.
  */
 public suspend fun buildMessage(
     content: String,
@@ -80,7 +83,43 @@ internal fun buildMessageText(
     context: JsonElement?,
     attributes: List<Pair<String, String>>,
     end: Boolean,
+): String = messageText(content, context, attributes, end, maxAttributes)
+
+/**
+ * The core's message limit: a pinned copy of `MAX_PROGRAM_SIZE` (1 MiB), the
+ * most bytes of message parts the core's `buildMessage` admits; past it the
+ * core refuses with `MessageError::ProgramSize` ([messageTooLarge]). It is
+ * the core's limit, not this library's, restated as OpenUINative's
+ * `messageByteLimit` restates it, since the binding doesn't expose it.
+ * MessageInputTest sends parts of exactly this many bytes, and one more,
+ * to the core directly and fails if the core's limit changes.
+ */
+internal const val maxMessageBytes: Long = 1L * 1024 * 1024
+
+/**
+ * The most attribute pairs [buildMessage] takes, as OpenUINative's guard
+ * has it (`messageByteLimit / 5`): each pair takes at least five bytes in
+ * the parts (`"":""`), so a list of more can't fit under the core's
+ * message limit ([maxMessageBytes]) and is refused before its map is built.
+ */
+internal const val maxAttributes: Long = maxMessageBytes / 5
+
+/**
+ * [buildMessageText] with its attribute guard at [attributeLimit] pairs.
+ * The tests pass `Long.MAX_VALUE` to run the path as it was before the
+ * guard.
+ */
+internal fun messageText(
+    content: String,
+    context: JsonElement?,
+    attributes: List<Pair<String, String>>,
+    end: Boolean,
+    attributeLimit: Long,
 ): String {
+    // Before anything is built, as OpenUINative's guard is; the pairs are
+    // counted as they are read too, so a size that understates the list
+    // doesn't let more through.
+    if (attributes.size > attributeLimit) throw messageTooLarge()
     // The parts, as one tree written by jsonText: no caller's value is
     // spliced into the text. An attribute map keeps a key's first place and
     // its last value, as a JavaScript object does; the core orders the keys.
@@ -89,7 +128,12 @@ internal fun buildMessageText(
     if (context != null) parts["context"] = if (isNonFinite(context)) JsonPrimitive("null") else context
     if (attributes.isNotEmpty()) {
         val map = LinkedHashMap<String, JsonElement>()
-        for ((key, value) in attributes) map[key] = JsonPrimitive(value)
+        var read = 0L
+        for ((key, value) in attributes) {
+            read += 1
+            if (read > attributeLimit) throw messageTooLarge()
+            map[key] = JsonPrimitive(value)
+        }
         parts["attributes"] = JsonObject(map)
     }
     if (end) parts["end"] = JsonPrimitive(true)
@@ -194,13 +238,22 @@ internal fun actionUserMessageText(label: String, formState: JsonElement?, conte
     return if (label.isEmpty()) built.substring(built.indexOf('\n') + 1) else built
 }
 
-/** JavaScript truthiness of a JSON value: false for null, false, "", zero and NaN. */
+/**
+ * JavaScript truthiness of a JSON value: false for null, false, "", zero and
+ * NaN. A non-string value is first held to the writer's literal rule (by
+ * writing it, [jsonText]), so one whose text isn't a JSON literal is refused
+ * with [OpenUIException.Kind.Decode] as the writer refuses it, never read as
+ * a number or a boolean (Kotlin reads `0d` and `0x0p0` as zero, kotlinx
+ * reads `FALSE` as false) and left out.
+ */
 private fun isTruthy(value: JsonElement): Boolean = when (value) {
     JsonNull -> false
     is JsonPrimitive -> when {
         value.isString -> value.content.isNotEmpty()
-        value.booleanOrNull != null -> value.booleanOrNull!!
-        else -> value.content.toDoubleOrNull().let { it == null || (it != 0.0 && !it.isNaN()) }
+        else -> {
+            jsonText(value)
+            value.booleanOrNull ?: value.content.toDoubleOrNull().let { it == null || (it != 0.0 && !it.isNaN()) }
+        }
     }
     else -> true
 }

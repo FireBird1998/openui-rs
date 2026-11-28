@@ -85,6 +85,27 @@ class MessageInputTest {
         }
     }
 
+    @Test
+    fun aFormStateThatReadsAsZeroOrFalseButIsNotAJsonLiteralIsRefused() = runBlocking<Unit> {
+        // Kotlin's toDoubleOrNull reads these as numbers (0d and 0x0p0 as
+        // zero) and kotlinx's booleanOrNull reads FALSE as false: without a
+        // context they were left out as falsy. Truthiness is now decided
+        // only for a value the writer would write, so each is refused as any
+        // other forged literal is, with a context or without.
+        for (text in listOf("0d", "0x0p0", "+0", ".0", "0f", "FALSE", "1d")) {
+            for (context in listOf(null, JsonPrimitive(1))) {
+                val error = assertKind(OpenUIException.Kind.Decode) {
+                    buildActionUserMessage("L", formState = JsonUnquotedLiteral(text), context = context)
+                }
+                assertEquals("$text with context $context", "not a JSON literal: $text", error.message)
+            }
+        }
+        // Real zeros are JSON literals and falsy: left out without a context, as upstream leaves them out.
+        for (zero in listOf(JsonPrimitive(0), JsonUnquotedLiteral("-0"), JsonUnquotedLiteral("0.0"), JsonUnquotedLiteral("0e0"))) {
+            assertEquals("$zero", "]]>openui:content\nL\n]]>openui:context\n[\"User clicked: L\"]", buildActionUserMessage("L", formState = zero))
+        }
+    }
+
     private val mib = 1 shl 20
 
     /** The core's refusal of [parts] sent to it directly, as this library reports it. */
@@ -126,6 +147,23 @@ class MessageInputTest {
             assertEquals(direct.kind, caller.kind)
             assertEquals(direct.message, caller.message)
         }
+    }
+
+    @Test
+    fun thePinnedMessageLimitIsTheCores() {
+        // Parts text of exactly maxMessageBytes bytes is admitted by the core
+        // itself; one byte more is refused by it, with the size refusal. The
+        // parts are padded with JSON whitespace so the message the core
+        // writes stays small: the core holds what it writes to the same
+        // limit, and this checks the limit on what it reads.
+        assertEquals(mib.toLong(), maxMessageBytes)
+        val parts = { bytes: Long -> "{\"content\":\"b\"}" + " ".repeat((bytes - 15).toInt()) }
+        assertEquals(maxMessageBytes, parts(maxMessageBytes).length.toLong())
+        val built = core { generatedBuildMessage(parts(maxMessageBytes)) }
+        assertEquals("]]>openui:content\nb", built)
+        val over = coreRefusalOf(parts(maxMessageBytes + 1))
+        assertEquals(OpenUIException.Kind.LimitExceeded, over.kind)
+        assertEquals("message exceeds the program-size limit", over.message)
     }
 
     @Test

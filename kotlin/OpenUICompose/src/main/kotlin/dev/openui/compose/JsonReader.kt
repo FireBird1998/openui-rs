@@ -10,10 +10,11 @@ import kotlinx.serialization.json.JsonUnquotedLiteral
 
 /**
  * The JSON text the core returns (the evaluated tree, the store's
- * snapshot, a parse result, a response bundle, a diagnostic) read into
- * kotlinx's JSON values, as `Json.parseToJsonElement` reads it, with one
- * difference: it keeps the containers still open on a stack of its own, not
- * on the thread's. The core admits values nested 800 deep, and kotlinx's
+ * snapshot, a parse result, a response bundle, a diagnostic, and to the
+ * message functions a parsed message's parts and an MCP tool outcome) read
+ * into kotlinx's JSON values, as `Json.parseToJsonElement` reads it, with
+ * one difference: it keeps the containers still open on a stack of its own,
+ * not on the thread's. The core admits values nested 800 deep, and kotlinx's
  * reader overflows a 256 KiB stack (the size of some Android worker
  * threads) at about 376 levels; this one doesn't, whatever the depth.
  *
