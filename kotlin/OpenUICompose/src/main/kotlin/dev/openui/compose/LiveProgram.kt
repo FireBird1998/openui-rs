@@ -82,14 +82,17 @@ public data class BindingProp(
  * [resume] refuses with [OpenUIException.Kind.Disposed]. While the response
  * [isBlocked], [click] and [run] do nothing and return normally, as upstream
  * ignores the click, and [enter] and [write] refuse; app writes ([set],
- * [setField]) and [resume] work. Tool calls through a tool provider come with #81.
+ * [setField]) and [resume] work.
+ *
+ * A tool provider performs the program's queries and mutations once
+ * attached ([attachToolProvider], ToolProvider.kt).
  */
 public class LiveProgram internal constructor(
     internal val library: Library,
     root: String?,
     promptSpec: String?,
     bindings: List<BindingProp>,
-    private val work: CoroutineDispatcher,
+    internal val work: CoroutineDispatcher,
     onHostEvent: (HostEvent) -> Unit = {},
 ) : AutoCloseable {
     /**
@@ -138,7 +141,7 @@ public class LiveProgram internal constructor(
         BindingProp(appName(it.component, "a binding prop's component name"), appName(it.prop, "a binding prop's prop name"))
     }
 
-    private val session: RuntimeSession = core {
+    internal val session: RuntimeSession = core {
         val session = RuntimeSession(library.inner, promptSpec?.let { responseText(it, streaming = false) })
         try {
             for (binding in bindingNames) session.markBinding(binding.component, binding.prop)
@@ -161,11 +164,17 @@ public class LiveProgram internal constructor(
     private val calls = Mutex()
     private val lifetime = Lifetime()
 
+    /** The tool provider driver while one is attached (ToolProvider.kt); set and cleared in a turn. */
+    @Volatile internal var driver: QueryDriver? = null
+
+    /** Why queries are paused (ToolProvider.kt). */
+    internal val queryPause = QueryPause()
+
     /**
      * One publication: no reader sees a new root with an old store snapshot,
      * limit flags, identity or blocked flag.
      */
-    private class Display(
+    internal class Display(
         val root: Element? = null,
         val errors: List<RuntimeIssue> = emptyList(),
         val state: JsonObject = JsonObject(emptyMap()),
@@ -189,6 +198,8 @@ public class LiveProgram internal constructor(
         val generation: Long = 0,
         /** The core's handle on this evaluation, which finds an action plan in it; used only by calls, under the lock. */
         val evaluation: EvaluationHandle? = null,
+        /** The queries' status from this evaluation (ToolProvider.kt). */
+        val queries: QueryStatus = QueryStatus(),
     )
 
     private var display: Display by mutableStateOf(Display())
@@ -249,6 +260,12 @@ public class LiveProgram internal constructor(
 
     /** The core's parser diagnostic for a response bundle whose scripts section is invalid. */
     public val parserError: JsonElement? get() = display.parserError
+
+    /**
+     * What the queries are doing, from the evaluation on screen; empty
+     * without a tool provider ([attachToolProvider]).
+     */
+    public val queries: QueryStatus get() = display.queries
 
     /**
      * Shows a whole program. The core parses it in one go against the
@@ -849,6 +866,9 @@ public class LiveProgram internal constructor(
      * Calling it again does nothing.
      */
     public fun dispose() {
+        // Outstanding tool calls and the refresh timer are cancelled at once;
+        // nothing they would deliver reaches the session (ToolProvider.kt).
+        driver?.stop()
         if (lifetime.end()) release()
         // A click waiting for the form-check thread ends now, Disposed; one
         // whose match is running ends so when the match ends.
@@ -864,41 +884,42 @@ public class LiveProgram internal constructor(
         display.evaluation?.close()
     }
 
-    /**
-     * What one call produced: the display to publish (none for null), what
-     * the call returns, the host events to hand over after the publication,
-     * and an error to throw after them.
-     */
-    private class Turn<T>(
-        val display: Display?,
-        val value: T,
-        val events: List<HostEvent> = emptyList(),
-        val thrown: Throwable? = null,
-    )
-
     /** [call] for a call that returns nothing. */
     private suspend fun perform(operation: (Display) -> Display?) {
         call { current -> Turn(operation(current), Unit) }
     }
 
     /**
-     * Runs one call: after the calls before it, with what is shown as it
-     * is now, on the worker dispatcher; then publishes what it produced on
-     * the caller's dispatcher, and hands its host events to [onHostEvent]
-     * there. A call cancelled while it waits for its turn does nothing; once
-     * it has its turn, the core's part is not cancelled halfway, and what it
-     * did is published and its events handed over (#268).
+     * Runs one call of the core ([show], [set], [write], [enter],
+     * [setField], [field], [isPristine], [run], [resume] and both turns of a
+     * [click]) in a [turn], with the queries kept up to date around it
+     * ([queryTurn], ToolProvider.kt).
      */
-    private suspend fun <T> call(operation: (Display) -> Turn<T>): T {
+    private suspend fun <T> call(operation: (Display) -> Turn<T>): T =
+        turn { current -> queryTurn(current, operation) }
+
+    /**
+     * Runs one turn: after the calls before it, with what is shown as it
+     * is now, on the worker dispatcher; then publishes what it produced on
+     * the caller's dispatcher, does there what it hands the caller's
+     * dispatcher while it still has its turn (the tool provider driver
+     * starts calls there), and hands its host events to [onHostEvent]
+     * there. Its reports go out after the turn, then its error is thrown.
+     * A call cancelled while it waits for its turn does nothing; once it has
+     * its turn, the core's part is not cancelled halfway, and what it did is
+     * published and its events handed over (#268).
+     */
+    internal suspend fun <T> turn(operation: (Display) -> Turn<T>): T {
         val callers = functions.admit()
-        return calls.withLock {
-            // From here on the call is not cancelled: the result of a
-            // withContext returning into a cancelled coroutine is dropped,
-            // so the switch to the worker, the publication and the events
-            // all happen inside a non-cancellable context on the caller's
-            // dispatcher. A cancelled caller sees its cancellation once this
-            // is done.
-            withContext(NonCancellable) {
+        calls.lock()
+        // From here on the call is not cancelled: the result of a
+        // withContext returning into a cancelled coroutine is dropped,
+        // so the switch to the worker, the publication and the events
+        // all happen inside a non-cancellable context on the caller's
+        // dispatcher. A cancelled caller sees its cancellation once this
+        // is done.
+        return withContext(NonCancellable) {
+            val turn = try {
                 if (!lifetime.enter()) throw disposed()
                 val current = display
                 val turn = withContext(work) {
@@ -918,15 +939,22 @@ public class LiveProgram internal constructor(
                     }
                 }
                 turn.display?.let { display = it }
+                // The driver's calls start before the app's handler runs, so
+                // a handler that throws leaves no wanted call unstarted.
+                turn.dispatch()
                 turn.events.forEach { onHostEvent(it) }
-                turn.thrown?.let { throw it }
-                turn.value
+                turn
+            } finally {
+                calls.unlock()
             }
+            turn.report()
+            turn.thrown?.let { throw it }
+            turn.value
         }
     }
 
     /** The tree evaluated again from the store as it is now. */
-    private fun evaluated(current: Display): Display {
+    internal fun evaluated(current: Display): Display {
         if (current.program == null) {
             return Display(
                 state = parseObject(session.snapshot(), "the store's snapshot"),
@@ -982,6 +1010,7 @@ public class LiveProgram internal constructor(
             program = program,
             generation = generation,
             evaluation = output.evaluation,
+            queries = queryStatus(output.querySnapshotJson, output.queryEvaluationError),
         )
     }
 
