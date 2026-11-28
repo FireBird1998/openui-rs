@@ -79,9 +79,10 @@ public data class BindingProp(
  * for the app: the plan carries on when [resume] is given it, with
  * success or failure. Nothing blocks a thread while it waits, and the plan
  * waits only in the core; disposing the live program ends it, and a later
- * [resume] refuses with [OpenUIException.Kind.Disposed]. Interactions are
- * refused while the response [isBlocked]; app writes ([set], [setField]) and
- * [resume] are not. Tool calls through a tool provider come with #81.
+ * [resume] refuses with [OpenUIException.Kind.Disposed]. While the response
+ * [isBlocked], [click] and [run] do nothing and return normally, as upstream
+ * ignores the click, and [enter] and [write] refuse; app writes ([set],
+ * [setField]) and [resume] work. Tool calls through a tool provider come with #81.
  */
 public class LiveProgram internal constructor(
     internal val library: Library,
@@ -534,8 +535,11 @@ public class LiveProgram internal constructor(
      * The fields are read in the click's turn; their rules are checked after
      * it, outside the call lock, on the one thread the library keeps for form
      * checks (never the main thread, never `Dispatchers.Default`), and the
-     * action then runs in a second turn, on what is drawn then (a click from a
-     * draw that has gone is refused as stale).
+     * action then runs in a later turn, only if the fields hold what was
+     * checked: a field changed during the check is checked again, as often
+     * as that takes, and the click gives that check's errors or runs with the
+     * new values. A click from a draw that has gone (a new program shown
+     * meanwhile) is refused as stale.
      *
      * **A `pattern` rule is written by the model, and a match can take
      * arbitrarily long** (a pattern such as `^(a+)+$` backtracks
@@ -549,41 +553,81 @@ public class LiveProgram internal constructor(
      * is running ends that way when the match ends, never with an answer.
      */
     public suspend fun click(button: Element, form: String? = null): ActionResult {
-        val fields = call { current ->
+        // The invariant: a plan runs only if the fields it was checked against
+        // are the fields in the store at the moment it runs. The check runs
+        // outside the call lock (a match can take arbitrarily long), so check
+        // and run are made atomic with respect to field values by reading the
+        // fields again in the turn that runs the plan: if any checked field's
+        // value, its rules, or which fields are checked (the recorded tab
+        // included) differ from what was checked, the new fields are checked
+        // again, as often as that takes, and the plan runs only after a check
+        // of exactly what the store then holds. A new program shown meanwhile
+        // makes the button stale, the path any replaced drawing takes.
+        var fields = call { current ->
             if (current.blocked) return@call Turn(null, null)
             val drawn = currentElement(current, button, form) ?: throw stale()
             label(drawn)
-            val checked = if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
-                fieldsToCheck(current, drawn, form?.let { readName(it, "the form name") })
-            } else {
-                emptyList()
-            }
-            Turn<List<FieldCheck>?>(null, checked)
+            Turn<List<FieldCheck>?>(null, checkedFields(current, drawn, form))
         } ?: return ActionResult()
-        if (fields.isNotEmpty()) {
-            val errors = coroutineScope {
-                val check = async {
-                    PatternThread.turn.withLock { withContext(PatternThread.dispatcher) { checked(fields) } }
-                }
-                waitingChecks.add(check)
-                if (lifetime.isEnded) check.cancel()
-                try {
-                    check.await()
-                } catch (cancelled: CancellationException) {
-                    if (lifetime.isEnded) throw disposed()
-                    throw cancelled
-                } finally {
-                    waitingChecks.remove(check)
-                }
+        while (true) {
+            if (fields.isNotEmpty()) {
+                val errors = checkedOnPatternThread(fields)
+                if (errors.isNotEmpty()) return ActionResult(fieldErrors = errors)
             }
-            if (errors.isNotEmpty()) return ActionResult(fieldErrors = errors)
-        }
-        return call { current ->
-            if (current.blocked) return@call Turn(null, ActionResult())
-            val drawn = currentElement(current, button, form) ?: throw stale()
-            ran(current, drawn, "action", label(drawn), form)
+            val checkedAgainst = fields
+            val outcome: Any = call { current ->
+                if (current.blocked) return@call Turn<Any>(null, ActionResult())
+                val drawn = currentElement(current, button, form) ?: throw stale()
+                val now = checkedFields(current, drawn, form)
+                if (!sameChecks(now, checkedAgainst)) return@call Turn<Any>(null, Recheck(now))
+                val ran = ran(current, drawn, "action", label(drawn), form)
+                Turn<Any>(ran.display, ran.value, ran.events, ran.thrown)
+            }
+            if (outcome is Recheck) fields = outcome.fields else return outcome as ActionResult
         }
     }
+
+    /** The fields changed while they were checked: these are the store's now, to check again. */
+    private class Recheck(val fields: List<FieldCheck>)
+
+    /** The fields a click of [drawn] checks: none unless it is a primary button whose action sends something away. */
+    private fun checkedFields(current: Display, drawn: Element, form: String?): List<FieldCheck> =
+        if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
+            fieldsToCheck(current, drawn, form?.let { readName(it, "the form name") })
+        } else {
+            emptyList()
+        }
+
+    /** Whether [a] and [b] are the same fields, in order, with the same values and rules. */
+    private fun sameChecks(a: List<FieldCheck>, b: List<FieldCheck>): Boolean =
+        a.size == b.size && a.indices.all { i ->
+            a[i].name == b[i].name && sameJson(a[i].value, b[i].value) &&
+                (a[i].rules == null && b[i].rules == null || a[i].rules != null && b[i].rules != null && sameValue(a[i].rules!!, b[i].rules!!))
+        }
+
+    /**
+     * [fields]' errors, checked on [PatternThread] in its turn, outside the
+     * call lock; a click waiting for the thread ends when cancelled or when
+     * this live program is disposed (Disposed).
+     */
+    private suspend fun checkedOnPatternThread(fields: List<FieldCheck>): Map<String, String> = coroutineScope {
+        val check = async {
+            PatternThread.turn.withLock { withContext(PatternThread.dispatcher) { checked(fields) } }
+        }
+        waitingChecks.add(check)
+        if (lifetime.isEnded) check.cancel()
+        try {
+            check.await()
+        } catch (cancelled: CancellationException) {
+            if (lifetime.isEnded) throw disposed()
+            throw cancelled
+        } finally {
+            waitingChecks.remove(check)
+        }
+    }
+
+    /** A test seam: called on [PatternThread] as each check of a click's fields begins. */
+    internal var beforeCheck: (suspend () -> Unit)? = null
 
     /** A Button's label as the message it sends; refused when it isn't text. */
     private fun label(drawn: Element): String = textOf(drawn.prop("label")) ?: if (drawn.partial) "" else
@@ -618,6 +662,7 @@ public class LiveProgram internal constructor(
      * with that cancellation or Disposed, only when the match ends.
      */
     private suspend fun checked(fields: List<FieldCheck>): Map<String, String> {
+        beforeCheck?.invoke()
         val errors = LinkedHashMap<String, String>()
         for (field in fields) {
             stopIfEnded()

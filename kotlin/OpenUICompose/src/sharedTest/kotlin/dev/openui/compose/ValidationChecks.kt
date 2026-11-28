@@ -95,6 +95,17 @@ object ValidationChecks {
         Case("""{"max": 1}""", "[[0], [3]]", null),
         Case("""{"max": 1}""", "[[7]]", "Must be no more than 1"),
         Case("""{"numeric": true}""", "true", "Must be a number"),
+        // Number(list) is Number(String(list)), whose null items join as "" (V8, node 22.23.5,
+        // and upstream's validation.ts run on it): Number([null]) and Number([[null]]) are 0,
+        // Number([null, null]) and Number([1, [null]]) are NaN.
+        Case("""{"min": [null]}""", "-1", "Must be at least 0"),
+        Case("""{"min": [null]}""", "5", null),
+        Case("""{"minLength": [null]}""", "\"x\"", null),
+        Case("""{"maxLength": [null]}""", "\"x\"", "Must be no more than 0 characters"),
+        Case("""{"maxLength": [null]}""", "\"\"", null),
+        Case("""{"min": [[null]]}""", "-1", "Must be at least 0"),
+        Case("""{"min": [null, null]}""", "5", "Must be at least NaN"),
+        Case("""{"min": [1, [null]]}""", "5", "Must be at least NaN"),
     )
 
     /** `new RegExp(pattern).test(value)`, as V8 answered it; null where V8 refused the pattern. */
