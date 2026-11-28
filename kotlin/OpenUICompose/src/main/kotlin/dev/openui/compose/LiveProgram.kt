@@ -3,6 +3,8 @@ package dev.openui.compose
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.openui.compose.ffi.ActionOutput
+import dev.openui.compose.ffi.EvaluationHandle
 import dev.openui.compose.ffi.EvaluationOutput
 import dev.openui.compose.ffi.ParseOutput
 import dev.openui.compose.ffi.ResponseState
@@ -62,7 +64,18 @@ public data class BindingProp(
  * the library's root, a [BindingProp]'s names) holding one is refused with
  * [OpenUIException.Kind.InvalidArgument], not changed (ruled on #261).
  *
- * Forms, actions, host events and tool calls come with #261 and #81.
+ * **Forms, actions and host events.** A person's interactions are calls of
+ * the same kind: [enter] a value into a field, [click] a button (which
+ * checks its form's fields by the program's rules first, as upstream's
+ * does), or [run] an element's action. What a plan asks of the app (send a
+ * message to the assistant, open a link, a custom action, a query or
+ * mutation) reaches [onHostEvent] as a [HostEvent]. A mutation's event waits
+ * for the app: the plan carries on when [resume] is given it, with
+ * success or failure. Nothing blocks a thread while it waits, and the plan
+ * waits only in the core; disposing the live program ends it, and a later
+ * [resume] refuses with [OpenUIException.Kind.Disposed]. Interactions are
+ * refused while the response [isBlocked]; app writes ([set], [setField]) and
+ * [resume] are not. Tool calls through a tool provider come with #81.
  */
 public class LiveProgram internal constructor(
     internal val library: Library,
@@ -70,6 +83,7 @@ public class LiveProgram internal constructor(
     promptSpec: String?,
     bindings: List<BindingProp>,
     private val work: CoroutineDispatcher,
+    onHostEvent: (HostEvent) -> Unit = {},
 ) : AutoCloseable {
     /**
      * A session for programs in [library]. [root] is the library's root
@@ -82,14 +96,23 @@ public class LiveProgram internal constructor(
      *
      * A name holding a lone surrogate, in [root], the library's root or
      * [bindings], is refused with [OpenUIException.Kind.InvalidArgument]
-     * before anything is made.
+     * before anything is made. [onHostEvent] receives the host events.
      */
     public constructor(
         library: Library,
         root: String? = null,
         promptSpec: String? = null,
         bindings: List<BindingProp> = emptyList(),
-    ) : this(library, root, promptSpec, bindings, Dispatchers.Default)
+        onHostEvent: (HostEvent) -> Unit = {},
+    ) : this(library, root, promptSpec, bindings, Dispatchers.Default, onHostEvent)
+
+    /**
+     * Receives every host event, in order: what a program asks the app to
+     * do. It is called on the dispatcher of the call that produced the
+     * events ([run], [click], [resume]; the main dispatcher in an app), after
+     * what the call changed is shown, and before that call returns.
+     */
+    public var onHostEvent: (HostEvent) -> Unit = onHostEvent
 
     private val functions = FunctionCalls()
 
@@ -152,6 +175,8 @@ public class LiveProgram internal constructor(
         val program: Any? = null,
         /** Which evaluation this is; it rises with each one. */
         val generation: Long = 0,
+        /** The core's handle on this evaluation, which finds an action plan in it; used only by calls, under the lock. */
+        val evaluation: EvaluationHandle? = null,
     )
 
     private var display: Display by mutableStateOf(Display())
@@ -329,10 +354,7 @@ public class LiveProgram internal constructor(
      */
     public suspend fun write(marker: BindingMarker, value: JsonElement) {
         perform { current ->
-            if (current.blocked) {
-                throw current.responseError?.let { OpenUIException(OpenUIException.Kind.Blocked, it) }
-                    ?: OpenUIException(OpenUIException.Kind.Streaming, "a response is streaming, so nothing was done")
-            }
+            refuseWhileBlocked(current)
             val origin = marker.origin
             if (origin == null || origin.program !== current.program ||
                 (origin.generation != current.generation &&
@@ -352,6 +374,311 @@ public class LiveProgram internal constructor(
         return origin.program === current.program && origin.generation == current.generation
     }
 
+    // Forms
+
+    /**
+     * Enters what a person typed or picked into the form control drawn from
+     * [into] (an Input, TextArea or Select, or an app's own field), inside
+     * the form [form] (null outside a form): through its binding marker when
+     * its `value` prop is one, or else into the form field its `name` prop
+     * names, which the form's events then carry. The tree is evaluated
+     * again. Entering the value it already holds does nothing, as upstream's
+     * controls write nothing then. A null [value] makes a form field
+     * undefined; a binding refuses it ([OpenUIException.Kind.RefusedWrite]).
+     *
+     * Refused, changing nothing: while the response [isBlocked]; with
+     * [OpenUIException.Kind.Stale] when what was drawn from [into] is gone
+     * (see [run]); with [OpenUIException.Kind.InvalidArgument] for an element
+     * with no name; and with [OpenUIException.Kind.RefusedWrite] when the
+     * store refuses the value, or the form or field name holds a lone
+     * surrogate.
+     */
+    public suspend fun enter(value: JsonElement?, into: Element, form: String? = null) {
+        perform { current ->
+            refuseWhileBlocked(current)
+            val element = currentElement(current, into, form) ?: throw stale()
+            val name = textOf(element.prop("name"))
+                ?: throw OpenUIException(OpenUIException.Kind.InvalidArgument, "${element.typeName} has no name to enter a value under")
+            val formName = form?.let { writeName(it, "the form name") }
+            val fieldName = writeName(name, "the field name")
+            if (sameJson(value, heldValue(current, element, fieldName, formName, composite = true))) return@perform null
+            val bound = element.prop("value") as? PropValue.Binding
+            val changed = if (bound != null) {
+                value ?: throw OpenUIException(OpenUIException.Kind.RefusedWrite, "a binding cannot be set to undefined")
+                session.writeBinding(coreJson(bound.marker.json), coreJson(value))
+            } else {
+                session.setField(formName, null, fieldName, value?.let(::coreJson), true).changed
+            }
+            if (changed) evaluated(current) else null
+        }
+    }
+
+    /**
+     * Writes a form field that no binding holds, as upstream's renderer
+     * writes one: `{value, componentType}` under [name] in the form [form]'s
+     * entry of the store (at the top level when [form] is null or empty). A
+     * null [value] makes it undefined. [componentType] is kept beside the
+     * value and travels in events' form state; upstream's own Input and
+     * Select give none. [save] asks for the state to be saved now, as
+     * upstream's renderer then calls its save callback; the result says
+     * whether it was asked. The tree is evaluated again if the store changed.
+     *
+     * An app write, like [set]: it works while a response streams. Throws,
+     * with the core's kind, if the store refuses the value; a form, field or
+     * component name holding a lone surrogate is refused with
+     * [OpenUIException.Kind.RefusedWrite]. Then nothing changed.
+     */
+    public suspend fun setField(
+        form: String?,
+        name: String,
+        value: JsonElement?,
+        componentType: String? = null,
+        save: Boolean = true,
+    ): FieldWrite = call { current ->
+        val written = session.setField(
+            form?.let { writeName(it, "the form name") },
+            componentType?.let { writeName(it, "the component type") },
+            writeName(name, "the field name"),
+            value?.let(::coreJson),
+            save,
+        )
+        Turn(if (written.changed) evaluated(current) else null, FieldWrite(written.changed, written.saveRequested))
+    }
+
+    /**
+     * A form field's value, as the core reads it: in [form]'s fields (a
+     * top-level field when [form] is null or empty), its `value` when it is
+     * a stored `{value, componentType}`; null when it is undefined. A name
+     * holding a lone surrogate is refused with
+     * [OpenUIException.Kind.InvalidArgument].
+     */
+    public suspend fun field(form: String?, name: String): JsonElement? = call {
+        Turn(null, readField(form?.let { readName(it, "the form name") }, readName(name, "the field name")))
+    }
+
+    /**
+     * Whether the state variable or field [name] is pristine: it holds its
+     * declared starting value, which a later program's declaration may
+     * replace, as the core's store reports it. A name holding a lone
+     * surrogate is refused with [OpenUIException.Kind.InvalidArgument].
+     */
+    public suspend fun isPristine(name: String): Boolean = call {
+        Turn(null, session.isPristine(readName(name, "the name")))
+    }
+
+    // Actions
+
+    /**
+     * Runs the action in [element]'s prop [prop], as a click on it does: a
+     * plan runs its steps (set state, reset it, run a query or mutation,
+     * continue the conversation, open a link, a custom action), an older
+     * `{type, …}` action object becomes one host event, and no action at all
+     * asks to continue the conversation with [message]. [form] is the form
+     * the element sits in (null outside one); its fields go with the events.
+     * The tree is evaluated again, then the host events go to [onHostEvent],
+     * and the result says what ran. A step that fails stops the plan; the
+     * steps before it took effect ([ActionResult.failure]).
+     *
+     * Only an element of this program runs anything, and only while what was
+     * drawn from it is still there: one from the current evaluation, or one
+     * from an earlier evaluation that is exactly the element now at its
+     * place, in a form of the same name (a click that came before the
+     * redraw). Otherwise this throws [OpenUIException.Kind.Stale] and nothing
+     * happens, so a click runs exactly the action that was on screen.
+     * Refused while the response [isBlocked], as upstream's buttons are
+     * disabled then; a prop holding something that isn't an action is
+     * refused with [OpenUIException.Kind.InvalidHandle]. A [message] is sent
+     * as given, every UTF-16 unit of it.
+     */
+    public suspend fun run(prop: String, element: Element, message: String, form: String? = null): ActionResult = call { current ->
+        refuseWhileBlocked(current)
+        val drawn = currentElement(current, element, form) ?: throw stale()
+        ran(current, drawn, prop, message, form)
+    }
+
+    /**
+     * Clicks the Button drawn from [button], as upstream's Button does: a
+     * primary button whose action sends something away (a message to the
+     * assistant, a custom action, a mutation; or an older action object, or
+     * none) first checks the fields of the form it sits in by their rules
+     * (`rules: {required: true, email: true}`), and when any field breaks
+     * one, runs nothing and gives each such field's error, in upstream's
+     * words ([ActionResult.fieldErrors]). Otherwise it runs the button's
+     * `action` with its label as the message (see [run], whose refusals it
+     * shares). A Button whose label isn't text is refused with
+     * [OpenUIException.Kind.InvalidArgument].
+     *
+     * The fields checked are the form's Input, TextArea, Select, RadioGroup,
+     * CheckBoxGroup, Slider, DatePicker, Chips and OptionCards with rules,
+     * each read as its control shows it; a nested form's fields are its own.
+     * Every Tabs item's fields are checked, where upstream checks only the
+     * tab on screen.
+     */
+    public suspend fun click(button: Element, form: String? = null): ActionResult = call { current ->
+        refuseWhileBlocked(current)
+        val drawn = currentElement(current, button, form) ?: throw stale()
+        val label = textOf(drawn.prop("label")) ?: if (drawn.partial) "" else
+            throw OpenUIException(OpenUIException.Kind.InvalidArgument, "${drawn.typeName} has no label to send")
+        if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
+            val errors = fieldErrors(current, drawn, form?.let { readName(it, "the form name") })
+            if (errors.isNotEmpty()) return@call Turn(null, ActionResult(fieldErrors = errors))
+        }
+        ran(current, drawn, "action", label, form)
+    }
+
+    /**
+     * Ends the mutation [event] asked for: with [succeeded], the plan carries
+     * on from the step after it, with the program, state and query results
+     * as they are now; otherwise it stops there. The tree is evaluated again
+     * and the plan's further host events go to [onHostEvent], as a click's
+     * do. An event that doesn't wait on a mutation does nothing. An event
+     * resumed before is refused with [OpenUIException.Kind.ConsumedHandle],
+     * one from another live program with
+     * [OpenUIException.Kind.ForeignHandle], and any after [dispose] with
+     * [OpenUIException.Kind.Disposed]. Works while a response streams.
+     */
+    public suspend fun resume(event: HostEvent, succeeded: Boolean): ActionResult {
+        val continuation = event.continuation ?: return ActionResult()
+        return call { current -> finished(current, session.resume(continuation, succeeded)) }
+    }
+
+    /** Runs what [drawn]'s [prop] holds, as [run] describes. */
+    private fun ran(current: Display, drawn: Element, prop: String, message: String, form: String?): Turn<ActionResult> {
+        val origin = drawn.origin ?: throw stale()
+        val located = find(current.root, origin.steps + prop)
+            ?: throw OpenUIException(OpenUIException.Kind.InvalidHandle, "nothing at ${origin.path} in the tree")
+        val formName = form?.let { readName(it, "the form name") }
+        val text = message.withLoneSurrogateStandIns()
+        val output = when (val value = located.value) {
+            null -> session.run(null, text, formName)
+            is PropValue.Scalar -> if (value.json == JsonNull) session.run(null, text, formName) else throw notAnAction(prop)
+            is PropValue.ActionPlan -> {
+                val evaluation = current.evaluation ?: throw OpenUIException(OpenUIException.Kind.InvalidHandle, "no evaluated tree")
+                session.actionAt(evaluation, located.jsonPath).use { session.run(it, text, formName) }
+            }
+            is PropValue.Record -> session.runLegacy(coreJson(value.json()), text, formName)
+            else -> throw notAnAction(prop)
+        }
+        return finished(current, output)
+    }
+
+    private fun notAnAction(prop: String) = OpenUIException(OpenUIException.Kind.InvalidHandle, "$prop holds no action")
+
+    /**
+     * After an action ran or resumed: the tree evaluated again if the store
+     * changed, and the host events. The store may have changed even when the
+     * evaluation fails, so the events (and a mutation's continuation) are
+     * delivered regardless, and the evaluation's failure is thrown after.
+     */
+    private fun finished(current: Display, output: ActionOutput): Turn<ActionResult> {
+        val events = hostEvents(output)
+        var thrown: Throwable? = null
+        val next = try {
+            if (session.version().toLong() != current.version) evaluated(current) else null
+        } catch (error: OpenUIException) {
+            thrown = error
+            null
+        }
+        val result = ActionResult(
+            events = events,
+            failure = output.failure?.let { ActionFailure(it.step?.toInt(), publicError(it.error)) },
+            sizeLimited = output.sizeLimited,
+            depthLimited = output.depthLimited,
+        )
+        return Turn(next, result, events, thrown)
+    }
+
+    /**
+     * The fields of the form [drawn] sits in that break their rules, by
+     * name, in the order they are found; empty outside a form. A later field
+     * of the same name replaces an earlier one, as upstream's registry does.
+     */
+    private fun fieldErrors(current: Display, drawn: Element, formName: String?): Map<String, String> {
+        val steps = drawn.origin?.steps ?: return emptyMap()
+        var form: Element? = null
+        for (end in steps.size - 1 downTo 0) {
+            val candidate = (find(current.root, steps.subList(0, end))?.value as? PropValue.ElementValue)?.element
+            if (candidate?.typeName == "Form") {
+                form = candidate
+                break
+            }
+        }
+        if (form == null) return emptyMap()
+        val fields = LinkedHashMap<String, Element>()
+        // Depth first, in prop order, without recursion: a stack of what is left, last first.
+        val pending = ArrayList<PropValue>()
+        form.props.asReversed().forEach { pending.add(it.value) }
+        while (pending.isNotEmpty()) {
+            when (val value = pending.removeAt(pending.size - 1)) {
+                is PropValue.ElementValue -> {
+                    val element = value.element
+                    if (element.typeName == "Form") continue
+                    if (element.typeName in fieldTypes && rulesOf(element.prop("rules")).isNotEmpty()) {
+                        textOf(element.prop("name"))?.let { name ->
+                            fields.remove(name)
+                            fields[name] = element
+                        }
+                    }
+                    element.props.asReversed().forEach { pending.add(it.value) }
+                }
+                is PropValue.ListValue -> value.items.asReversed().forEach { pending.add(it) }
+                is PropValue.Record -> value.fields.asReversed().forEach { pending.add(it.value) }
+                else -> {}
+            }
+        }
+        val errors = LinkedHashMap<String, String>()
+        for ((name, element) in fields) {
+            // Input and Select show an empty control for a list or record value prop.
+            val composite = element.typeName != "Input" && element.typeName != "Select"
+            val held = heldValue(current, element, readName(name, "the field name"), formName, composite)
+            validationError(held, element.prop("rules"))?.let { errors[name] = it }
+        }
+        return errors
+    }
+
+    /**
+     * What a form control drawn from [element] holds, as it shows it: the
+     * state variable its binding reads, or else its form field, which until
+     * it has a value is the `value` prop (a list or record one only when
+     * [composite]). Null when undefined.
+     */
+    private fun heldValue(current: Display, element: Element, name: String, form: String?, composite: Boolean): JsonElement? =
+        when (val value = element.prop("value")) {
+            is PropValue.Binding -> current.state[value.marker.target]
+            null -> readField(form, name)
+            is PropValue.Scalar -> if (value.json == JsonNull) readField(form, name) else readField(form, name) ?: value.json
+            else -> if (composite) readField(form, name) ?: value.json() else readField(form, name)
+        }
+
+    /** The core's reading of a form field (OpenUINative's `field`); null when it is undefined. */
+    private fun readField(form: String?, name: String): JsonElement? =
+        session.getField(form, name)?.let { readJson(it, "a form field") }
+
+    /**
+     * What a call by an element of an earlier draw acts on (OpenUINative's
+     * `current`): itself while it is from the current evaluation; from an
+     * earlier evaluation of this program, the element now at its place, but
+     * only when it is exactly what was drawn, inside a form of the same name.
+     * Null when what was drawn there is gone.
+     */
+    private fun currentElement(current: Display, element: Element, form: String?): Element? {
+        val origin = element.origin ?: return null
+        if (origin.program !== current.program) return null
+        if (origin.generation == current.generation) return element
+        val found = find(current.root, origin.steps) ?: return null
+        val now = (found.value as? PropValue.ElementValue)?.element ?: return null
+        if (found.form != form || !sameValue(PropValue.ElementValue(now), PropValue.ElementValue(element))) return null
+        return now
+    }
+
+    /** Refused while the response shown is blocked: with the bundle's error, or as streaming. */
+    private fun refuseWhileBlocked(current: Display) {
+        if (current.blocked) {
+            throw current.responseError?.let { OpenUIException(OpenUIException.Kind.Blocked, it) }
+                ?: OpenUIException(OpenUIException.Kind.Streaming, "a response is streaming, so nothing was done")
+        }
+    }
+
     /**
      * Ends the runtime session and releases it. A call in progress finishes
      * first, without blocking this one; later calls refuse with
@@ -368,34 +695,66 @@ public class LiveProgram internal constructor(
     private fun release() {
         session.dispose()
         reader.close()
+        display.evaluation?.close()
+    }
+
+    /**
+     * What one call produced: the display to publish (none for null), what
+     * the call returns, the host events to hand over after the publication,
+     * and an error to throw after them.
+     */
+    private class Turn<T>(
+        val display: Display?,
+        val value: T,
+        val events: List<HostEvent> = emptyList(),
+        val thrown: Throwable? = null,
+    )
+
+    /** [call] for a call that returns nothing. */
+    private suspend fun perform(operation: (Display) -> Display?) {
+        call { current -> Turn(operation(current), Unit) }
     }
 
     /**
      * Runs one call: after the calls before it, with what is shown as it
-     * is now, on the worker dispatcher; then publishes what it produced
-     * (nothing for null) on the caller's dispatcher. A call cancelled while
-     * it waits for its turn does nothing; once it has its turn, the core's
-     * part is not cancelled halfway, and what it did is published (#268).
+     * is now, on the worker dispatcher; then publishes what it produced on
+     * the caller's dispatcher, and hands its host events to [onHostEvent]
+     * there. A call cancelled while it waits for its turn does nothing; once
+     * it has its turn, the core's part is not cancelled halfway, and what it
+     * did is published and its events handed over (#268).
      */
-    private suspend fun perform(operation: (Display) -> Display?) {
+    private suspend fun <T> call(operation: (Display) -> Turn<T>): T {
         val callers = functions.admit()
-        calls.withLock {
+        return calls.withLock {
             // From here on the call is not cancelled: the result of a
             // withContext returning into a cancelled coroutine is dropped,
-            // so the switch to the worker and the publication both happen
-            // inside a non-cancellable context on the caller's dispatcher.
-            // A cancelled caller sees its cancellation once this is done.
+            // so the switch to the worker, the publication and the events
+            // all happen inside a non-cancellable context on the caller's
+            // dispatcher. A cancelled caller sees its cancellation once this
+            // is done.
             withContext(NonCancellable) {
                 if (!lifetime.enter()) throw disposed()
                 val current = display
-                val next = withContext(work) {
+                val turn = withContext(work) {
                     try {
-                        functions.during(callers) { core { operation(current) } }
+                        functions.during(callers) {
+                            core {
+                                operation(current).also { turn ->
+                                    // The evaluation shown now is superseded once the
+                                    // new display is published, which nothing stops.
+                                    val next = turn.display?.evaluation
+                                    if (next != null && next !== current.evaluation) current.evaluation?.close()
+                                }
+                            }
+                        }
                     } finally {
                         if (lifetime.leave()) release()
                     }
                 }
-                if (next != null) display = next
+                turn.display?.let { display = it }
+                turn.events.forEach { onHostEvent(it) }
+                turn.thrown?.let { throw it }
+                turn.value
             }
         }
     }
@@ -433,7 +792,6 @@ public class LiveProgram internal constructor(
         validationErrors: List<ValidationIssue>,
         stateRefusals: List<StateRefusal>,
     ): Display {
-        output.evaluation.close()
         val tree = parseObject(output.json, "the evaluated tree")
         val generation = base.generation + 1
         val rootJson = tree["root"] ?: JsonNull
@@ -457,6 +815,7 @@ public class LiveProgram internal constructor(
             parseDepthLimited = parseDepthLimited,
             program = program,
             generation = generation,
+            evaluation = output.evaluation,
         )
     }
 
@@ -512,4 +871,45 @@ private fun locate(root: Element?, steps: List<String>): PropValue? {
         } ?: return null
     }
     return current
+}
+
+/** The controls whose rules a form checks, as upstream's form registers them. */
+private val fieldTypes = setOf(
+    "Input", "Select", "TextArea", "RadioGroup", "CheckBoxGroup", "Slider", "DatePicker", "Chips", "OptionCards",
+)
+
+/** What [find] found: the value (null for a prop the element doesn't have), its path in the core's JSON, and the innermost form above it. */
+private class Place(val value: PropValue?, val jsonPath: List<String>, val form: String?)
+
+/**
+ * What is at the end of [steps] (prop names, list indices and record keys
+ * from [root]), with its path in the core's JSON (`props` before each prop
+ * name) and the name of the innermost Form above it; null when the steps
+ * lead nowhere. The last step may be a prop the element doesn't have.
+ */
+private fun find(root: Element?, steps: List<String>): Place? {
+    var current: PropValue = PropValue.ElementValue(root ?: return null)
+    val jsonPath = ArrayList<String>()
+    var form: String? = null
+    for ((i, step) in steps.withIndex()) {
+        when (val at = current) {
+            is PropValue.ElementValue -> {
+                jsonPath.add("props")
+                jsonPath.add(step)
+                if (at.element.typeName == "Form") form = textOf(at.element.prop("name"))
+                current = at.element.prop(step) ?: return if (i == steps.size - 1) Place(null, jsonPath, form) else null
+            }
+            is PropValue.ListValue -> {
+                val index = step.toIntOrNull() ?: return null
+                current = at.items.getOrNull(index) ?: return null
+                jsonPath.add(index.toString())
+            }
+            is PropValue.Record -> {
+                current = at.fields.firstOrNull { it.name == step }?.value ?: return null
+                jsonPath.add(step)
+            }
+            else -> return null
+        }
+    }
+    return Place(current, jsonPath, form)
 }

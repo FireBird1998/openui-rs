@@ -83,6 +83,28 @@ internal fun appName(name: String, what: String): String {
     return name
 }
 
+/**
+ * A form, field or component name a write takes to the core, as given; one
+ * holding a lone surrogate is refused with [OpenUIException.Kind.RefusedWrite],
+ * as [variableName] refuses one, since U+FFFD in its place would write
+ * another field.
+ */
+internal fun writeName(name: String, what: String): String {
+    val i = loneSurrogateAt(name)
+    if (i >= 0) {
+        throw OpenUIException(OpenUIException.Kind.RefusedWrite, "$what holds a lone surrogate at UTF-16 index $i, so nothing was done")
+    }
+    return name
+}
+
+/**
+ * A form, field or variable name a read or a click takes to the core, as
+ * given; one holding a lone surrogate is refused with
+ * [OpenUIException.Kind.InvalidArgument], since U+FFFD in its place would
+ * read another.
+ */
+internal fun readName(name: String, what: String): String = appName(name, what)
+
 /** The UTF-16 index of [text]'s first lone surrogate (half of a pair on its own), or -1. */
 internal fun loneSurrogateAt(text: String): Int {
     var i = 0

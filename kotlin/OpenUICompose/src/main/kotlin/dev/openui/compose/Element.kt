@@ -59,7 +59,7 @@ public sealed interface PropValue {
     public data class Binding(public val marker: BindingMarker) : PropValue
     /**
      * An action: the steps a click runs, in order, as the evaluated tree shows
-     * them. Running one comes with forms and actions (#261).
+     * them. Run one with [LiveProgram.run] or [LiveProgram.click].
      */
     public data class ActionPlan(public val steps: List<JsonObject>) : PropValue
     /** A string, number, boolean or null, exactly as the core wrote it. */
