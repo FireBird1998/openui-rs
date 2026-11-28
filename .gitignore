@@ -24,3 +24,7 @@ fuzz/corpus/
 fuzz/artifacts/
 # CodeGraph's local index (codegraph init); each checkout builds its own.
 .codegraph/
+
+# Local build-check logs (scratchpad/build-check-local.sh, worker build-check.sh)
+.build-check.log
+build-check-*.log
