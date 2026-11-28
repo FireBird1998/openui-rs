@@ -235,6 +235,10 @@ private struct LayoutPanel: View {
         item.margin = margin(after: previous, before: child)
         if child.typeName == "Badge" { item.selfAlignment = element.typeName == "Row" ? .center : .start }
         if element.row && child.typeName == "Button" { item.selfAlignment = .center }
+        // A Button keeps to the start of a column, even a centred one; block
+        // stretches it, and fills a Row's width.
+        if !element.row && child.typeName == "Button" { item.selfAlignment = child.flag("block") ? .stretch : .start }
+        if element.row && child.typeName == "Button" && child.flag("block") { item.width = .percent(100) }
         if element.typeName == "Row" && child.typeName == "Badge" {
             item.fixed = true
             item.maxWidth = .percent(100)

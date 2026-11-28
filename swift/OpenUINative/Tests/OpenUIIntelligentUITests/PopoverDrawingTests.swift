@@ -301,6 +301,137 @@ extension CollectionDrawingTests {
         }
     }
 
+    /// A Box drawn over the left of a Popover's trigger, as a later sibling
+    /// in a column, counting the taps that reach it.
+    private final class Taps { var count = 0 }
+    private func coveredTrigger(_ taps: Taps, probe: Probe) async throws
+        -> (mounted: CollectionWindow, covered: CGPoint, uncovered: CGPoint) {
+        let mounted = try await CollectionWindow("""
+        root = Col([Popover("A longer term", [Caption("Definition")]), Box([], null, null, null, "#3366ff", null, null, 16, 40)], 0, "start")
+        """, component: { element, path in
+            switch element.typeName {
+            case "Caption": AnyView(Marker(probe: probe))
+            case "Box": AnyView(LayoutContainer(element: element, path: path)
+                .contentShape(Rectangle()).onTapGesture { taps.count += 1 }.offset(y: -40))
+            default: nil
+            }
+        })
+        let trigger = try mounted.rect("/children/0")
+        // The column lays the Box out below the trigger. The offset draws it
+        // 40 points higher, over the trigger's left edge.
+        let cover = try mounted.rect("/children/1").offsetBy(dx: 0, dy: -40)
+        let covered = CGPoint(x: trigger.minX + 4, y: trigger.midY)
+        let uncovered = CGPoint(x: trigger.maxX - 4, y: trigger.midY)
+        try #require(cover.contains(covered) && !cover.contains(uncovered) && trigger.width > 40,
+                     "The Box must cover only the trigger's left edge: trigger \(trigger), Box \(cover)")
+        return (mounted, covered, uncovered)
+    }
+
+    private func openPanel(_ mounted: CollectionWindow, at point: CGPoint, probe: Probe) async throws -> NSWindow {
+        try await mounted.click(point, throughApplication: true)
+        try await mounted.waitForLayout("the popover panel to become visible", for: .seconds(2)) { probe.view?.window?.isVisible == true }
+        let panel = try #require(probe.view?.window)
+        try #require(panel.isVisible && panel !== mounted.window, "The panel must be open")
+        return panel
+    }
+
+    /// Send a press and release of a mouse button through the application,
+    /// so the open Popover's event monitor sees them.
+    private func press(_ down: NSEvent.EventType, at point: CGPoint, in mounted: CollectionWindow) async throws {
+        let up: NSEvent.EventType = switch down {
+        case .rightMouseDown: .rightMouseUp
+        case .otherMouseDown: .otherMouseUp
+        default: .leftMouseUp
+        }
+        NativeTestWatchdog.waitingFor("AppKit to dispatch the \(down) press at \(point)")
+        for type in [down, up] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: mounted.host.convert(point, to: nil),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: mounted.window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            NSApp.sendEvent(event)
+        }
+        await mounted.settle()
+    }
+
+    /// Upstream decides a press is on the trigger by its DOM target
+    /// (src/components/Popover/Popover.tsx `onPointer`), so a view drawn over the
+    /// trigger is outside it. The open Popover's observer asks the window's
+    /// hit test, not the trigger's geometry.
+    @Test func anOpenPopoversTriggerPressIsTheOneTheWindowHitTestReaches() async throws {
+        let probe = Probe()
+        let taps = Taps()
+        let (mounted, covered, uncovered) = try await coveredTrigger(taps, probe: probe)
+        defer { mounted.window.closeForTest() }
+        defer { probe.view?.window?.closeForTest() }
+        try await mounted.click(uncovered)
+        try await mounted.waitForLayout("the popover panel to mount", for: .seconds(2)) { probe.view?.window != nil }
+        var pending = [mounted.host as NSView]
+        var observers: [SourceDismissal.Observer] = []
+        while let view = pending.popLast() {
+            if let observer = view as? SourceDismissal.Observer { observers.append(observer) }
+            pending.append(contentsOf: view.subviews)
+        }
+        let observer = try #require(observers.first)
+        #expect(observers.count == 1)
+        func inWindow(_ point: CGPoint) -> CGPoint { mounted.host.convert(point, to: nil) }
+        #expect(observer.pressesTrigger(at: inWindow(uncovered)))
+        // The trigger's geometry contains this point, but the Box takes it.
+        #expect(observer.visibleRect.intersection(observer.bounds).contains(observer.convert(inWindow(covered), from: nil)))
+        #expect(!observer.pressesTrigger(at: inWindow(covered)))
+        #expect(!observer.pressesTrigger(at: inWindow(CGPoint(x: uncovered.x, y: 150))))
+        #expect(observer.hitTest(observer.superview?.convert(inWindow(uncovered), from: nil) ?? .zero) == nil)
+    }
+
+    /// A press on a view drawn over the trigger is outside the trigger
+    /// upstream: it closes the panel without refocusing the trigger, and the
+    /// view still receives it.
+    @Test(.requiresDisplay)
+    func aPressOnAViewDrawnOverTheTriggerClosesThePopoverAndReachesThatView() async throws {
+        let probe = Probe()
+        let taps = Taps()
+        let (mounted, covered, uncovered) = try await coveredTrigger(taps, probe: probe)
+        defer { mounted.window.closeForTest() }
+        let panel = try await openPanel(mounted, at: uncovered, probe: probe)
+        defer { panel.closeForTest() }
+        #expect(taps.count == 0)
+        try await mounted.click(covered, throughApplication: true)
+        try await mounted.waitForLayout("the popover panel to dismiss", for: .seconds(2)) { !panel.isVisible }
+        #expect(!panel.isVisible)
+        #expect(taps.count == 1)
+    }
+
+    /// Upstream's pointerdown fires for every button, but a press inside the
+    /// trigger is not outside it, and only the primary button clicks the
+    /// trigger. A right or middle press on the trigger neither closes nor
+    /// toggles the panel. A right press outside closes it.
+    @Test(.requiresDisplay)
+    func rightAndMiddlePressesOnTheTriggerLeaveThePopoverOpenAndARightPressOutsideClosesIt() async throws {
+        let probe = Probe()
+        let mounted = try await CollectionWindow("""
+        root = Col([Popover("Term", [Caption("Definition")])], 0, "start")
+        """, component: { element, _ in element.typeName == "Caption" ? AnyView(Marker(probe: probe)) : nil })
+        defer { mounted.window.closeForTest() }
+        let trigger = try mounted.rect("/children/0")
+        let point = CGPoint(x: trigger.midX, y: trigger.midY)
+        // Closed: neither button opens it.
+        for button in [NSEvent.EventType.rightMouseDown, .otherMouseDown] {
+            try await press(button, at: point, in: mounted)
+            #expect(probe.view?.window?.isVisible != true, "\(button) on the closed trigger")
+        }
+        let panel = try await openPanel(mounted, at: point, probe: probe)
+        defer { panel.closeForTest() }
+        for button in [NSEvent.EventType.rightMouseDown, .otherMouseDown] {
+            try await press(button, at: point, in: mounted)
+            for _ in 0..<5 { await mounted.settle() }
+            #expect(panel.isVisible, "\(button) on the open trigger")
+            #expect(probe.view?.window === panel, "\(button) on the open trigger")
+        }
+        let outside = CGPoint(x: mounted.host.bounds.maxX - 5, y: mounted.host.bounds.maxY - 5)
+        try await press(.rightMouseDown, at: outside, in: mounted)
+        try await mounted.waitForLayout("the popover panel to dismiss", for: .seconds(2)) { !panel.isVisible }
+        #expect(!panel.isVisible)
+    }
+
     // Measure the same panel the native popover presents, without a screen.
     @Test func popoverPanelSizesToShortTextWrapsLongTextAndSpacesItsElements() async throws {
         func size(_ string: String, limit: CGFloat) throws -> CGSize {

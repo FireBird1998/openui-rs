@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The Swift Intelligent UI library draws `Button`, `IconButton` and
+  `Pressable` (#174). A click runs the action's steps in order; a Button
+  with no action sends its label to the assistant. Inside a `Form`, a click
+  that sends checks the form's fields first. All three are disabled while
+  the response is blocked. Variants, sizes, tones, icons and the selected
+  tile's badge follow upstream.
 - Swift Intelligent UI draws radar polygons and radial bars (#181). Radar
   hover shows the values on a spoke. Radial bars sort by value and rescale
   when the stacked legend hides a category.

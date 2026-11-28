@@ -186,6 +186,10 @@ struct LayoutPopover: View {
     @FocusState private var triggerFocused: Bool
     @Environment(\.intelligentTheme) private var theme
     @Environment(\.intelligentViewport) private var viewport
+    @Environment(\.formContext) private var formContext
+
+    /// The key the enclosing form's check looks this Popover up by.
+    private var key: String { element.path ?? path }
 
     init(element: Element, path: String, initiallyHovered: Bool = false) {
         self.element = element
@@ -212,14 +216,29 @@ struct LayoutPopover: View {
         .intelligentForegroundStyle(hover ? theme.muted : nil)
         .onHover { hover = $0 }
         .accessibilityLabel(label)
-        .background {
+        // In front of the label, so a hit test at a press reaches it only
+        // when nothing else is drawn over the trigger there.
+        .overlay {
             if open {
                 SourceDismissal { refocus in
                     open = false
+                    // Upstream unmounts the content on the press itself. Drop
+                    // its fields now: the release can run the control's action
+                    // before SwiftUI delivers the onChange below.
+                    formContext?.validation.openPopovers.remove(key)
                     if refocus { triggerFocused = true }
                 }
             }
         }
+        // The content's fields count toward the form's send only while open.
+        .onChange(of: open, initial: true) { _, isOpen in
+            if isOpen {
+                formContext?.validation.openPopovers.insert(key)
+            } else {
+                formContext?.validation.openPopovers.remove(key)
+            }
+        }
+        .onDisappear { formContext?.validation.openPopovers.remove(key) }
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             PopoverPanel(content: element.prop("content") ?? .scalar(.null), path: path, label: label,
                          limit: min(280, max(1, (viewport?.width ?? 304) - 24))) {
@@ -252,12 +271,13 @@ struct LayoutPopover: View {
 
 // SwiftUI owns presentation. Observe input while the panel is open so its
 // close rules also apply when AppKit routes an event before a SwiftUI action.
-private struct SourceDismissal: NSViewRepresentable {
+struct SourceDismissal: NSViewRepresentable {
     let close: (Bool) -> Void
 
     final class Observer: NSView {
         var close: ((Bool) -> Void)?
         private var mouseMonitor: Any?
+        private var probing = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -272,15 +292,34 @@ private struct SourceDismissal: NSViewRepresentable {
             }
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
                 name: NSView.boundsDidChangeNotification, object: nil)
+            // Upstream's pointerdown closes for a press of any button whose
+            // target is outside the trigger and the panel.
             mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
                 [weak self] event in
                 guard let self, let window, event.window === window else { return event }
-                let onTrigger = event.type == .leftMouseDown && visibleRect.contains(convert(event.locationInWindow, from: nil))
-                close?(onTrigger)
-                // A click on the open trigger is one toggle. Deliver other
-                // clicks to their original controls after dismissing.
-                return onTrigger ? nil : event
+                guard pressesTrigger(at: event.locationInWindow) else {
+                    close?(false)
+                    return event
+                }
+                // A press inside the trigger is not outside it. Only the
+                // primary button clicks the trigger, and a click on the open
+                // trigger is one toggle. Other buttons leave the panel open.
+                guard event.type == .leftMouseDown else { return event }
+                close?(true)
+                return nil
             }
+        }
+
+        /// Whether a press at this window point lands on the trigger: the
+        /// window's hit test reaches this view, which lies in front of the
+        /// trigger's label. A view drawn over the trigger takes the press,
+        /// as it is the press's target upstream.
+        func pressesTrigger(at locationInWindow: NSPoint) -> Bool {
+            guard let content = window?.contentView else { return false }
+            probing = true
+            defer { probing = false }
+            let point = content.superview?.convert(locationInWindow, from: nil) ?? locationInWindow
+            return content.hitTest(point) === self
         }
 
         func stop() {
@@ -292,7 +331,15 @@ private struct SourceDismissal: NSViewRepresentable {
         @objc private func scrolled(_ note: Notification) {
             if let clip = note.object as? NSClipView, let window, clip.window === window { close?(true) }
         }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        // Transparent to every event. Only the probe above finds it, and only
+        // inside its bounds: an unclipped view's visibleRect can reach past
+        // its bounds over its neighbours, so a click on a control next to the
+        // trigger would count as a trigger click and be swallowed.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard probing, let superview else { return nil }
+            return visibleRect.intersection(bounds).contains(convert(point, from: superview)) ? self : nil
+        }
     }
 
     func makeNSView(context: Context) -> Observer { Observer() }

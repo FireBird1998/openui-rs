@@ -783,7 +783,7 @@ and [the plain-data form](docs/library-definition.md).
 | Defaults, unknown values, array minima, refined props and string descriptions | The converter and core reproduce each shape's schema and prompt signature. | [Definition goldens](conformance/golden/library-definitions.json), [react-ui definition](conformance/real-libraries/react-ui.json) |
 | A component declaration carries its renderer | OpenUINative draws the declared SwiftUI view with the evaluated element through `ElementDrawing`. A viewless declaration uses its fallback. | [Binding example](docs/library-definition.md), [ADR 0017](docs/adr/0017-library-definition-lives-where-upstream-puts-it.md) |
 | react-ui column-oriented tables and label/value pie charts | OpenUINative draws both shapes and the bench shapes. 18 of 152 recorded react-ui programs draw throughout their evaluated trees. | [Swift replay](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift), [component coverage](swift/OpenUINative/README.md) |
-| `@openuidev/intelligent-ui-library` 0.0.2: its components, groups, functions and prompt options | The `OpenUIIntelligentUI` Swift target declares the same 52 components, 59 functions and prompt options; `Chart`'s `radar` and `radial` are the only additions. All nine layout components, the nine text components listed below, HtmlView and Chart's bar, line, area and scatter types draw natively. Components awaiting native drawing show named placeholders. `@MixColor`, the 19 list functions and the nine number functions replay their recorded Bun calls through their Swift implementations. The eight date functions replay all their recorded pairs. The ten data functions replay all 287 recorded pairs. | [Upstream's schema, spec, prompt options and prompt](conformance/real-libraries/intelligent-ui.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/WhatTheModelSeesTests.swift), [upstream's function results](conformance/golden/intelligent-ui-functions.json), [Swift replay](swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift) |
+| `@openuidev/intelligent-ui-library` 0.0.2: its components, groups, functions and prompt options | The `OpenUIIntelligentUI` Swift target declares the same 52 components, 59 functions and prompt options; `Chart`'s `radar` and `radial` are the only additions. All nine layout components, the nine text components listed below, Button, IconButton and Pressable, HtmlView and Chart's bar, line, area and scatter types draw natively. Components awaiting native drawing show named placeholders. `@MixColor`, the 19 list functions and the nine number functions replay their recorded Bun calls through their Swift implementations. The eight date functions replay all their recorded pairs. The ten data functions replay all 287 recorded pairs. | [Upstream's schema, spec, prompt options and prompt](conformance/real-libraries/intelligent-ui.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/WhatTheModelSeesTests.swift), [upstream's function results](conformance/golden/intelligent-ui-functions.json), [Swift replay](swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift) |
 | Intelligent UI Chart (#179) | Bar, line, area and scatter draw natively. Category and series defaults use the first row. Bars group and areas overlap unless stacked. All four draw axes and grid in a 296-point drawing area by default and put the legend below it. With an explicit height the legend fits inside the container. Live updates disable animation. Pie, donut, radar and radial still draw the Chart placeholder. | [Drawing tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDrawingTests.swift), [data tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDataTests.swift), [click tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartInteractionTests.swift) |
 | Intelligent UI pie and donut charts (#180) | Both now draw with Swift Charts, using every row's category and the first series value. Descending slices and legend rows share the six theme colours in order. The stacked legend moves beside the plot at 400 points, always shows shares, and toggles by category. The tooltip shows a value or a share according to `format`. | [Drawing](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDrawingTests.swift), [values](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDataTests.swift), [clicks](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartInteractionTests.swift) |
 | Intelligent UI basic layout (Col, Row, Box, Card, Divider, Spacer) | Native SwiftUI views draw article spacing, flex sizing and wrapping, responsive Cards, borders, clipping, plain colour fills and readable ink on raw hex/RGB backgrounds. | [Swift layout and paint tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/LayoutDrawingTests.swift), [contrast rules](swift/OpenUINative/Tests/OpenUIIntelligentUITests/OnColorTests.swift) |
@@ -793,6 +793,7 @@ and [the plain-data form](docs/library-definition.md).
 | Intelligent UI HtmlView | A sandboxed WebKit frame runs inline scripts under the same content policy. Every instance uses an ephemeral data store. The viewport uses the page's reported height or the explicit height, clamped to 80–2400 points, and shows a preparation message while streaming. | [Swift policy, geometry and WebKit tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/HtmlViewTests.swift) |
 | Intelligent UI Input and TextArea (#175) | Native editors read bindings or form fields and write completed edits as they happen. Numeric Input accepts finite JavaScript numbers after removing commas, supplies null when emptied, and retains a typed draft through outside writes until blur. Both controls disable when their response is blocked. Form fields validate on blur and clear errors on admitted edits. | [State and rule tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/TextInputTests.swift), [mounted editor tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/TextInputDrawingTests.swift) |
 | Intelligent UI Image (#173) | Draws a photo at the available width, with the strict ratio range, the media-row override, cover or contain fit, the theme radius and the trimmed alt label. The request starts when the source has settled and the mounted photo intersects its window and scroll viewports. Loading shimmers, a successful photo fades in, and failed or absent sources show the theme's empty glyph. | [Layout and empty-state paint](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ImageDrawingTests.swift), [mounted drawing](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ImageWindowTests.swift), [loader tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PhotoLoaderTests.swift) |
+| Intelligent UI Button, IconButton and Pressable (#174) | A click runs the action's steps in order through the live program. Without an action, Button sends its label to the assistant and the other two do nothing. Inside a Form, a click that sends checks the form's Input and TextArea rules first, skipping fields upstream has not mounted (a closed Popover's content, any Popover trigger); a @Set-only plan does not. A click on an element that is no longer what was drawn is refused before that check. All three are disabled while the response streams or its bundle blocks actions, and Button also by its `disabled` prop. Variants, sizes, tones, icons, `block`, the selected tile's wash, ring and badge, and the checklist style follow upstream's values. | [Action tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ButtonActionTests.swift), [mounted drawing and click tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ButtonDrawingTests.swift) |
 | `@openuidev/intelligent-ui-library` 0.0.2: its theme tokens and prop value rules (`shared/tokens.ts`, `shared/props.ts`) | `IntelligentTheme.light` and `.dark` hold every token as react-components' default light and dark resolve it, following the system's setting unless the host forces one; `ColorValue`, `Length`, `Radius` and `Spacing.points` accept and drop what upstream's `fg`, `bg`, `size`, `radius` and `space` do. The system font stands in for Inter (OFL, not approved). | [Upstream's resolved tokens and helper results](conformance/real-libraries/intelligent-ui-theme.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ThemeTests.swift) |
 
 ### Intelligent UI Image loading and limits (#173)
@@ -1012,6 +1013,56 @@ On the web, a model-written colour reaches the browser as CSS text. Natively, `O
 | A gradient such as `linear-gradient(...)` as a Box or Pressable `background` (upstream writes it into the CSS `background` shorthand) | The gradient | Nothing. On 2026-11-24 the maintainer decided not to draw gradients natively, because nothing upstream gives a model leads it to write one (#220) |
 
 The theme's font is the other recorded difference. Upstream's `"Inter", sans-serif` is the system font here, because Inter's OFL licence is not approved and no font is bundled. The mono stack matches upstream exactly. The theme test pins upstream's font text, so a change shows up.
+
+### Intelligent UI buttons (#174)
+
+Button, IconButton and Pressable are SwiftUI buttons with the library's own
+styles, so the system supplies keyboard activation, the focus ring and the
+pressed state. The label uses the system font at upstream's sizes and 560
+weight. Hover follows the pointer. A danger or success solid button
+brightens on hover by adding 8% brightness, where CSS's `brightness(1.08)`
+multiplies. IconButton is a 32-point circle with a 16-point icon, and a
+Button's icon sits 7 points from its label, as react-components' source sets
+them (iconButton.styles.ts, and button.styles.ts's `--openui-space-xs`, which
+intelligent-ui sets to 7px). Its `title` tooltip is the AppKit help tag.
+A disabled Button fades to 40%, as upstream's does. A disabled IconButton
+does not fade, as upstream's does not: outline and ghost glyphs turn ink at
+20% (`--openui-text-neutral-tertiary`), outline keeps its border, ghost gains
+a 6% border (`--openui-border-default`), and solid looks unchanged.
+
+A Pressable draws its content as a gap-less column with its padding,
+background and radius, lg by default. It clips that content at its radius,
+like the library's other containers (#168), so an overflowing child neither
+shows nor takes clicks outside the tile. Upstream lets it overflow. A click
+on a control inside the tile stays with that control, as upstream's does.
+The press wash and scale come from the button's pressed state.
+
+A Pressable's message is the text its content shows: Text, Title, Caption,
+Label, Badge, Link, Quote and Markdown text, a ListItem's title and
+description, and the labels of buttons and fields inside, with inline
+formatting removed. Whitespace collapses to single spaces and the result
+stops at 120 UTF-16 units. A cut through a surrogate pair drops the lone half,
+which a Swift string cannot hold. Upstream reads the tile's rendered
+`innerText`, which can also include text a chart or table draws. The message
+also leaves out a Quote's cite, Code, Math, and a Timer's or Slider's
+readout, which upstream's `innerText` includes, and it includes scalars from
+option and data lists that are not labels, which upstream does not show.
+
+A Button in a Grid cell hugs its label at the cell's start, as it does in a
+column. Upstream's grid items stretch, so its Button fills the cell's width.
+
+On a send inside a Form, the check covers Input and TextArea, the library's
+fields drawn natively so far. Fields still drawn as placeholders are not
+checked until they are drawn natively. Like upstream, the check covers only
+mounted fields: a Popover's content counts only while its panel is open, and
+a field in a Popover's trigger, which upstream draws as its label, never
+counts. As upstream closes the panel on the press outside it, a mouse click
+on Send while the panel is open closes it first and sends without checking
+its fields. An activation with no press, such as VoiceOver's, leaves the
+panel open, so its fields still count. Carousel and Flashcard mount all their
+content upstream, and the library has no Tabs or Accordion, so nothing else is
+skipped. A stale click is refused before the check, so it shows no field
+errors.
 
 ### Intelligent UI text inputs (#175)
 
