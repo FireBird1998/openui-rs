@@ -3853,6 +3853,25 @@ measurements. Set `OPENUI_POLAR_CHART_ABSOLUTE_MAX=1` when filtering to
 65,536 slices. That run stays under the 60 s watchdog (7.2 s on a
 development Mac).
 
+### Radar and radial drawing (#181)
+
+`RadarRadialDrawingTests` samples the assigned colours at individual spokes,
+polygon edges, radial bands and legend rows. It checks signed and zero marks,
+categorical numeric strings, the 150–500 point plot bounds and the radial
+legend breakpoint. Comparisons of resting charts first require real plot paint.
+
+`RadarRadialInteractionTests` sends AppKit mouse events and observes the
+rendered marks, accessibility labels and hover content. It covers visible
+maximum and total changes, repeated categories, legend overflow, radar label
+truncation and tooltip value formatting. The drawing and interaction tests run
+headlessly.
+
+`RadarRadialScaleTests` draws every streamed byte prefix through the live
+Swift entry point and compares the painted completion with a whole program.
+Run its scale tests individually with `OPENUI_POLAR_CHART_ABSOLUTE_MAX=1` to
+measure 65,536 radar rows and keys with one cell, or 100,000 radial bars from
+an 8,388,606-byte tool result.
+
 ### Theme and value rules (#159)
 
 `ThemeTests` holds the light and dark themes to

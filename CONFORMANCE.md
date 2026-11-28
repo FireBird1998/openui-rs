@@ -1195,6 +1195,7 @@ Scatter shows “No data available” for an empty dataset list.
 | Scatter X values `-1e308`, `0`, and `1e308` | The d3 span overflows. On a 200-point plot, the X positions are `0`, `0`, and `NaN`. | The endpoints are scaled about zero, giving X positions `0`, `100`, and `200` on the same span. |
 | Pie values `1e-308` and `1e-308` | The d3 angle multiplier overflows. The first slice draws a full circle and the second produces an invalid path. | Ratios are computed before multiplying by the available angle when the multiplier would overflow, so the slices draw as two halves. |
 | Donut values `1e-308` and `1e-308` | The first path contains nonfinite inner coordinates and the second produces an invalid path. | Draws two finite half-turn wedges. |
+| Radar with rows `[{x:"A",v:1e-308},{x:"B",v:-1e308}]` | The negative radius extrapolation overflows and yields a non-finite vertex. | Places that vertex at the center to keep the rest of the polygon and the hover marks finite. |
 
 ### Intelligent UI pie and donut presentation (#180)
 

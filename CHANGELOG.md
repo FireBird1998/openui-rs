@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Swift Intelligent UI draws radar polygons and radial bars (#181). Radar
+  hover shows the values on a spoke. Radial bars sort by value and rescale
+  when the stacked legend hides a category.
 - Replacing a session's program now clears a state variable whose declaration
   became `undefined` (`$pick = $items[5]` past the end), as upstream's
   `store.initialize` does (#270). Until now the shared session core kept the
