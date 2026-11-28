@@ -272,8 +272,14 @@ extension CollectionDrawingTests {
             try await waitForIdleCopyLabel(in: mounted)
         }
 
+        /// Writes to, then restores, the general pasteboard, so it runs only
+        /// on GitHub Actions or with OPENUI_PASTEBOARD_TEST=1: on a
+        /// developer's Mac a crash or a fired watchdog between the write and
+        /// the restore would lose their clipboard. Elsewhere it returns.
         @Test(.requiresDisplay)
         func codeCopyWritesToTheSystemPasteboard() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            guard environment["GITHUB_ACTIONS"] == "true" || environment["OPENUI_PASTEBOARD_TEST"] == "1" else { return }
             NativeTestWatchdog.waitingFor("NSPasteboard.general")
             let board = NSPasteboard.general
             NativeTestWatchdog.waitingFor("the general pasteboard snapshot (items, types and promised data)")
