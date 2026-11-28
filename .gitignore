@@ -28,3 +28,5 @@ fuzz/artifacts/
 # Local build-check logs (scratchpad/build-check-local.sh, worker build-check.sh)
 .build-check.log
 build-check-*.log
+# Agent briefs, reports and upstream exports in each clone (never committed)
+.agent/
