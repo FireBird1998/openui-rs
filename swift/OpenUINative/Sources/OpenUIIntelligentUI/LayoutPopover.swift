@@ -186,6 +186,10 @@ struct LayoutPopover: View {
     @FocusState private var triggerFocused: Bool
     @Environment(\.intelligentTheme) private var theme
     @Environment(\.intelligentViewport) private var viewport
+    @Environment(\.formContext) private var formContext
+
+    /// The key the enclosing form's check looks this Popover up by.
+    private var key: String { element.path ?? path }
 
     init(element: Element, path: String, initiallyHovered: Bool = false) {
         self.element = element
@@ -216,10 +220,23 @@ struct LayoutPopover: View {
             if open {
                 SourceDismissal { refocus in
                     open = false
+                    // Upstream unmounts the content on the press itself. Drop
+                    // its fields now: the release can run the control's action
+                    // before SwiftUI delivers the onChange below.
+                    formContext?.validation.openPopovers.remove(key)
                     if refocus { triggerFocused = true }
                 }
             }
         }
+        // The content's fields count toward the form's send only while open.
+        .onChange(of: open, initial: true) { _, isOpen in
+            if isOpen {
+                formContext?.validation.openPopovers.insert(key)
+            } else {
+                formContext?.validation.openPopovers.remove(key)
+            }
+        }
+        .onDisappear { formContext?.validation.openPopovers.remove(key) }
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             PopoverPanel(content: element.prop("content") ?? .scalar(.null), path: path, label: label,
                          limit: min(280, max(1, (viewport?.width ?? 304) - 24))) {
@@ -275,7 +292,11 @@ private struct SourceDismissal: NSViewRepresentable {
             mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
                 [weak self] event in
                 guard let self, let window, event.window === window else { return event }
-                let onTrigger = event.type == .leftMouseDown && visibleRect.contains(convert(event.locationInWindow, from: nil))
+                // An unclipped view's visibleRect can reach past its bounds
+                // over its neighbours, so a click on a control next to the
+                // trigger would count as a trigger click and be swallowed.
+                let trigger = visibleRect.intersection(bounds)
+                let onTrigger = event.type == .leftMouseDown && trigger.contains(convert(event.locationInWindow, from: nil))
                 close?(onTrigger)
                 // A click on the open trigger is one toggle. Deliver other
                 // clicks to their original controls after dismissing.

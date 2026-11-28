@@ -3548,6 +3548,29 @@ and editing under both streaming and a disabled ancestor. Focus, typing,
 composition and first-click cases also run headless, so none of these tests
 needs a display.
 
+### Buttons (#174)
+
+`ButtonActionTests` drives Button, IconButton and Pressable through
+`ActionControl`, their shared seam, against a real session. A plan whose
+second step reads the first's write proves the steps run in order, and the
+send's store snapshot shows it ran after both. Other cases cover a Button
+with no action sending its label, the other two doing nothing, the messages
+(label, label or icon, and a tile's text cut at 120), the `disabled` prop,
+stale elements, a streaming response and an invalid settled bundle. Form
+cases check that a send validates the form's fields first, that a
+@Set-only plan does not, and that a nested Form's fields stay out.
+
+`ButtonDrawingTests` mounts the controls with `CollectionWindow` and clicks
+measured frames. It covers clicks on all three, a blocked response,
+a control inside a Pressable keeping its own clicks, an overflowing child
+outside its tile, a Form whose submit shows a field error instead of
+sending, the minimum heights, column alignment and `block`. Pixel cases in
+both colour spaces check the solid, toned, soft, ghost and disabled fills,
+the selected tile's badge and wash, and the checklist line without them.
+Hover goes through `controlHoverOverride`, an internal environment seam
+pinned through the window's `component` hook, so the pointer over a test
+window decides nothing. All #174 tests run headlessly.
+
 ### Text drawing (#169)
 
 `TextDrawingTests` renders programs through the same layout probe. It checks

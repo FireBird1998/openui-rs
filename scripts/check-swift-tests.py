@@ -54,6 +54,7 @@ FRAME_TESTS = (
     "animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
     "arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()",
     "popoverOpensAtItsTriggerAndDismissesOnKeysOutsideClickAndScroll()",
+    "aMouseClickOnSendClosesAnOpenPopoverFirstAndSends()",
     "inlineScriptRunsAndRequestsOutsidePolicyAreBlocked()",
     "storageIsUnavailableInTwoViewsAndAFreshSession()",
     "reportedHeightFollowsContentAndClampsBothEnds()",
