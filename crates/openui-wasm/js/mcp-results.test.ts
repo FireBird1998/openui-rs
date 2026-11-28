@@ -41,6 +41,29 @@ test('MCP extraction applies explicit limits and guards input conversion', () =>
   kind(() => wasm.extractMcpToolResult(response, limits), 'Disposed');
 });
 
+test('raw MCP delivery preserves an overflowing number that helper JSON forwards as null', () => {
+  const response = '{"structuredContent":1e400}';
+  using limits = new wasm.ParseLimits();
+  using library = new wasm.ComponentLibrary('{"$defs":{"Box":{"properties":{"value":{}}}}}');
+  using program = wasm.parseProgram('q=Query("read",{})\nroot=Box("Max: "+q)', library);
+  const extracted = wasm.extractMcpToolResult(response, limits);
+  expect(extracted).toBe('{"value":null}');
+  for (const [outcome, expected] of [
+    [extracted, 'Max: '],
+    [JSON.stringify({mcpResponseJson: response}), 'Max: Infinity'],
+  ]) {
+    using session = new wasm.RuntimeSession(library);
+    session.attachToolProvider();
+    session.replaceProgram(program, undefined, undefined, false).free();
+    using effects = session.takeQueryUpdate();
+    using call = effects.callAt(0n);
+    session.completeToolCall(call, outcome);
+    using draw = session.evaluate();
+    expect(JSON.parse(draw.json).root.props.value).toBe(expected);
+    expect(JSON.parse(draw.querySnapshotJson).__openui_errors).toEqual([]);
+  }
+});
+
 test('MCP extraction can project deeply nested JSON under raised limits', () => {
   const limits = new wasm.ParseLimits();
   const levels = 12_000;

@@ -10,7 +10,7 @@ This guide covers what each test catches, how to run it, how to add a case, and 
 scripts/check.sh
 ```
 
-The check runs formatting, the Python worker-supervisor tests, clippy, the docs and every Rust test, including the doc examples and this repository's README example. It then builds both WebAssembly packages and loads them through their guard (`scripts/wasm.sh`), and runs the package tests (`bun --no-install test crates/openui-wasm/js`). Last, it builds the workspace on Rust 1.88.0, the oldest version the crates claim. The WebAssembly step needs the `wasm32-unknown-unknown` target, the wasm-bindgen CLI at the version `Cargo.lock` names (`scripts/wasm-bindgen-version.sh` prints it) and Bun; the old-Rust build needs that toolchain. Each is skipped, with one line saying what is missing, when its tools aren't installed; the check never installs one. With `OPENUI_REQUIRE_WASM=1`, as CI sets it, a missing WebAssembly tool fails the check instead. It takes a few minutes.
+The check runs formatting, the Python worker-supervisor tests, clippy, the docs and every Rust test, including the doc examples and this repository's README example. It then builds both WebAssembly packages and loads them through their guard (`scripts/wasm.sh`). Bun runs the package tests and `reference/tool-provider.test.ts`, which compares the pinned upstream observations. Last, the check builds the workspace on Rust 1.88.0, the oldest version the crates claim. The WebAssembly step needs the `wasm32-unknown-unknown` target, the wasm-bindgen CLI at the version `Cargo.lock` names (`scripts/wasm-bindgen-version.sh` prints it) and Bun; the old-Rust build needs that toolchain. Each is skipped, with one line saying what is missing, when its tools aren't installed; the check never installs one. With `OPENUI_REQUIRE_WASM=1`, as CI sets it, a missing WebAssembly tool fails the check instead. It takes a few minutes.
 
 ```bash
 scripts/check-viewer.sh                                   # OpenUINative's, the viewer's and the chat app's Swift tests (needs Xcode)
@@ -552,6 +552,19 @@ and a different limit while an incomplete reader keeps its original refusal.
 | `response_bundles` (session) | `conformance/session-bundles.json` against `golden/session-bundles.jsonl` from `reference/session-bundles.ts`: the bundle gate, Cloud script revisions in cache keys, and app values. The same adapter replays `conformance/session-blocked.json` into `golden/session-blocked.jsonl` with the renderer's `blocked` on every row; the walk compares each draw's `blocked` with it, then goes on with commands of the session alone (refused updates, pause and resume, program replacement, `setProgram`) and checks the click gate is unchanged (#118). `crates/openui-wasm/js/session-bundles.test.ts` replays the same rows through `setResponse` and measures the scripts JSON in UTF-8 bytes. |
 | `runtime_queries`, `runtime_mutations`, `runtime_refresh_clock`, `runtime_query_runs`, `query_readers` (`openui-ffi`) | The same operations through the native binding's worker thread. |
 | `crates/openui-wasm/js/{queries,mutations,query-clock,query-runs,query-readers,tool-provider,paused-actions,paused-actions-free,paused-actions-round3}.test.ts` | The JavaScript driver through the built package. The tool provider tests count Date, property and Proxy hooks, inject a stale busy count and run a fake host task inside a provider. The function tests exercise refused stops with a driver attached (`bun --no-install test crates/openui-wasm/js` after `scripts/wasm.sh`; both run by the check when their tools are installed). |
+
+After building the WebAssembly packages, run the separate scheduling check
+with `python3 scripts/check-browser-tool-provider.py firefox /path/to/firefox`
+or supply `chromium` and the path to a Chromium executable. The browser page
+imports the web package and uses the native `MessageChannel` and timers.
+It checks that the driver posts one message per round and that each of 11
+timers made due during a tool call runs before the next call. The launcher
+returns the page's result as its exit status. To run the same page in Safari,
+serve the clone over local HTTP and open
+`crates/openui-wasm/js/tool-provider-scheduling.html`. An installed Deno can
+run `crates/openui-wasm/js/tool-provider-scheduling.mjs` directly with read
+access to `target/wasm-pkg/web`. The Deno entry point checks and prints the
+task source it used.
 
 The coverage-guided `query` target replays the same scenario format (see
 [Coverage-guided fuzzing](#coverage-guided-fuzzing)), and `scripts/mutants.sh

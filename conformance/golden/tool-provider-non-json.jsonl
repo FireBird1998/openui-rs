@@ -27,3 +27,17 @@
 {"label":"sparse array hole","type":"object","value":[1,{"type":"hole"},3],"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
 {"label":"symbol key","type":"object","value":{"a":1,"@@k":2},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
 {"label":"MCP accepted conversions","type":"object","value":{"a":1,"b":{"type":"undefined"},"at":{"type":"Date","value":"2026-11-19T12:30:00.000Z"},"list":[{"type":"undefined"},{"type":"hole"},3],"@@k":2},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"ArrayBuffer","type":"object","value":{"type":"ArrayBuffer","bytes":[3,7]},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP ArrayBuffer","type":"object","value":{"type":"ArrayBuffer","bytes":[3,7]},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"DataView","type":"object","value":{"type":"DataView","bytes":[7]},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP DataView","type":"object","value":{"type":"DataView","bytes":[7]},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"boxed BigInt","type":"object","value":{"type":"BigInt","value":"42"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP boxed BigInt","type":"object","value":{"type":"BigInt","value":"42"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"boxed symbol","type":"object","value":{"type":"Symbol","description":"s"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP boxed symbol","type":"object","value":{"type":"Symbol","description":"s"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"boxed finite number","type":"object","value":{"type":"Number","value":"7.5"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP boxed finite number","type":"object","value":{"type":"Number","value":"7.5"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"boxed string","type":"object","value":{"type":"String","value":"openui"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP boxed string","type":"object","value":{"type":"String","value":"openui"},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"boxed boolean","type":"object","value":{"type":"Boolean","value":false},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
+{"label":"MCP boxed boolean","type":"object","value":{"type":"Boolean","value":false},"__openui_loading":[],"__openui_refetching":[],"__openui_errors":[],"bindingErrors":[]}
