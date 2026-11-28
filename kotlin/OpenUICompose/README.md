@@ -65,17 +65,32 @@ layout node with no layout modifier: padding, gaps, arrangement, wrapping and
 the surface are that node's own work, rather than Material's `Card` (a
 `Surface`'s `Box` and a `Column`, each with layout modifiers), which
 overflowed the stack at 64 nested Cards. Every depth the core admits (128
-levels) is drawn; on the arm64 emulator the stack runs out past 256 nested
-containers. An app's wrapper or component adds its own nodes to every level
-it wraps: a wrapper adding one `Box` still draws the core's deepest tree,
-and runs out at about 150 levels.
+levels) is drawn. Measured on the arm64 API 36 emulator (not on GitHub's
+x86_64 one), with trees built past the core's maximum:
+
+| Nesting | Draws | Runs out of stack |
+|---|---|---|
+| Card in Card | 256 levels | 300 |
+| Stack in Stack | 256 | 400 |
+| Card and Stack in turn | 256 | not reached at 256 |
+| Card with an app wrapper adding one `Box` per level | 127 (also inside Scaffold and a LazyColumn) | 150 |
+
+The core admits 128 levels. An app's wrapper or own component adds its nodes
+to every level it wraps, so a heavier wrapper lowers the depth the app can
+draw; no depth is capped and nothing is cut.
 
 In an unbounded height (a scrolling column, a lazy list's item) nothing this
-library draws is taller than 8,388,607 pixels, half of the 16,777,215 one
-Compose layout may be: a long text, or a container whose items add up past
-it, is drawn in a view of the window's height that scrolls itself, with
-TalkBack's scroll actions, rather than stopping the app. The half left over
-is room for what an app or a parent puts around it. Nothing is cut.
+library draws is taller than half of the 16,777,215 pixels one Compose layout
+may be (8,388,607): a long text, or a container whose items add up past it,
+is drawn in a view of the window's height that scrolls itself, rather than
+stopping the app. The half left over is room for what an app or a parent
+puts around it. Nothing is cut.
+
+What a person sees: past that height (about 3,500 screens of a 2,400-pixel phone), the
+tall item is as tall as the window and its content scrolls inside it. A
+swipe on it scrolls it, and once it reaches its first or last line a swipe
+moves the list around it instead. TalkBack scrolls it with its scroll
+actions, from the first character to the last.
 
 ## Long text
 
