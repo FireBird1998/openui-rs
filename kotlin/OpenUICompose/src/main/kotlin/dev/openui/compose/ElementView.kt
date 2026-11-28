@@ -19,10 +19,12 @@ import androidx.compose.ui.unit.dp
  * ([LiveProgram.sizeLimited], [LiveProgram.depthLimited]), a notice above
  * the tree says so, in the words the Viewer uses, so a cut drawn this way is
  * never silent. The overload that takes an [Element] draws only that element
- * and no notice.
+ * and no notice. While it is on screen the live program's queries run;
+ * when the last drawing of it leaves the screen they pause ([queriesPaused]).
  */
 @Composable
 public fun ElementView(live: LiveProgram, modifier: Modifier = Modifier) {
+    QueriesFollowTheScreen(live)
     CompositionLocalProvider(LocalLibrary provides live.library) { LiveTree(live, modifier) }
 }
 
