@@ -52,9 +52,9 @@ class ToolDriverEdgesTest {
         )
         for (interval in refusedValues) {
             val refused = world.onMain { attachToolProvider(world.scope, interval, world.main.time, provider = FakeTools()) }
-            assertEquals("$interval", OpenUIException.Kind.InvalidArgument, (refused as? OpenUIException)?.kind)
-            assertFalse(live.hasToolProvider)
             assertTrue("$interval left nothing in the app's scope", world.scopeJob.children.none())
+            assertFalse(live.hasToolProvider)
+            assertEquals("$interval", OpenUIException.Kind.InvalidArgument, (refused as? OpenUIException)?.kind)
         }
         // The ends of the range are taken.
         for (interval in listOf(1.milliseconds, Int.MAX_VALUE.toLong().milliseconds)) {
@@ -78,8 +78,8 @@ class ToolDriverEdgesTest {
             }
         }
         world.idle()
-        assertEquals(OpenUIException.Kind.InvalidArgument, refused?.kind)
         assertTrue("the coroutineScope finished: nothing of the driver is left in it", outer.isCompleted)
+        assertEquals(OpenUIException.Kind.InvalidArgument, refused?.kind)
     }
 
     @Test
