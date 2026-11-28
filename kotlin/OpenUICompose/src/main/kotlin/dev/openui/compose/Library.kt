@@ -232,7 +232,9 @@ internal val LocalLibrary = staticCompositionLocalOf<Library?> { null }
  * what is wrong (a `root` that isn't one of the components, or a function
  * or action whose name is taken by a built-in, a component or another
  * declaration, in upstream's words), or [OpenUIException.Kind.LimitExceeded]
- * for a definition longer than the core's host input limit.
+ * for a definition longer than the core's host input limit. A [root] holding a
+ * lone surrogate is refused with [OpenUIException.Kind.InvalidArgument], not
+ * changed (ruled on #261).
  */
 public fun createLibrary(
     components: List<DefinedComponent>,
@@ -242,25 +244,26 @@ public fun createLibrary(
     actions: List<DefinedAction> = emptyList(),
     id: String? = null,
 ): Library {
+    root?.let { appName(it, "the library's root") }
     for (component in components) {
-        definitionName(component.name, "a component name")
+        appName(component.name, "a component name")
         for (prop in component.props) {
-            definitionName(prop.name, "a prop name of ${component.name}")
+            appName(prop.name, "a prop name of ${component.name}")
             typeNames(prop.type, "the type of prop ${prop.name} of ${component.name}")
         }
     }
     for (function in functions) {
-        definitionName(function.name, "a function name")
+        appName(function.name, "a function name")
         for (param in function.params) {
-            definitionName(param.name, "a parameter name of ${function.name}")
+            appName(param.name, "a parameter name of ${function.name}")
             typeNames(param.type, "the type of parameter ${param.name} of ${function.name}")
         }
         function.returns?.let { typeNames(it, "the return type of ${function.name}") }
     }
     for (action in actions) {
-        definitionName(action.name, "an action name")
+        appName(action.name, "an action name")
         for (param in action.params) {
-            definitionName(param.name, "a parameter name of ${action.name}")
+            appName(param.name, "a parameter name of ${action.name}")
             typeNames(param.type, "the type of parameter ${param.name} of ${action.name}")
         }
     }
@@ -278,33 +281,8 @@ public fun createLibrary(
 /** A name inside a type holding a lone surrogate: what it is, and the UTF-16 index of the lone surrogate in it. */
 internal class LoneName(val what: String, val at: Int)
 
-/** The UTF-16 index of [text]'s first lone surrogate (half of a pair on its own), or -1. */
-private fun loneSurrogateAt(text: String): Int {
-    var i = 0
-    while (i < text.length) {
-        val c = text[i]
-        if (c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
-            i += 2
-            continue
-        }
-        if (c.isSurrogate()) return i
-        i++
-    }
-    return -1
-}
-
 private fun lone(what: String, at: Int): Nothing =
     throw OpenUIException(OpenUIException.Kind.InvalidArgument, "$what holds a lone surrogate at UTF-16 index $at, so nothing was done")
-
-/**
- * A name in a definition, as given; one holding a lone surrogate is refused
- * with [OpenUIException.Kind.InvalidArgument], with the rule and words of
- * the live program's names (#261's `appName`). [what] names it.
- */
-private fun definitionName(name: String, what: String) {
-    val at = loneSurrogateAt(name)
-    if (at >= 0) lone(what, at)
-}
 
 /** Refuses [type] if a name inside it holds a lone surrogate; [where] says whose type it is. */
 private fun typeNames(type: PropType, where: String) {

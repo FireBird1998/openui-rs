@@ -26,10 +26,17 @@ import kotlinx.serialization.json.booleanOrNull
  * A component and one of its props that is a two-way binding: given a state
  * variable, an input drawn from it reads and writes that variable.
  *
- * A lone surrogate in either name is at present replaced with U+FFFD, not
- * refused (#268; `set` refuses one in a variable name).
+ * A [LiveProgram] given one whose name holds a lone surrogate (half of a
+ * UTF-16 pair on its own) refuses it with
+ * [OpenUIException.Kind.InvalidArgument]; a name with whole pairs is a name
+ * like any other.
  */
-public data class BindingProp(public val component: String, public val prop: String)
+public data class BindingProp(
+    /** The component's name, as the library declares it. */
+    public val component: String,
+    /** The prop of [component] that is a two-way binding. */
+    public val prop: String,
+)
 
 /**
  * A program kept live by a runtime session: a model's response read and
@@ -50,9 +57,10 @@ public data class BindingProp(public val component: String, public val prop: Str
  *
  * A lone surrogate (half of a UTF-16 pair on its own) in the program or
  * response text is read as U+FFFD, as the core's other readers read it
- * (ADR 0015). In the root name, the library's root, the prompt spec text and
- * a [BindingProp]'s names it is at present replaced with U+FFFD too, not
- * refused (#268).
+ * (ADR 0015), and so is one in the prompt spec text, as the Swift library
+ * and the WebAssembly package receive it. A name the app gives (the root,
+ * the library's root, a [BindingProp]'s names) holding one is refused with
+ * [OpenUIException.Kind.InvalidArgument], not changed (ruled on #261).
  *
  * Forms, actions, host events and tool calls come with #261 and #81.
  */
@@ -71,6 +79,10 @@ public class LiveProgram internal constructor(
      * library's definition, or from [promptSpec] when it is given (its
      * signatures' `$binding<…>` props; the library object or the whole
      * spec), and from [bindings], for components the spec doesn't describe.
+     *
+     * A name holding a lone surrogate, in [root], the library's root or
+     * [bindings], is refused with [OpenUIException.Kind.InvalidArgument]
+     * before anything is made.
      */
     public constructor(
         library: Library,
@@ -81,12 +93,20 @@ public class LiveProgram internal constructor(
 
     private val functions = FunctionCalls()
 
+    // Checked before the session is made, so a refusal leaves nothing to release.
+    private val rootName: String? = when {
+        root != null -> appName(root, "the root name")
+        else -> library.root?.let { appName(it, "the library's root") }
+    }
+
+    private val bindingNames: List<BindingProp> = bindings.map {
+        BindingProp(appName(it.component, "a binding prop's component name"), appName(it.prop, "a binding prop's prop name"))
+    }
+
     private val session: RuntimeSession = core {
         val session = RuntimeSession(library.inner, promptSpec?.let { responseText(it, streaming = false) })
         try {
-            for (binding in bindings) {
-                session.markBinding(responseText(binding.component, false), responseText(binding.prop, false))
-            }
+            for (binding in bindingNames) session.markBinding(binding.component, binding.prop)
             functions.register(library, session)
         } catch (error: Throwable) {
             session.dispose()
@@ -94,8 +114,6 @@ public class LiveProgram internal constructor(
         }
         session
     }
-
-    private val rootName: String? = (root ?: library.root)?.let { responseText(it, false) }
 
     /** The core's reader of a raw response that grows (ADR 0015); its parser is the stream's. */
     private val reader: StreamSession = try {
@@ -286,6 +304,11 @@ public class LiveProgram internal constructor(
      * nothing changes; so a variable whose persisted key holds a lone
      * surrogate can be read with [value] but cannot be addressed by `set`.
      * A name with whole surrogate pairs is a name like any other.
+     *
+     * A blocking call into this live program (`runBlocking { live.set(…) }`)
+     * from inside a synchronous snapshot write observer waits forever, since
+     * the publication that runs the observer holds the call lock; a suspending
+     * call launched from there works.
      */
     public suspend fun set(name: String, value: JsonElement?) {
         perform { current ->

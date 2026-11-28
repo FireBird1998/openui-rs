@@ -55,22 +55,47 @@ internal fun responseText(text: String, streaming: Boolean): String {
  * rather than changed: U+FFFD in its place would address another variable.
  */
 internal fun variableName(name: String): String {
+    val i = loneSurrogateAt(name)
+    if (i >= 0) {
+        throw OpenUIException(
+            OpenUIException.Kind.RefusedWrite,
+            "the variable name holds a lone surrogate at UTF-16 index $i, so nothing was done",
+        )
+    }
+    return name
+}
+
+/**
+ * A name an app gave for the core (a live program's root, a library's root,
+ * a [BindingProp]'s component or prop), as given. One holding a lone
+ * surrogate is refused with [OpenUIException.Kind.InvalidArgument] rather
+ * than changed: U+FFFD in its place could match a component whose name
+ * really holds U+FFFD (ruled on #261). [what] names it in the message.
+ */
+internal fun appName(name: String, what: String): String {
+    val i = loneSurrogateAt(name)
+    if (i >= 0) {
+        throw OpenUIException(
+            OpenUIException.Kind.InvalidArgument,
+            "$what holds a lone surrogate at UTF-16 index $i, so nothing was done",
+        )
+    }
+    return name
+}
+
+/** The UTF-16 index of [text]'s first lone surrogate (half of a pair on its own), or -1. */
+internal fun loneSurrogateAt(text: String): Int {
     var i = 0
-    while (i < name.length) {
-        val c = name[i]
-        if (c.isHighSurrogate() && i + 1 < name.length && name[i + 1].isLowSurrogate()) {
+    while (i < text.length) {
+        val c = text[i]
+        if (c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
             i += 2
             continue
         }
-        if (c.isSurrogate()) {
-            throw OpenUIException(
-                OpenUIException.Kind.RefusedWrite,
-                "the variable name holds a lone surrogate at UTF-16 index $i, so nothing was done",
-            )
-        }
+        if (c.isSurrogate()) return i
         i++
     }
-    return name
+    return -1
 }
 
 /**
