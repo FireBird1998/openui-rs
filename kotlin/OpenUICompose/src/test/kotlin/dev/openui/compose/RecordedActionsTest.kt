@@ -157,18 +157,21 @@ class RecordedActionsTest {
                                 if (kind == "run") {
                                     val h = op["handle"]!!.jsonPrimitive.content.toInt()
                                     val path = handles[h]["path"].list().map { it.text()!! }
-                                    val plan = plans[h] as? PropValue.ActionPlan
+                                    // What the harness kept from the first draw: a plan, or
+                                    // whatever else the handle's place held (a record, which
+                                    // the core refuses to run, as upstream's step fails).
+                                    val first = plans[h]
                                     val now = at(live.root, path)
                                     reason = when {
                                         handles[h]["source"].text() != "tree" -> "a plan kept in state, not drawn"
                                         path.size < 2 || path[path.size - 2] != "props" -> "a plan inside a value, not an element's prop"
-                                        plan == null || now == null || !sameValue(plan, now) -> "a plan from the first draw no longer drawn there"
+                                        first == null || now == null || !sameValue(first, now) -> "a plan from the first draw no longer drawn there"
                                         else -> null
                                     }
                                     if (reason == null) {
                                         element = (at(live.root, path.dropLast(2)) as? PropValue.ElementValue)?.element
                                         prop = path.last()
-                                        known.addAll(targets(plan!!))
+                                        (first as? PropValue.ActionPlan)?.let { known.addAll(targets(it)) }
                                     }
                                 } else {
                                     element = live.root
@@ -298,11 +301,19 @@ class RecordedActionsTest {
         println("recorded actions: $steps steps of $scenarios scenarios in $cases cases checked against upstream; by kind $kinds")
         println("recorded actions: steps left out by reason $leftOutSteps")
         println("recorded actions: cases left out by reason $leftOutCases")
-        // Pinned, so a change in what is replayed is seen: 132 of the 202
+        // Pinned, so a change in what is replayed is seen: 134 of the 202
         // recorded cases (64 need library functions or supplied query results,
-        // 6 have no step a live program can make), 2,904 of their steps.
-        assertEquals("cases replayed", 132, cases)
-        assertEquals("steps checked", 2904, steps)
+        // 4 have no step a live program can make), 2,924 of their steps, and
+        // the steps left out by reason.
+        assertEquals("cases replayed", 134, cases)
+        assertEquals("steps checked", 2924, steps)
+        assertEquals("cases left out", mapOf("library functions (a later ticket)" to 58, "supplied query results (#81)" to 6), leftOutCases.toMap())
+        assertEquals("steps left out", mapOf(
+            "a disposed store redrawn" to 6,
+            "a plan inside a value, not an element's prop" to 316,
+            "a plan kept in state, not drawn" to 30,
+            "a plan written into state through a marker no tree holds" to 1530,
+        ), leftOutSteps.toMap())
         for (kind in listOf("run", "field", "resume", "redraw")) {
             assertTrue("$kind steps were checked: $kinds", (kinds[kind] ?: 0) > 0)
         }
