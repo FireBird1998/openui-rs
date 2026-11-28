@@ -366,22 +366,25 @@ function manyOf(n: number) {
   ]);
 }
 
-// The shapes measured on #140 before sharing, through the definition and
-// through its JSON Schema: a chain of 2,000 actions (4.7 GB natively, and
-// freeing it overflowed the engine's stack in Bun past 1,750), the doubling
-// shape at 30 actions (terabytes) and 2,000 params referring to an action
-// with 2,000 params (1.7 GB). The many-reference case uses 1,500 of each
-// here. Each is made, parsed one-shot and streamed, and freed, and the
-// instance keeps working after every one. Measured 2026-11-22
-// in Bun 1.4, made to freed (definition / schema): chain 2,000 29 ms / 10 ms,
-// 4,000 54 ms / 19 ms; doubling 30 0.8 ms / 0.3 ms, 60 1.2 ms / 0.5 ms; many
-// 2,000 22 ms / 12 ms.
+// The shapes that copied before #140 shared them: chains of 2,000 and 4,000
+// actions, the doubling shape at 30 and 60 actions, and 2,000 params
+// referring to an action with 2,000 params (#140 measured chain 2,000,
+// doubling 30 and many 2,000 before sharing).
+// Each is made from its definition, parsed one-shot and streamed in pieces of
+// 16 characters, and freed; then the JSON Schema that library gave is made,
+// parsed and freed the same way. Each pass runs in a fresh instance whose
+// memory may grow by less than 128 MiB, the two passes give the same parse,
+// a small library still parses after each, and the schema is read again in
+// the shared instance. Measured 2026-11-28 in Bun 1.4.0, a whole case over
+// 50 runs of this file beside 11 CPU-burning processes (median / worst):
+// chain 2,000 259 ms / 406 ms, 4,000 382 ms / 515 ms; doubling 30 73 ms /
+// 138 ms, 60 73 ms / 155 ms; many 2,000 221 ms / 351 ms.
 test.each<[string, unknown, string, string]>([
     ['chain', chainOf(2000), 'root = C(@A0({type: "A1", params: {p: {type: "A2", params: {p: 1}}}}))', '/p/params/p/params/p'],
     ['chain 4,000', chainOf(4000), 'root = C(@A0({type: "A1", params: {p: 1}}))', '/p/params/p'],
     ['doubling', doublingOf(30), 'root = C(@A0({type: "A1", params: {p: 1, q: {type: "A2", params: {p: "x"}}}}, null))', '/p/params/p'],
     ['doubling 60', doublingOf(60), 'root = C(@A0({type: "A1", params: {p: 1, q: 1}}, null))', '/p/params/q'],
-    ['many', manyOf(1500), 'root = C(@Many({type: "Big", params: {b0: "x", b1: 2}}, null, {type: "Big", params: {b0: "y"}}))', '/m0/params/b1'],
+    ['many', manyOf(2000), 'root = C(@Many({type: "Big", params: {b0: "x", b1: 2}}, null, {type: "Big", params: {b0: "y"}}))', '/m0/params/b1'],
 ])('the %s shape loads, parses and frees with bounded memory and leaves the instance usable',
   (name, definition, program, firstError) => {
     const results: string[] = [];
