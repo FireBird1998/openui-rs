@@ -1,6 +1,5 @@
 package dev.openui.compose
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +9,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -21,6 +22,11 @@ import androidx.compose.ui.unit.dp
  * never silent. The overload that takes an [Element] draws only that element
  * and no notice. While it is on screen the live program's queries run;
  * when the last drawing of it leaves the screen they pause ([queriesPaused]).
+ *
+ * Each element is drawn as [LocalElementDrawing] says: an app's own
+ * component first, then the composable its component was defined with,
+ * then this library's base components, and otherwise the fallback; see
+ * [ElementDrawing].
  */
 @Composable
 public fun ElementView(live: LiveProgram, modifier: Modifier = Modifier) {
@@ -59,12 +65,53 @@ private fun LimitNotice(text: String) {
 }
 
 /**
- * Draws an element: with the composable its component was defined with
- * (`defineComponent`), when drawn inside `ElementView(live)` on that
- * library, so a defined component's composable can draw its children with
- * `ElementView(child)`; otherwise as one of this library's base components when it knows
- * the component and its props make sense, and otherwise as a labelled box.
- * The base components are Material 3 and follow the app's Material theme.
+ * How an app changes the drawing, at three levels, as OpenUINative's
+ * `ElementDrawing`: set it with `CompositionLocalProvider(LocalElementDrawing
+ * provides ...)` around `ElementView`. Every element of the tree, a child a
+ * defined composable draws with `ElementView(child)` included, is drawn
+ * with the one in place where it is drawn.
+ *
+ * With nothing given, an element is drawn by the composable its component
+ * was defined with (`defineComponent`), or as one of this library's base
+ * components, unwrapped, and an element nothing can draw is a labelled box.
+ */
+public class ElementDrawing(
+    /**
+     * The app's own components, asked first for every element: what draws
+     * [Element], or null to leave it to the library. Not a composable
+     * itself, so it decides from the element alone.
+     */
+    public val component: (Element) -> (@Composable () -> Unit)? = { null },
+    /**
+     * Wraps every element that is drawn, by the app's component, a defined
+     * composable or a base component; [content] draws it. Not called for the
+     * fallback. Null draws each as it is.
+     */
+    public val wrapper: (@Composable (element: Element, content: @Composable () -> Unit) -> Unit)? = null,
+    /**
+     * Draws an element nothing else could: an unknown component, or a base
+     * component whose props it can't draw. The default is the component's
+     * name in an outlined box, so nothing is dropped silently.
+     */
+    public val fallback: @Composable (Element) -> Unit = { UnknownElement(it, Modifier) },
+)
+
+/** The [ElementDrawing] that `ElementView` draws with: the default one unless an app provides its own. */
+public val LocalElementDrawing: ProvidableCompositionLocal<ElementDrawing> =
+    staticCompositionLocalOf { ElementDrawing() }
+
+/**
+ * Draws an element, as [LocalElementDrawing] says (see [ElementDrawing]):
+ * the app's own component when it has one for it; otherwise the composable
+ * its component was defined with (`defineComponent`), when drawn inside
+ * `ElementView(live)` on that library, so a defined composable can draw its
+ * children with `ElementView(child)`; otherwise, also for a component the
+ * library declared without a composable, as one of this library's base
+ * components when it knows the component and can draw its props; and
+ * otherwise with the fallback. The base components are Material 3 and follow
+ * the app's Material theme. An element still arriving
+ * ([Element.partial]) whose props aren't all there yet is drawn with what
+ * it has, not as the fallback.
  *
  * This draws the element alone. It knows nothing of the live program the
  * element came from, so it draws no notice when that program was cut at a
@@ -73,36 +120,39 @@ private fun LimitNotice(text: String) {
  */
 @Composable
 public fun ElementView(element: Element, modifier: Modifier = Modifier) {
-    val content = LocalLibrary.current?.drawings?.get(element.typeName)
-    if (content != null) {
-        Box(modifier) { content(element) }
+    val drawing = LocalElementDrawing.current
+    val app = drawing.component(element)
+    if (app != null) {
+        Wrapped(drawing, element, modifier) { app() }
         return
     }
-    when (element.typeName) {
-        "TextContent" -> TextContent(element, modifier)
-        else -> UnknownElement(element, modifier)
+    val defined = LocalLibrary.current?.drawings?.get(element.typeName)
+    if (defined != null) {
+        Wrapped(drawing, element, modifier) { defined(element) }
+        return
+    }
+    val base = baseComponent(element)
+    if (base != null) {
+        val wrapper = drawing.wrapper
+        if (wrapper == null) {
+            base(modifier)
+        } else {
+            Box(modifier) { wrapper(element) { base(Modifier) } }
+        }
+        return
+    }
+    if (modifier == Modifier) {
+        drawing.fallback(element)
+    } else {
+        Box(modifier) { drawing.fallback(element) }
     }
 }
 
+/** [content] in the app's wrapper, if any, laid out as one node so [modifier] applies to all of it. */
 @Composable
-private fun TextContent(element: Element, modifier: Modifier) {
-    val text = (element.prop("text") as? PropValue.Scalar)?.json?.takeIf { it.isString }?.content
-    if (text == null) {
-        UnknownElement(element, modifier)
-        return
+private fun Wrapped(drawing: ElementDrawing, element: Element, modifier: Modifier, content: @Composable () -> Unit) {
+    val wrapper = drawing.wrapper
+    Box(modifier) {
+        if (wrapper == null) content() else wrapper(element, content)
     }
-    Text(text, modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
-}
-
-/** The fallback: the component's name in an outlined box, so nothing is dropped silently. */
-@Composable
-private fun UnknownElement(element: Element, modifier: Modifier) {
-    Text(
-        element.typeName,
-        modifier
-            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.labelMedium,
-    )
 }
