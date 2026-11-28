@@ -111,7 +111,14 @@ past the core's depth limit or of the wrong type gives null and the runtime
 error `@Name threw: …` (or the core's type message), as in OpenUINative. A
 suspending call of the same live program from inside the implementation,
 directly or through another live program's function, is refused at once
-with `Worker` "session already in use", where waiting would never end. A
+with `Worker` "session already in use", where waiting would never end. The
+guard knows only its own thread: a call made from another thread
+(`runBlocking(Dispatchers.IO) { live.set(...) }`) waits for ever instead.
+Functions of two live programs that call each other can wait for each other
+for ever: do not call back into a live program whose function may be
+calling you. Do not rely on how often a library function is called: a call
+whose arguments are unchanged is reused, so it may run fewer times than
+upstream runs it. A
 declaration without an implementation gives null and takes none of the
 session's 256 registrations; a 257th implementation makes `LiveProgram`
 throw `LimitExceeded` "function registration limit". A name a built-in, a
@@ -119,8 +126,8 @@ component or another declaration already has is refused by `createLibrary`
 with `InvalidJson` and upstream's message. Running a declared action hands
 the app a host event (#261).
 
-A component, prop, function, action or parameter name holding a lone
-surrogate (half of a UTF-16 pair on its own) is refused by `createLibrary`
+A component, prop, function, action or parameter name, an inline object's
+field name or a named type's name holding a lone surrogate (half of a UTF-16 pair on its own) is refused by `createLibrary`
 with `InvalidArgument` before anything is made, every kind alike, as a live
 program's root and binding names are; a name with whole pairs is a name
 like any other. A lone surrogate in a description, a default or other text

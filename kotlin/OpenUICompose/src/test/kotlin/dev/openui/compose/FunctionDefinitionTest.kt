@@ -269,6 +269,62 @@ class FunctionDefinitionTest {
         override fun toDouble(): Double = 0.0
     }
 
+    /**
+     * What the KDoc warns of, pinned: functions of two live programs that
+     * call each other wait for each other for ever. Each function, armed,
+     * waits until the other's is running too, then sets state in the other
+     * live program, whose call is in progress, so each set waits behind the
+     * other: neither finishes. The test then cancels the two calls from
+     * inside the functions, so nothing is left waiting.
+     */
+    @Test
+    fun functionsOfTwoLiveProgramsThatCallEachOtherWaitForEachOther() {
+        lateinit var c: LiveProgram
+        lateinit var d: LiveProgram
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val bothRunning = CountDownLatch(2)
+        val inner = java.util.concurrent.ConcurrentLinkedQueue<kotlinx.coroutines.Job>()
+        fun crossing(other: () -> LiveProgram) = { _: JsonObject ->
+            if (armed.get()) {
+                bothRunning.countDown()
+                bothRunning.await()
+                runBlocking {
+                    inner += coroutineContext[kotlinx.coroutines.Job]!!
+                    other().set("\$r", JsonPrimitive(1))
+                }
+            }
+            JsonPrimitive("done")
+        }
+        c = live(defineFunction("FC", "", listOf(FieldDefinition("n", PropType.number)), implementation = crossing { d }))
+        d = live(defineFunction("FD", "", listOf(FieldDefinition("n", PropType.number)), implementation = crossing { c }))
+        try {
+            bounded("the shows") {
+                c.show("\$n = 0\n\$r = 0\nroot = Box(@FC(\$n))")
+                d.show("\$n = 0\n\$r = 0\nroot = Box(@FD(\$n))")
+            }
+            armed.set(true)
+            runBlocking {
+                val scope = CoroutineScope(Dispatchers.Default)
+                val sets = listOf(scope.async { c.set("\$n", JsonPrimitive(1)) }, scope.async { d.set("\$n", JsonPrimitive(2)) })
+                // Both functions are running and each has called into the other.
+                withTimeoutOrNull(120_000) { while (inner.size < 2) kotlinx.coroutines.delay(10) }
+                assertEquals("each function called the other live program", 2, inner.size)
+                assertEquals("neither call finishes while the other waits", null,
+                    withTimeoutOrNull(2_000) { sets.forEach { it.await() } })
+                // Unblock: cancel the two calls made from inside the functions.
+                armed.set(false)
+                inner.forEach { it.cancel() }
+                if (withTimeoutOrNull(120_000) { sets.forEach { it.await() }; true } == null) fail("the calls stayed stuck")
+            }
+            assertEquals(JsonNull, c.value)
+            assertTrue(c.messages.toString(), c.messages.single().startsWith(failed("@FC threw: ")))
+            assertTrue(d.messages.toString(), d.messages.single().startsWith(failed("@FD threw: ")))
+        } finally {
+            c.dispose()
+            d.dispose()
+        }
+    }
+
     private class Sneaky(private val text: String) : Number() {
         override fun toString(): String = text
         override fun toByte(): Byte = 0

@@ -2273,6 +2273,12 @@ A 1,000-call, 500 KB changing-combination allocation test caps this at 2.1 MB.
 The argument cache is released before an action run suspends. None of these
 caches earns input allowance; ADR 0003's state/extra-only rule is unchanged.
 
+A live session may call a library function fewer times than upstream when a value changes, because a call whose inputs are unchanged is reused. The result drawn is the same; a function with side effects sees fewer calls.
+Evidence: the pinned case `runtime/function-binding-query` (Kotlin's
+`RecordedConformanceTest`): upstream makes 3 calls per binding write; a live
+session makes 3 on the first write and 2 on each later one; the tree, store
+and errors are equal. See ADR 0009 (argument caching).
+
 For `L=[0,...,m-1]`, `q=Query("t",{},@Each(L,i,L))`, `root=Box(1)`,
 the former unread-default room cut at m=143 no longer flags the tree. Defaults
 still run eagerly, in declaration order, with the same library call counts.

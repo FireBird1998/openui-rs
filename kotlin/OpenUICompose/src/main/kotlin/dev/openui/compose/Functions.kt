@@ -19,9 +19,11 @@ public typealias FunctionImplementation = (arguments: JsonObject) -> JsonElement
 
 /** A function declared for a library: its name, its declaration, and the Kotlin code that runs it, if any. */
 public class DefinedFunction internal constructor(
+    /** The name a program calls it by, `@Name(...)`, and the prompt lists it under. */
     public val name: String,
-    /** Its parameters' names, in order, for [createLibrary] to check. */
-    internal val paramNames: List<String>,
+    /** Its parameters, in order, and what it returns, for [createLibrary] to check their names. */
+    internal val params: List<FieldDefinition>,
+    internal val returns: PropType?,
     internal val implementation: FunctionImplementation?,
     internal val json: JsonObject,
 )
@@ -48,7 +50,10 @@ public class DefinedFunction internal constructor(
  * live programs on one library) may run on several threads at once, and
  * must be safe to. A live program holds its registered implementations
  * until it is disposed, so an implementation that captures its own live
- * program keeps it alive until then.
+ * program keeps it alive until then. Do not rely on how often a library
+ * function is called: the core reuses a call whose arguments are unchanged
+ * (ADR 0009's argument caching), so it may be called fewer times than
+ * upstream calls it.
  *
  * **What crosses (the JSON boundary rule).** The arguments arrive as the
  * core's JSON, read without recursion; the value returned crosses back
@@ -65,9 +70,14 @@ public class DefinedFunction internal constructor(
  * live program running it (directly, or through another live program's
  * function it calls) is refused at once with [OpenUIException.Kind.Worker],
  * "session already in use", as the core refuses a call back into a session
- * whose function is running; waiting for it would never end. An
- * implementation that waits for another thread to make that call waits for
- * ever, as ADR 0009 says.
+ * whose function is running; waiting for it would never end. The guard
+ * knows only the thread it runs on: an implementation that waits for
+ * another thread to make that call, such as `runBlocking(Dispatchers.IO) {
+ * live.set(...) }` or `withContext(Dispatchers.IO)`, waits for ever instead
+ * of being refused, as ADR 0009 says. Functions of two live programs that
+ * call each other can wait for each other for ever (each live program's call
+ * waiting for the other's): do not call back into a live program whose
+ * function may be calling you.
  */
 public fun defineFunction(
     name: String,
@@ -76,7 +86,7 @@ public fun defineFunction(
     returns: PropType? = null,
     implementation: FunctionImplementation? = null,
 ): DefinedFunction =
-    DefinedFunction(name, params.map { it.name }, implementation, buildJsonObject {
+    DefinedFunction(name, params, returns, implementation, buildJsonObject {
         put("name", name)
         put("description", description)
         put("params", JsonArray(params.map { it.json }))
@@ -85,9 +95,10 @@ public fun defineFunction(
 
 /** An action declared for a library: its name and its declaration. */
 public class DefinedAction internal constructor(
+    /** The name a program runs it by as an action step, `@Name(...)`, and a `PropType.action(name)` slot names. */
     public val name: String,
-    /** Its parameters' names, in order, for [createLibrary] to check. */
-    internal val paramNames: List<String>,
+    /** Its parameters, in order, for [createLibrary] to check their names. */
+    internal val params: List<FieldDefinition>,
     internal val json: JsonObject,
 )
 
@@ -99,7 +110,7 @@ public class DefinedAction internal constructor(
  * with its checked parameters (#261).
  */
 public fun defineAction(name: String, description: String, params: List<FieldDefinition>): DefinedAction =
-    DefinedAction(name, params.map { it.name }, buildJsonObject {
+    DefinedAction(name, params, buildJsonObject {
         put("name", name)
         put("description", description)
         put("params", JsonArray(params.map { it.json }))
