@@ -44,7 +44,38 @@ class LoneSurrogateDefinitionTest {
         "a parameter name of A" to {
             createLibrary(listOf(box), actions = listOf(defineAction("A", "", listOf(FieldDefinition(name, PropType.any)))))
         },
+        // Names inside a type: an inline object's fields and a named type's name.
+        "a field name in the type of prop value of Box" to {
+            createLibrary(listOf(defineComponent("Box", "", listOf(PropDefinition("value", fields(name))))))
+        },
+        "a field name in the type of prop rows of Box" to {
+            createLibrary(listOf(defineComponent("Box", "", listOf(
+                PropDefinition("rows", PropType.array(PropType.nullable(PropType.union(listOf(PropType.string, fields(name)))))),
+            ))))
+        },
+        "a field name in the type of parameter p of F" to {
+            createLibrary(listOf(box), functions = listOf(defineFunction("F", "", listOf(FieldDefinition("p", fields(name))))))
+        },
+        "a field name in the type of parameter p of A" to {
+            createLibrary(listOf(box), actions = listOf(defineAction("A", "", listOf(FieldDefinition("p", fields(name))))))
+        },
+        "a field name in the return type of F" to {
+            createLibrary(listOf(box), functions = listOf(defineFunction("F", "", emptyList(), returns = fields(name))))
+        },
+        "a type name in the type of prop value of Box" to {
+            createLibrary(listOf(defineComponent("Box", "", listOf(PropDefinition("value", PropType.named(name, PropType.string))))))
+        },
+        "a type name in the type of prop value of Box" to {
+            createLibrary(listOf(defineComponent("Box", "", listOf(
+                PropDefinition("value", PropType.record(PropType.objectOf(listOf(FieldDefinition("k", PropType.named(name, PropType.number)))))),
+            ))))
+        },
+        "a type name in the return type of F" to {
+            createLibrary(listOf(box), functions = listOf(defineFunction("F", "", emptyList(), returns = PropType.named(name, PropType.string))))
+        },
     )
+
+    private fun fields(name: String) = PropType.objectOf(listOf(FieldDefinition("ok", PropType.number), FieldDefinition(name, PropType.string)))
 
     @Test
     fun everyKindOfNameHoldingALoneSurrogateIsRefusedBeforeAnythingIsMade() {
@@ -104,6 +135,32 @@ class LoneSurrogateDefinitionTest {
         } finally {
             live.dispose()
         }
+    }
+
+    /**
+     * A reference holding a lone surrogate names nothing the library can
+     * declare (such names are refused), so it is not refused here: the core
+     * answers as for any name it doesn't know. A slot naming a component or
+     * an action is its typed `InvalidJson`; a group's members are copied
+     * into the prompt spec unchecked, as upstream copies them.
+     */
+    @Test
+    fun aReferenceHoldingOneIsTheCoresAnswerForANameItDoesntKnow() {
+        for ((type, message) in listOf(
+            PropType.component("X\uD800") to "library definition: components[0].props[0].type: \"X\\ud800\" is not a component of the library",
+            PropType.action("X\uD800") to "library definition: components[0].props[0].type: \"X\\ud800\" is not an action a slot can name " +
+                "(the built-in ones are OpenUrl and ToAssistant, and the library's own actions)",
+        )) {
+            try {
+                createLibrary(listOf(defineComponent("Box", "", listOf(PropDefinition("p", type)))))
+                fail("accepted: $message")
+            } catch (error: OpenUIException) {
+                assertEquals(OpenUIException.Kind.InvalidJson, error.kind)
+                assertEquals(message, error.message)
+            }
+        }
+        val spec = createLibrary(listOf(box), groups = listOf(ComponentGroup("G", listOf("X\uD800")))).spec()
+        assertTrue(spec.toString(), "\"X\uD800\"" in spec.toString())
     }
 
     @Test

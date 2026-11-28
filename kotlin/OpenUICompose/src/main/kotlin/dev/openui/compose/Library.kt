@@ -17,9 +17,18 @@ import kotlinx.serialization.json.put
  * `createLibrary` does for the zod type; nothing here checks a type itself.
  * Whether a prop is optional or a binding belongs to the prop, not its type.
  */
-public class PropType private constructor(internal val json: JsonObject) {
-    private constructor(kind: String, fields: Map<String, JsonElement> = emptyMap()) :
-        this(JsonObject(mapOf("kind" to JsonPrimitive(kind)) + fields))
+public class PropType private constructor(
+    internal val json: JsonObject,
+    /**
+     * The first name inside this type (an inline object's field, a named
+     * type's name, in its parts too) that holds a lone surrogate, for
+     * [createLibrary] to refuse; worked out once per type from its parts',
+     * so a type shared many times or nested deep costs no walk.
+     */
+    internal val loneName: LoneName? = null,
+) {
+    private constructor(kind: String, fields: Map<String, JsonElement> = emptyMap(), loneName: LoneName? = null) :
+        this(JsonObject(mapOf("kind" to JsonPrimitive(kind)) + fields), loneName)
 
     public companion object {
         /** Text: upstream's `z.string()`. */
@@ -46,24 +55,27 @@ public class PropType private constructor(internal val json: JsonObject) {
          * many: `z.array(items).min(minItems)`.
          */
         public fun array(items: PropType, minItems: Int? = null): PropType =
-            PropType("array", mapOf("items" to items.json) + (minItems?.let { mapOf("minItems" to JsonPrimitive(it)) } ?: emptyMap()))
+            PropType("array", mapOf("items" to items.json) + (minItems?.let { mapOf("minItems" to JsonPrimitive(it)) } ?: emptyMap()),
+                items.loneName)
 
         /** Any one of `options`, tried in order: `z.union(options)`. */
         public fun union(options: List<PropType>): PropType =
-            PropType("union", mapOf("options" to JsonArray(options.map { it.json })))
+            PropType("union", mapOf("options" to JsonArray(options.map { it.json })), options.firstNotNullOfOrNull { it.loneName })
 
         /**
          * An object with these fields, in this order: `z.object({...})`.
          * OpenUINative calls it `object`, a word Kotlin keeps for itself.
          */
         public fun objectOf(fields: List<FieldDefinition>): PropType =
-            PropType("object", mapOf("fields" to JsonArray(fields.map { it.json })))
+            PropType("object", mapOf("fields" to JsonArray(fields.map { it.json })),
+                fields.firstNotNullOfOrNull { field -> loneSurrogateAt(field.name).takeIf { it >= 0 }?.let { LoneName("a field name", it) } }
+                    ?: fields.firstNotNullOfOrNull { it.type.loneName })
 
         /** An object with any keys, each holding `values`: `z.record(z.string(), values)`. */
-        public fun record(values: PropType): PropType = PropType("record", mapOf("values" to values.json))
+        public fun record(values: PropType): PropType = PropType("record", mapOf("values" to values.json), values.loneName)
 
         /** `type` or `null`: `type.nullable()`. */
-        public fun nullable(type: PropType): PropType = PropType("nullable", mapOf("type" to type.json))
+        public fun nullable(type: PropType): PropType = PropType("nullable", mapOf("type" to type.json), type.loneName)
 
         /** An element of the component called `name`, declared in the library or not. */
         public fun component(name: String): PropType = PropType("component", mapOf("name" to JsonPrimitive(name)))
@@ -77,7 +89,8 @@ public class PropType private constructor(internal val json: JsonObject) {
 
         /** `type` under a name the prompt shows in its place: zod's `.meta({id: name})`. */
         public fun named(name: String, type: PropType): PropType =
-            PropType("named", mapOf("name" to JsonPrimitive(name), "type" to type.json))
+            PropType("named", mapOf("name" to JsonPrimitive(name), "type" to type.json),
+                loneSurrogateAt(name).takeIf { it >= 0 }?.let { LoneName("a type name", it) } ?: type.loneName)
     }
 }
 
@@ -138,8 +151,8 @@ public class ComponentGroup(
 /** A component declared for a library: its name, what it is for, its props, and what draws it. */
 public class DefinedComponent internal constructor(
     public val name: String,
-    /** Its props' names, in order, for [createLibrary] to check. */
-    internal val propNames: List<String>,
+    /** Its props, in order, for [createLibrary] to check their names. */
+    internal val props: List<PropDefinition>,
     /** The composable that draws the component's evaluated element; none leaves it to `ElementView`. */
     internal val content: (@Composable (Element) -> Unit)?,
     internal val json: JsonObject,
@@ -159,7 +172,7 @@ public fun defineComponent(
     props: List<PropDefinition>,
     content: (@Composable (element: Element) -> Unit)? = null,
 ): DefinedComponent =
-    DefinedComponent(name, props.map { it.name }, content, buildJsonObject {
+    DefinedComponent(name, props, content, buildJsonObject {
         put("name", name)
         put("description", description)
         put("props", JsonArray(props.map { it.json }))
@@ -205,7 +218,8 @@ internal val LocalLibrary = staticCompositionLocalOf<Library?> { null }
  * lists them; an empty list declares none. `id` is copied into the prompt
  * spec, as upstream's `createLibrary({id})` copies it.
  *
- * A component, prop, function, action or parameter name holding a lone
+ * A component, prop, function, action or parameter name, an inline
+ * object's field name or a named type's name holding a lone
  * surrogate (half of a UTF-16 pair on its own) is refused with
  * [OpenUIException.Kind.InvalidArgument] before anything is made, as a
  * live program's root and binding names are: U+FFFD in its place could
@@ -230,15 +244,25 @@ public fun createLibrary(
 ): Library {
     for (component in components) {
         definitionName(component.name, "a component name")
-        for (prop in component.propNames) definitionName(prop, "a prop name of ${component.name}")
+        for (prop in component.props) {
+            definitionName(prop.name, "a prop name of ${component.name}")
+            typeNames(prop.type, "the type of prop ${prop.name} of ${component.name}")
+        }
     }
     for (function in functions) {
         definitionName(function.name, "a function name")
-        for (param in function.paramNames) definitionName(param, "a parameter name of ${function.name}")
+        for (param in function.params) {
+            definitionName(param.name, "a parameter name of ${function.name}")
+            typeNames(param.type, "the type of parameter ${param.name} of ${function.name}")
+        }
+        function.returns?.let { typeNames(it, "the return type of ${function.name}") }
     }
     for (action in actions) {
         definitionName(action.name, "an action name")
-        for (param in action.paramNames) definitionName(param, "a parameter name of ${action.name}")
+        for (param in action.params) {
+            definitionName(param.name, "a parameter name of ${action.name}")
+            typeNames(param.type, "the type of parameter ${param.name} of ${action.name}")
+        }
     }
     val definition = buildJsonObject {
         put("components", JsonArray(components.map { it.json }))
@@ -251,25 +275,38 @@ public fun createLibrary(
     return Library(core { ComponentLibrary.fromDefinition(coreJson(definition)) }, root, components, functions)
 }
 
+/** A name inside a type holding a lone surrogate: what it is, and the UTF-16 index of the lone surrogate in it. */
+internal class LoneName(val what: String, val at: Int)
+
+/** The UTF-16 index of [text]'s first lone surrogate (half of a pair on its own), or -1. */
+private fun loneSurrogateAt(text: String): Int {
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) {
+            i += 2
+            continue
+        }
+        if (c.isSurrogate()) return i
+        i++
+    }
+    return -1
+}
+
+private fun lone(what: String, at: Int): Nothing =
+    throw OpenUIException(OpenUIException.Kind.InvalidArgument, "$what holds a lone surrogate at UTF-16 index $at, so nothing was done")
+
 /**
  * A name in a definition, as given; one holding a lone surrogate is refused
  * with [OpenUIException.Kind.InvalidArgument], with the rule and words of
  * the live program's names (#261's `appName`). [what] names it.
  */
 private fun definitionName(name: String, what: String) {
-    var i = 0
-    while (i < name.length) {
-        val c = name[i]
-        if (c.isHighSurrogate() && i + 1 < name.length && name[i + 1].isLowSurrogate()) {
-            i += 2
-            continue
-        }
-        if (c.isSurrogate()) {
-            throw OpenUIException(
-                OpenUIException.Kind.InvalidArgument,
-                "$what holds a lone surrogate at UTF-16 index $i, so nothing was done",
-            )
-        }
-        i++
-    }
+    val at = loneSurrogateAt(name)
+    if (at >= 0) lone(what, at)
+}
+
+/** Refuses [type] if a name inside it holds a lone surrogate; [where] says whose type it is. */
+private fun typeNames(type: PropType, where: String) {
+    type.loneName?.let { lone("${it.what} in $where", it.at) }
 }

@@ -209,7 +209,9 @@ class RecordedConformanceTest {
                         // across the write and the draw after it, where upstream's
                         // harness evaluates afresh for each (as the Rust corpus test
                         // does, with a new input per write): so here only the count
-                        // of the functions' calls differs.
+                        // of the functions' calls differs (CONFORMANCE.md: "A live
+                        // session may call a library function fewer times than
+                        // upstream when a value changes").
                         val keptDefaults = case.name in queryDefaultsKept
                         if (keptDefaults) {
                             // Upstream's harness: two calls of Identity for each write
