@@ -129,3 +129,16 @@ enum ChartPalette {
         }
     }
 }
+
+extension ChartPalette {
+    static func polarColour(_ index: Int, in theme: IntelligentTheme, highlighted: Bool, dimmed: Bool) -> Color {
+        var colour = token(index, in: theme)
+        if highlighted {
+            colour.red *= 1.08
+            colour.green *= 1.08
+            colour.blue *= 1.08
+        }
+        if dimmed { colour.alpha *= 0.4 }
+        return colour.color
+    }
+}
