@@ -180,6 +180,29 @@ test('a callback promise rejecting after the free runs no app code', async () =>
   expect(touched).toBe(0);
 });
 
+test.each(['free', 'dispose'])('a provider rejection after %s leaves its reason unread', async stop => {
+  using lib = new wasm.ComponentLibrary('{"$defs":{}}');
+  using p = wasm.parseProgram('q=Query("read",{})', lib);
+  const s = new wasm.RuntimeSession(lib);
+  const result = Promise.withResolvers();
+  const touches = [];
+  let calls = 0, callbacks = 0;
+  const notify = () => { callbacks++; };
+  s.setToolProvider({read() { calls++; return result.promise; }}, {onChange: notify, onError: notify});
+  s.replaceProgram(p, undefined, undefined, false).free();
+  expect(calls).toBe(1);
+  s[stop]();
+  const before = callbacks;
+  const reason = Object.defineProperty(new Error(), 'message', {get() { touches.push('message'); return 'late'; }});
+  result.resolve({get then() {
+    touches.push('read then');
+    return (_resolve, reject) => { touches.push('call then'); reject(reason); };
+  }});
+  await settle();
+  expect({calls, callbacks, touches}).toEqual({calls: 1, callbacks: before, touches: ['read then', 'call then']});
+  if (stop === 'dispose') s.free();
+});
+
 // The accepted limit (ADR 0014): JavaScript's own promise machinery may still
 // run a provider thenable's `then` from a job queued before the free. It
 // cannot deliver, report or throw.

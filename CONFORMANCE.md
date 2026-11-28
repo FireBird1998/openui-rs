@@ -60,6 +60,14 @@ fails. The helper refuses with a depth-limit error as soon as that parse
 crosses the depth limit, even when the remaining text would make the JSON
 invalid.
 
+For `{"structuredContent":1e400}`, lang-core delivers `Infinity`. A program
+that concatenates `"Max: "` with the query result draws `"Max: Infinity"`.
+The standalone binding helper writes `{"value":null}`. Forwarding that text
+to `completeToolCall` delivers null and draws `"Max: "`. Sending the original
+response text in [`mcpResponseJson`](docs/runtime-binding.md#driving-queries)
+keeps the number through delivery and draws `"Max: Infinity"`.
+[Upstream draw](reference/tool-provider.test.ts) · [WebAssembly delivery](crates/openui-wasm/js/mcp-results.test.ts)
+
 <!-- runtime-counts -->
 Runtime trees: 1190 total, 1178 matching, 0 pending, 12 divergences.
 
@@ -1714,10 +1722,13 @@ Upstream publishes the tool result object itself. The WebAssembly driver runs it
 | Function in MCP `structuredContent` | Keeps the function-valued property. | Settles the query with a tool error naming the function type. | Use the same result contract for both provider shapes. [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | `NaN` in MCP `structuredContent` | Keeps the array element as `NaN`. | Settles the query with a tool error naming the number. | Use the same result contract for both provider shapes. [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | Same-realm `Map` or `Set` on its built-in prototype chain, including subclasses, in a function-map result or MCP `structuredContent` | Keeps the collection. | Settles the query with a tool error naming the collection. | `JSON.stringify` would empty it to `{}` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
-| Symbol as a nested value or an array item, in either provider shape | Keeps the symbol. | Settles the query with a tool error naming a symbol. A boxed symbol is refused the same way. | `JSON.stringify` would drop the property or write `null` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
-| Boxed non-finite number (`new Number(NaN)`), in either provider shape | Keeps the `Number` object. | Settles the query with a tool error naming the number. A finite boxed number, string or boolean becomes its primitive, as in `JSON.stringify`. | `JSON.stringify` would write `null` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Symbol as a nested value or an array item, in either provider shape | Keeps the symbol. | Settles the query with a tool error naming a symbol. | `JSON.stringify` would drop the property or write `null` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Boxed BigInt, in either provider shape | Keeps the BigInt object and its value. | Settles the query with a tool error naming BigInt. | `JSON.stringify` itself throws on boxed BigInt. [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Same-realm boxed symbol on its built-in prototype chain, in either provider shape | Keeps the symbol object and its value. | Settles the query with a tool error naming a symbol. | `JSON.stringify` would empty it to `{}` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Boxed non-finite number (`new Number(NaN)`), in either provider shape | Keeps the `Number` object. | Settles the query with a tool error naming the number. | `JSON.stringify` would write `null` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Finite boxed number, boxed string or boxed boolean, in either provider shape | Keeps the `Number`, `String` or `Boolean` object. | Publishes the primitive number, string or boolean. | Follow `JSON.stringify` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | Invalid `Date` in either provider shape | Keeps the `Date`. | Settles the query with a tool error when the date's built-in conversion returns `null`, including for a date returned by a getter. Uses the result of a custom `toJSON`, even `null`. | The driver uses the conversion it read on this visit (#144, ADR 0014). [Getter and Proxy tests](crates/openui-wasm/js/tool-provider.test.ts) · [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
-| Typed array or `DataView` on any prototype chain, or same-realm `ArrayBuffer` on its built-in prototype chain, in either provider shape | Keeps the typed array. | Settles the query with a tool error naming the type. | `JSON.stringify` would turn a typed array into an object with index keys and empty a buffer or view, a change of kind (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
+| Typed array or `DataView` on any prototype chain, or same-realm `ArrayBuffer` on its built-in prototype chain, in either provider shape | Keeps the array, view or buffer and its bytes. | Settles the query with a tool error naming the type. | `JSON.stringify` would turn a typed array into an object with index keys and empty a buffer or view, a change of kind (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | Property whose value is `undefined` | Keeps the property, holding `undefined`. | Drops the property. | Follow `JSON.stringify` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | Valid `Date` | Keeps the `Date` object. | Publishes its ISO string. | Follow `JSON.stringify` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
 | `undefined` array item | Keeps `undefined`. | Publishes `null`. | Follow `JSON.stringify` (ADR 0014). [Upstream observations](conformance/golden/tool-provider-non-json.jsonl) · [Driver observations](conformance/divergences/tool-provider-non-json.jsonl) |
@@ -1727,6 +1738,15 @@ Upstream publishes the tool result object itself. The WebAssembly driver runs it
 | MCP client returns null | Reports Bun's error reading `result.isError`. | Reports the MCP helper's error reading `isError` from null. | Preserve the helper's diagnostic inside the query error. [Upstream diagnostics](conformance/golden/tool-provider-diagnostics.jsonl) · [Driver diagnostics](conformance/divergences/tool-provider-diagnostics.jsonl) |
 
 ### Refresh intervals and disposal
+
+After `free()` or `dispose()` returns, the JavaScript driver revokes its
+receipts and stops callbacks, provider calls and result delivery. Native
+promise machinery can still read or call a thenable's `then` and run a
+promise's constructor or `Symbol.species` hooks (ADR 0014). The pinned query
+manager likewise assimilates a thenable after `dispose()`. When it rejects,
+upstream also reads the rejection's `Error.message` and constructs a query
+diagnostic. The driver's revoked receipt leaves the rejection reason unread.
+[Upstream disposal test](reference/tool-provider.test.ts) · [Driver disposal tests](crates/openui-wasm/js/paused-actions-free.test.ts)
 
 The three lang-core refresh tests appear in the timed scenarios as a steady
 mount, a Strict Mode re-attach and removal of an interval. The adapter runs
