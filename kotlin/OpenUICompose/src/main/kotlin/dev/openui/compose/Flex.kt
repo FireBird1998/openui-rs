@@ -1,0 +1,366 @@
+package dev.openui.compose
+
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.verticalScrollAxisRange
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * The tallest a layout node may be: Compose refuses a size past 2^24 - 1
+ * pixels in either direction ("Size(...) is out of range").
+ */
+internal const val largestLayout: Int = (1 shl 24) - 1
+
+/**
+ * The tallest this library lets one of its drawings be in an unbounded
+ * height (a scrolling column, a lazy list's item). Anything taller, a long
+ * text or a container whose items add up past it, is drawn in a view of the
+ * window's height that scrolls itself, so no node of this library's ever
+ * passes [largestLayout], and the half left over is room for whatever an app
+ * or a parent puts around it. It decides how a tall drawing scrolls, not how
+ * much is drawn: nothing is cut.
+ */
+internal const val tallestInline: Int = largestLayout / 2
+
+/** How a flex container lays out its items, in upstream's CSS words (Stack, Card). */
+internal class FlexSpec(
+    val row: Boolean,
+    val gap: Dp,
+    /** `start`, `center`, `end`, `stretch` or `baseline`: across the main axis. */
+    val align: String,
+    /** `start`, `center`, `end`, `between`, `around` or `evenly`: along it. */
+    val justify: String,
+    val wrap: Boolean,
+    val padding: Dp = 0.dp,
+    /** Takes the whole width it is offered, as upstream's Card (`width: 100%`); otherwise its content's. */
+    val fullWidth: Boolean = false,
+)
+
+/** A surface drawn behind a container: its colour, shape, optional border and shadow. */
+internal class BoxSurface(
+    val color: Color,
+    val shape: Shape,
+    val border: Color? = null,
+    val elevated: Boolean = false,
+)
+
+/**
+ * The height of the row an element sits in, when the row stretches its items
+ * (upstream's default `align-items: stretch`): the container drawing that
+ * element draws its surface down to it. Only that element's own container
+ * reads it, so one drawn deeper inside an app's component does not. Equal
+ * when it names the same element and state, so providing it again does not
+ * recompose what it is provided to.
+ */
+internal class Stretch(val element: Element, val height: MutableIntState) {
+    override fun equals(other: Any?): Boolean = other is Stretch && other.element === element && other.height === height
+    override fun hashCode(): Int = System.identityHashCode(element) * 31 + System.identityHashCode(height)
+}
+
+internal val LocalStretch = staticCompositionLocalOf<Stretch?> { null }
+
+/** A container's scrolling within itself, used only when it is too tall to be laid out whole ([tallestInline]). */
+private class SelfScroll {
+    var scrolled by mutableFloatStateOf(0f)
+    var range by mutableFloatStateOf(0f)
+}
+
+/**
+ * A flex container, as upstream draws Stack and Card with CSS flexbox, laid
+ * out as ONE layout node with no layout modifier: its padding, gaps,
+ * arrangement, wrapping, growing items and surface are all this node's own
+ * work. Compose measures and places a tree by recursing through its layout
+ * nodes on the main thread's stack, so a container that cost several nodes
+ * per level (a Material `Card` is a `Surface`'s `Box` and a `Column`, with
+ * layout modifiers) overflowed it at 64 nested cards, inside the depth the
+ * core admits (#262).
+ *
+ * [count] items, each drawn by [item]; [element] names the element an item
+ * draws, if any, so a row can stretch it ([LocalStretch]); [grows] says which
+ * items share a row's free space (upstream's Card, `flex: 1`). [owner] is the
+ * element this container draws.
+ *
+ * In an unbounded height, a container whose items add up past
+ * [tallestInline] is the window's height and scrolls itself, as a long text
+ * does, so no tree of items too tall together stops the app; nothing is cut.
+ */
+@Composable
+internal fun FlexBox(
+    count: Int,
+    spec: FlexSpec,
+    modifier: Modifier = Modifier,
+    surface: BoxSurface? = null,
+    owner: Element? = null,
+    element: (Int) -> Element? = { null },
+    grows: (Int) -> Boolean = { false },
+    item: @Composable (Int) -> Unit,
+) {
+    val density = LocalDensity.current
+    val windowHeight = LocalWindowInfo.current.containerSize.height
+    val stretchedTo = LocalStretch.current?.takeIf { owner != null && it.element === owner }?.height
+    val heights = remember(count) { Array(count) { mutableIntStateOf(0) } }
+    val scroll = remember { SelfScroll() }
+    val growing = BooleanArray(count) { grows(it) }
+    val gapPx = with(density) { spec.gap.roundToPx() }
+    val padPx = with(density) { spec.padding.roundToPx() }
+    val scrolling = rememberScrollableState { delta ->
+        val old = scroll.scrolled
+        scroll.scrolled = (old - delta).coerceIn(0f, scroll.range)
+        old - scroll.scrolled
+    }
+    var chain = modifier
+    if (surface != null) chain = chain.drawSurface(surface, stretchedTo, density.density)
+    if (scroll.range > 0f) {
+        chain = chain
+            .semantics {
+                verticalScrollAxisRange = ScrollAxisRange(value = { scroll.scrolled }, maxValue = { scroll.range })
+                scrollBy { _, y ->
+                    val old = scroll.scrolled
+                    scroll.scrolled = (old + y).coerceIn(0f, scroll.range)
+                    scroll.scrolled != old
+                }
+            }
+            .scrollable(scrolling, Orientation.Vertical)
+            // A draw modifier, not a layout one: no extra node to recurse through.
+            .drawWithContent { clipRect { this@drawWithContent.drawContent() } }
+    }
+    Layout(
+        contents = List(count) { index ->
+            @Composable {
+                val drawn = element(index)
+                CompositionLocalProvider(LocalStretch provides drawn?.let { Stretch(it, heights[index]) }) { item(index) }
+            }
+        },
+        modifier = chain,
+        measurePolicy = FlexPolicy(spec, growing, heights, gapPx, padPx, windowHeight, scroll),
+    )
+}
+
+/** Draws [surface] behind the node, down to [stretchedTo] when the row it sits in is taller than it. */
+private fun Modifier.drawSurface(surface: BoxSurface, stretchedTo: MutableIntState?, density: Float): Modifier = drawBehind {
+    val height = maxOf(size.height, stretchedTo?.intValue?.toFloat() ?: 0f)
+    val outline = surface.shape.createOutline(Size(size.width, height), layoutDirection, this)
+    if (surface.elevated) {
+        // Material 3's level-1 elevation, as a shadow under the surface's own shape.
+        drawIntoCanvas { canvas ->
+            val paint = Paint().apply { color = surface.color }
+            paint.asFrameworkPaint().setShadowLayer(2f * density, 0f, 1f * density, Color.Black.copy(alpha = 0.3f).toArgb())
+            canvas.drawOutline(outline, paint)
+        }
+    } else {
+        drawOutline(outline, surface.color)
+    }
+    surface.border?.let { drawOutline(outline, it, style = Stroke(width = 1f * density)) }
+}
+
+/** One measured item, with the index of the item it belongs to (an item can draw several nodes, or none). */
+private class Child(val index: Int, val item: Int, val measurable: Measurable) {
+    lateinit var placeable: Placeable
+    var x = 0
+    var y = 0
+}
+
+/**
+ * CSS flexbox, as upstream's Stack and Card use it, for what their props can
+ * say: a column or a row, a gap between items (and between wrapped lines),
+ * `align-items`, `justify-content`, wrapping, and items that grow (`flex: 1`,
+ * basis 0, so in a wrapping row they never push a line over).
+ */
+private class FlexPolicy(
+    private val spec: FlexSpec,
+    private val grows: BooleanArray,
+    private val heights: Array<MutableIntState>,
+    private val gap: Int,
+    private val pad: Int,
+    private val windowHeight: Int,
+    private val scroll: SelfScroll,
+) : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val children = ArrayList<Child>()
+        measurables.forEachIndexed { item, nodes -> nodes.forEach { children.add(Child(children.size, item, it)) } }
+        val boundedWidth = constraints.hasBoundedWidth
+        val innerWidth = if (boundedWidth) (constraints.maxWidth - 2 * pad).coerceAtLeast(0) else Constraints.Infinity
+        val innerHeight = if (constraints.hasBoundedHeight) (constraints.maxHeight - 2 * pad).coerceAtLeast(0) else Constraints.Infinity
+        val stretchRows = spec.row && spec.align == "stretch"
+        // The height each item's row is, for the items a row stretches.
+        val rowOf = IntArray(children.size)
+        val lineHeights = ArrayList<Int>()
+        var contentWidth = 0
+        var contentHeight = 0
+        if (!spec.row) {
+            val stretch = spec.align == "stretch" && boundedWidth
+            var used = 0
+            children.forEachIndexed { i, child ->
+                val maxHeight = if (innerHeight == Constraints.Infinity) Constraints.Infinity else (innerHeight - used).coerceAtLeast(0)
+                child.placeable = child.measurable.measure(Constraints(if (stretch) innerWidth else 0, innerWidth, 0, maxHeight))
+                used += child.placeable.height + if (i > 0) gap else 0
+            }
+            contentWidth = children.maxOfOrNull { it.placeable.width } ?: 0
+            contentHeight = used
+            var y = 0
+            children.forEach { child ->
+                child.y = y
+                y += child.placeable.height + gap
+            }
+        } else {
+            // Items that don't grow first, each with the room the others left.
+            var remaining = if (boundedWidth) innerWidth - gap * (children.size - 1).coerceAtLeast(0) else Constraints.Infinity
+            val lineWidth = if (boundedWidth) innerWidth else Constraints.Infinity
+            for (child in children) {
+                if (grows[child.item]) continue
+                val room = when {
+                    spec.wrap -> lineWidth
+                    remaining == Constraints.Infinity -> Constraints.Infinity
+                    else -> remaining.coerceAtLeast(0)
+                }
+                child.placeable = child.measurable.measure(Constraints(0, room, 0, innerHeight))
+                if (!spec.wrap && remaining != Constraints.Infinity) remaining -= child.placeable.width
+            }
+            // Lines: one, or as wrapping fills them; a growing item's basis is 0.
+            val lines = ArrayList<MutableList<Child>>()
+            var line = ArrayList<Child>()
+            var x = 0
+            for (child in children) {
+                val basis = if (grows[child.item]) 0 else child.placeable.width
+                if (spec.wrap && line.isNotEmpty() && lineWidth != Constraints.Infinity && x + gap + basis > lineWidth) {
+                    lines.add(line)
+                    line = ArrayList()
+                    x = 0
+                }
+                x += (if (line.isEmpty()) 0 else gap) + basis
+                line.add(child)
+            }
+            if (line.isNotEmpty() || lines.isEmpty()) lines.add(line)
+            val justify = spec.justify
+            var y = 0
+            lines.forEachIndexed { lineIndex, members ->
+                val fixed = members.filter { !grows[it.item] }.sumOf { it.placeable.width }
+                val gaps = gap * (members.size - 1).coerceAtLeast(0)
+                val growers = members.filter { grows[it.item] }
+                if (growers.isNotEmpty()) {
+                    val free = if (lineWidth == Constraints.Infinity) -1 else (lineWidth - fixed - gaps).coerceAtLeast(0)
+                    growers.forEachIndexed { k, child ->
+                        child.placeable = if (free < 0) {
+                            child.measurable.measure(Constraints(0, Constraints.Infinity, 0, innerHeight))
+                        } else {
+                            val share = free / growers.size + if (k < free % growers.size) 1 else 0
+                            child.measurable.measure(Constraints(share, share, 0, innerHeight))
+                        }
+                    }
+                }
+                val used = members.sumOf { it.placeable.width } + gaps
+                val free = if (lineWidth == Constraints.Infinity) 0 else (lineWidth - used).coerceAtLeast(0)
+                val n = members.size
+                var start = 0
+                var extra = 0
+                when (justify) {
+                    "end" -> start = free
+                    "center" -> start = free / 2
+                    "between" -> if (n > 1) extra = free / (n - 1)
+                    "around" -> { extra = free / n.coerceAtLeast(1); start = extra / 2 }
+                    "evenly" -> { extra = free / (n + 1); start = extra }
+                }
+                // Across the line: baselines line up when asked, otherwise by align.
+                val baseline = spec.align == "baseline"
+                val baselines = members.map { child ->
+                    if (!baseline) 0 else child.placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: child.placeable.height
+                }
+                val above = baselines.maxOrNull() ?: 0
+                var height = 0
+                members.forEachIndexed { k, child ->
+                    height = maxOf(height, if (baseline) above - baselines[k] + child.placeable.height else child.placeable.height)
+                }
+                var cx = start
+                members.forEachIndexed { k, child ->
+                    child.x = cx
+                    child.y = y + when (spec.align) {
+                        "center" -> (height - child.placeable.height) / 2
+                        "end" -> height - child.placeable.height
+                        "baseline" -> above - baselines[k]
+                        else -> 0
+                    }
+                    cx += child.placeable.width + gap + extra
+                    rowOf[child.index] = lineIndex
+                }
+                lineHeights.add(height)
+                contentWidth = maxOf(contentWidth, if (lineWidth == Constraints.Infinity) cx - gap - extra else lineWidth)
+                y += height + gap
+            }
+            if (!boundedWidth) contentWidth = children.maxOfOrNull { it.x + it.placeable.width } ?: 0
+            contentHeight = (y - gap).coerceAtLeast(0)
+        }
+
+        val total = contentHeight + 2 * pad
+        val width = constraints.constrainWidth(
+            if (spec.fullWidth && boundedWidth) constraints.maxWidth else contentWidth + 2 * pad,
+        )
+        if (!spec.row) {
+            // Across a column, now that its width is known.
+            val inner = (width - 2 * pad).coerceAtLeast(0)
+            children.forEach { child ->
+                child.x = when (spec.align) {
+                    "center" -> (inner - child.placeable.width) / 2
+                    "end" -> inner - child.placeable.width
+                    else -> 0
+                }
+            }
+        }
+        val tooTall = !constraints.hasBoundedHeight && total > tallestInline
+        val height = if (tooTall) windowHeight.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
+        val range = if (tooTall) (total - height).toFloat() else 0f
+        if (range != scroll.range) {
+            scroll.range = range
+            scroll.scrolled = scroll.scrolled.coerceIn(0f, range)
+        }
+        return layout(width, height) {
+            val offset = scroll.scrolled.toInt()
+            children.forEachIndexed { i, child ->
+                // A row that stretches its items tells each how tall its line is.
+                heights.getOrNull(child.item)?.let { state ->
+                    val wanted = if (stretchRows) lineHeights[rowOf[i]] else 0
+                    if (state.intValue != wanted) state.intValue = wanted
+                }
+                child.placeable.placeRelative(pad + child.x, pad + child.y - offset)
+            }
+        }
+    }
+}

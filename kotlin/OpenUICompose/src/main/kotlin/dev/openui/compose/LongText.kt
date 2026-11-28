@@ -99,24 +99,31 @@ internal const val pieceUnits: Int = 2048
 /**
  * Where [text] is cut into pieces of at most [pieceUnits] units, as the
  * start of each piece. A piece ends at the last line break within its
- * reach, which is left out (pieces are drawn one under another, so the
- * break is kept); with none, after the last whitespace; with none, at the
- * last character boundary, so no character is split (a single character
- * longer than a piece is cut between code points). Only a cut at
- * whitespace or a character boundary starts a line where wrapping might
- * not have; no text is left out. The last piece runs to the end, and is
- * empty when the text ends with a line break, as the empty last line is.
+ * reach (a break just past its last unit counts), which is left out, `\r\n`
+ * whole (pieces are drawn one under another, so the break is kept); with
+ * none, after the last whitespace that ends a character (a space before a
+ * combining mark doesn't); with none, at the last character boundary, so no
+ * character is split (a single character longer than a piece is cut between
+ * code points). Only a cut at whitespace or a character boundary starts a
+ * line where wrapping might not have; no text is left out. The last piece
+ * runs to the end, and is empty when the text ends with a line break, as the
+ * empty last line is.
  */
 internal fun pieceStarts(text: String): IntArray {
     val starts = ArrayList<Int>()
     var characters: BreakIterator? = null
+    fun characters(): BreakIterator = characters ?: BreakIterator.getCharacterInstance().also {
+        it.setText(text)
+        characters = it
+    }
     var start = 0
     while (true) {
         starts.add(start)
         if (text.length - start <= pieceUnits) break
         val reach = start + pieceUnits
         var next = -1
-        for (i in reach - 1 downTo start) {
+        // A break at reach itself leaves a full piece before it.
+        for (i in reach downTo start) {
             if (text[i].code == '\n'.code) {
                 next = i + 1
                 break
@@ -124,18 +131,14 @@ internal fun pieceStarts(text: String): IntArray {
         }
         if (next < 0) {
             for (i in reach - 1 downTo start) {
-                if (Character.isWhitespace(text[i].code)) {
+                if (Character.isWhitespace(text[i].code) && characters().isBoundary(i + 1)) {
                     next = i + 1
                     break
                 }
             }
         }
         if (next < 0) {
-            val boundaries = characters ?: BreakIterator.getCharacterInstance().also {
-                it.setText(text)
-                characters = it
-            }
-            next = boundaries.preceding(reach + 1)
+            next = characters().preceding(reach + 1)
             // One character longer than a piece (a letter with thousands of
             // combining marks): cut it between code points.
             if (next <= start) next = if (Character.isHighSurrogate(text[reach - 1])) reach - 1 else reach
@@ -145,15 +148,63 @@ internal fun pieceStarts(text: String): IntArray {
     return starts.toIntArray()
 }
 
+/** The line break left out after piece [index] of [text], given [starts]: none, `\n` or `\r\n`. */
+private fun removedBreak(text: String, starts: IntArray, index: Int): String {
+    if (index == starts.size - 1) return ""
+    val next = starts[index + 1]
+    if (text[next - 1].code != '\n'.code) return ""
+    return if (next - 2 >= starts[index] && text[next - 2].code == '\r'.code) "\r\n" else "\n"
+}
+
 /** The end of piece [index] of [text], given [starts]: a cut at a line break leaves the break out. */
 private fun pieceEnd(text: String, starts: IntArray, index: Int): Int {
     if (index == starts.size - 1) return text.length
-    val next = starts[index + 1]
-    return if (text[next - 1].code == '\n'.code) next - 1 else next
+    return starts[index + 1] - removedBreak(text, starts, index).length
 }
 
-/** One piece of a long text laid out, with its text and where it starts in the whole. */
-private class Piece(val text: String, val top: Int, val layout: StaticLayout)
+/**
+ * The direction of the paragraph of [text] that starts at [from]: its first
+ * strong character's, as Android and Unicode decide a paragraph's (rule
+ * P2), or [rtlDefault]'s when it has none before its end.
+ */
+private fun paragraphRtl(text: String, from: Int, rtlDefault: Boolean): Boolean {
+    var i = from
+    while (i < text.length) {
+        val c = text.codePointAt(i)
+        if (c == '\n'.code) break
+        when (Character.getDirectionality(c)) {
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
+        }
+        i += Character.charCount(c)
+    }
+    return rtlDefault
+}
+
+/**
+ * One piece of a long text laid out: its [text] (the source's units, from
+ * [start]), the invisible [mark] laid out before it to give a paragraph cut
+ * across pieces its own direction, the line break left out after it, where
+ * it starts in the whole, and its layout. When Android could not lay the
+ * piece out, [failed] is true and [layout] says so in words, in its place.
+ */
+internal class Piece(
+    val text: String,
+    val mark: String,
+    val removedBreak: String,
+    val top: Int,
+    val layout: StaticLayout,
+    val failed: Boolean,
+)
+
+/**
+ * What the tests watch: each layout made, the thread it was made on and its
+ * pieces; and a fault to plant in one piece's layout. Not public API.
+ */
+internal object LongTextProbe {
+    @Volatile var laidOut: ((thread: Thread, pieces: List<Piece>) -> Unit)? = null
+    @Volatile var fault: ((piece: String) -> Boolean)? = null
+}
 
 /** A long text laid out at [width], piece by piece, on a worker; and the paint it draws with. */
 private class Prepared(
@@ -175,15 +226,6 @@ private data class Typesetting(
 )
 
 /**
- * The tallest a layout node may be: Compose refuses a size past 2^24 - 1
- * pixels in either direction ("Size(...) is out of range"). A long text
- * taller than this in an unbounded height (a scrolling column) is drawn in a
- * view of the window's height that scrolls itself, rather than stopping the
- * app; nothing is cut.
- */
-private const val largestLayout: Int = (1 shl 24) - 1
-
-/**
  * Text too long to lay out on the main thread in one go. It is cut into
  * pieces ([pieceStarts]), each laid out by Android's `StaticLayout` on a
  * worker for the width the text is given, one layout at a time per text and
@@ -203,10 +245,13 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     val drawColor = color.takeOrElse { style.color.takeOrElse { LocalContentColor.current } }
     val weight = style.fontWeight ?: FontWeight.Normal
     val fontStyle = style.fontStyle ?: FontStyle.Normal
-    val typeface = remember(resolver, style.fontFamily, weight, fontStyle) {
-        resolver.resolve(style.fontFamily, weight, fontStyle).value as? Typeface
-            ?: Typeface.create(Typeface.DEFAULT, weight.weight, fontStyle == FontStyle.Italic)
+    // Read in composition, so a font that loads later (downloadable, or
+    // resolved asynchronously) recomposes this and lays the text out again.
+    val resolved = remember(resolver, style.fontFamily, weight, fontStyle) {
+        resolver.resolve(style.fontFamily, weight, fontStyle)
     }
+    val typeface = resolved.value as? Typeface
+        ?: Typeface.create(Typeface.DEFAULT, weight.weight, fontStyle == FontStyle.Italic)
     val fontSize = style.fontSize.takeIf(TextUnit::isSpecified) ?: 14.sp
     val sizePx = with(density) { fontSize.toPx() }
     val lineHeightPx = when (style.lineHeight.type) {
@@ -281,12 +326,15 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                 val margin = view.height / 2
                 val top = view.top - margin + scrolled
                 val bottom = view.bottom + margin + scrolled
-                layout.paint.color = drawColor.toArgb()
+                val ink = drawColor.toArgb()
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     var index = firstPieceAt(layout.pieces, top)
                     while (index < layout.pieces.size && layout.pieces[index].top < bottom) {
                         val piece = layout.pieces[index]
+                        // Each piece's own paint: a piece kept from an
+                        // earlier layout draws with that layout's paint.
+                        piece.layout.paint.color = ink
                         native.save()
                         native.translate(0f, piece.top - scrolled)
                         // Draws only the lines the clip reaches.
@@ -303,12 +351,9 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             // The width a layout is wanted for: a new one starts it.
             if (w != width) width = w
             val total = prepared?.height ?: 0
-            val height = if (!constraints.hasBoundedHeight && total > largestLayout) {
-                window.height.coerceIn(1, largestLayout)
-            } else {
-                constraints.constrainHeight(total)
-            }
-            val range = if (total > largestLayout && !constraints.hasBoundedHeight) (total - height).toFloat() else 0f
+            val tooTall = !constraints.hasBoundedHeight && total > tallestInline
+            val height = if (tooTall) window.height.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
+            val range = if (tooTall) (total - height).toFloat() else 0f
             if (range != scrollRange) {
                 scrollRange = range
                 scrolled = scrolled.coerceIn(0f, range)
@@ -338,11 +383,14 @@ private fun firstPieceAt(pieces: List<Piece>, y: Float): Int {
 
 /**
  * [text] laid out at [width], piece by piece, on the calling thread (a
- * worker), reusing [before]'s layout of a piece with the same text at the
- * same width and typesetting. Stops, by throwing, at the next piece once its
- * coroutine is cancelled.
+ * worker), reusing [before]'s layout of a piece with the same text, mark,
+ * width and typesetting. A paragraph cut across pieces is laid out in its
+ * own direction in every piece ([paragraphRtl]). A piece Android fails to lay
+ * out is shown as a line saying so, in its place, and the rest is drawn.
+ * Stops, by throwing, at the next piece once its coroutine is cancelled.
  */
 private suspend fun layoutOf(text: String, width: Int, typesetting: Typesetting, before: Prepared?): Prepared {
+    val thread = Thread.currentThread()
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = typesetting.sizePx
         typeface = typesetting.typeface
@@ -352,15 +400,55 @@ private suspend fun layoutOf(text: String, width: Int, typesetting: Typesetting,
     val starts = pieceStarts(text)
     val pieces = ArrayList<Piece>(starts.size)
     var top = 0
+    var paragraphStart = 0
+    var paragraphRtl: Boolean? = null
     for (index in starts.indices) {
         coroutineContext.ensureActive()
-        val piece = text.substring(starts[index], pieceEnd(text, starts, index))
-        val layout = reusable?.getOrNull(index)?.takeIf { it.text == piece }?.layout ?: pieceLayout(piece, width, typesetting, paint)
-        pieces.add(Piece(piece, top, layout))
-        top += layout.height
+        val start = starts[index]
+        val end = pieceEnd(text, starts, index)
+        val removed = removedBreak(text, starts, index)
+        // The piece's first paragraph is cut when it began in an earlier
+        // piece or runs on into the next.
+        val continues = paragraphStart < start
+        val lastBreak = lastBreakIn(text, start, end)
+        val runsOn = removed.isEmpty() && index < starts.size - 1 && lastBreak < 0
+        val mark = if (continues || runsOn) {
+            val rtl = paragraphRtl ?: paragraphRtl(text, paragraphStart, typesetting.rtl).also { paragraphRtl = it }
+            if (rtl) "\u200F" else "\u200E"
+        } else {
+            ""
+        }
+        val piece = text.substring(start, end)
+        val kept = reusable?.getOrNull(index)?.takeIf { it.text == piece && it.mark == mark && !it.failed }
+        val laid = kept?.let { Piece(piece, mark, removed, top, it.layout, false) } ?: try {
+            if (LongTextProbe.fault?.invoke(piece) == true) throw IllegalStateException("planted")
+            Piece(piece, mark, removed, top, pieceLayout(mark + piece, width, typesetting, paint), false)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val words = "[${piece.length} characters here could not be laid out: ${e.javaClass.simpleName}]"
+            Piece(piece, mark, removed, top, pieceLayout(words, width, typesetting, paint), true)
+        }
+        pieces.add(laid)
+        top += laid.layout.height
+        // The paragraph the next piece starts in.
+        if (removed.isNotEmpty()) {
+            paragraphStart = starts.getOrElse(index + 1) { text.length }
+            paragraphRtl = null
+        } else if (lastBreak >= 0) {
+            paragraphStart = lastBreak + 1
+            paragraphRtl = null
+        }
     }
     coroutineContext.ensureActive()
+    LongTextProbe.laidOut?.invoke(thread, pieces)
     return Prepared(text, width, typesetting, pieces, top, paint)
+}
+
+/** The last line break in [text] from [start] up to [end], or -1; looks no further, so each piece costs its own length. */
+private fun lastBreakIn(text: String, start: Int, end: Int): Int {
+    for (i in end - 1 downTo start) if (text[i].code == '\n'.code) return i
+    return -1
 }
 
 private fun pieceLayout(text: String, width: Int, typesetting: Typesetting, paint: TextPaint): StaticLayout {

@@ -1,24 +1,15 @@
 package dev.openui.compose
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,10 +38,10 @@ internal fun baseComponent(element: Element): (@Composable (Modifier) -> Unit)? 
     return try {
         when (element.typeName) {
             "TextContent" -> textContent(props)
-            "Stack" -> stack(props, card = null)
-            "Card" -> stack(props, card = props.keyword("variant", "card"))
-            "CardHeader" -> cardHeader(props)
-            "Callout", "TextCallout" -> callout(props)
+            "Stack" -> stack(props, element, card = null)
+            "Card" -> stack(props, element, card = props.keyword("variant", "card"))
+            "CardHeader" -> cardHeader(props, element)
+            "Callout", "TextCallout" -> callout(props, element)
             "Tag" -> tag(props)
             else -> null
         }
@@ -147,7 +138,9 @@ private fun textContent(props: PropReader): @Composable (Modifier) -> Unit {
             "large-heavy" -> typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
             else -> typography.bodyLarge
         }
-        PieceText(text, style, modifier.fillMaxWidth())
+        // As wide as its text; a column that stretches its items (the
+        // default) makes it as wide as the column, as upstream's block does.
+        PieceText(text, style, modifier)
     }
 }
 
@@ -162,119 +155,81 @@ private fun gapOf(word: String): Dp = when (word) {
     else -> 12.dp
 }
 
-/** Stack, and Card, which is a stack on a Material 3 card ([card] is its variant; null for a plain stack). */
-private fun stack(props: PropReader, card: String?): @Composable (Modifier) -> Unit {
+/**
+ * Stack, and Card, which is a stack on a Material 3 card surface ([card] is
+ * its variant; null for a plain stack), laid out as upstream's CSS flexbox
+ * lays them out ([FlexBox]): `align` defaults to stretch (Card's own
+ * default, and CSS's for Stack), a Stack that wraps turns justify `between`
+ * into `start` (upstream Stack/index.tsx), and in a row a Card grows to share
+ * the free space (`flex: 1`) while anything else keeps its own width. A
+ * Card is always the full width it is given.
+ */
+private fun stack(props: PropReader, element: Element, card: String?): @Composable (Modifier) -> Unit {
     val children = props.list("children")
     val row = props.keyword("direction", "column") == "row"
     val gap = gapOf(props.keyword("gap", "m"))
-    val align = props.keyword("align", if (row) "start" else "stretch")
-    val justify = props.keyword("justify", "start")
+    val align = props.keyword("align", "stretch")
     val wrap = props.bool("wrap")
+    val justify = props.keyword("justify", "start").let { if (card == null && wrap && it == "between") "start" else it }
+    val padding = when (card) {
+        null -> 0.dp
+        "clear" -> 4.dp
+        else -> 16.dp
+    }
+    val spec = FlexSpec(row, gap, align, justify, wrap, padding, fullWidth = card != null)
+    fun child(index: Int): Element? = (children[index] as? PropValue.ElementValue)?.element
     return { modifier ->
-        when (card) {
-            null -> Flex(children, row, gap, align, justify, wrap, modifier)
-            "sunk" -> Card(
-                modifier.fillMaxWidth().semantics { isTraversalGroup = true },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-            ) { Flex(children, row, gap, align, justify, wrap, Modifier.padding(16.dp)) }
-            "clear" -> Box(modifier.fillMaxWidth().semantics { isTraversalGroup = true }.padding(4.dp)) {
-                Flex(children, row, gap, align, justify, wrap, Modifier)
-            }
-            else -> ElevatedCard(modifier.fillMaxWidth().semantics { isTraversalGroup = true }) {
-                Flex(children, row, gap, align, justify, wrap, Modifier.padding(16.dp))
-            }
+        val colors = MaterialTheme.colorScheme
+        val surface = when (card) {
+            null, "clear" -> null
+            // Material 3's filled card.
+            "sunk" -> BoxSurface(colors.surfaceContainerHighest, MaterialTheme.shapes.medium)
+            // Material 3's elevated card.
+            else -> BoxSurface(colors.surfaceContainerLow, MaterialTheme.shapes.medium, elevated = true)
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Flex(
-    children: List<PropValue>,
-    row: Boolean,
-    gap: Dp,
-    align: String,
-    justify: String,
-    wrap: Boolean,
-    modifier: Modifier,
-) {
-    if (!row) {
-        Column(
-            modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(gap),
-            horizontalAlignment = when (align) {
-                "center" -> Alignment.CenterHorizontally
-                "end" -> Alignment.End
-                else -> Alignment.Start
-            },
-        ) {
-            val stretch = if (align == "stretch") Modifier.fillMaxWidth() else Modifier
-            children.forEach { Item(it, stretch) }
+        val content = @Composable {
+            FlexBox(
+                count = children.size,
+                spec = spec,
+                modifier = if (card != null) modifier.semantics { isTraversalGroup = true } else modifier,
+                surface = surface,
+                owner = element,
+                element = ::child,
+                grows = { row && child(it)?.typeName == "Card" },
+            ) { Item(children[it]) }
         }
-        return
-    }
-    val arrangement = when (justify) {
-        "center" -> Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
-        "end" -> Arrangement.spacedBy(gap, Alignment.End)
-        "between" -> Arrangement.SpaceBetween
-        "around" -> Arrangement.SpaceAround
-        "evenly" -> Arrangement.SpaceEvenly
-        else -> Arrangement.spacedBy(gap)
-    }
-    if (wrap) {
-        FlowRow(
-            modifier.fillMaxWidth(),
-            horizontalArrangement = arrangement,
-            verticalArrangement = Arrangement.spacedBy(gap),
-        ) { children.forEach { Item(it, Modifier) } }
-        return
-    }
-    Row(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = arrangement,
-        verticalAlignment = when (align) {
-            "center" -> Alignment.CenterVertically
-            "end" -> Alignment.Bottom
-            else -> Alignment.Top
-        },
-    ) {
-        children.forEach { child ->
-            // At the start, children share the row as OpenUINative's do;
-            // otherwise each takes its own width and the row arranges them.
-            var each: Modifier = if (justify == "start") Modifier.weight(1f) else Modifier
-            if (align == "baseline") each = each.alignByBaseline()
-            Item(child, each)
-        }
+        if (surface != null) CompositionLocalProvider(LocalContentColor provides colors.onSurface, content) else content()
     }
 }
 
 /** A list item: an element drawn as an element, text as text, null as nothing, anything else summarised. */
 @Composable
-private fun Item(value: PropValue, modifier: Modifier) {
+private fun Item(value: PropValue) {
     when {
-        value is PropValue.ElementValue -> ElementView(value.element, modifier)
+        value is PropValue.ElementValue -> ElementView(value.element)
         value is PropValue.Scalar && value.json == JsonNull -> Unit
         value is PropValue.Scalar && value.json.isString ->
-            OpenUIText(value.json.content, MaterialTheme.typography.bodyLarge, modifier)
+            OpenUIText(value.json.content, MaterialTheme.typography.bodyLarge)
         value is PropValue.Expression ->
-            PieceText(TextPiece.Dynamic(summary(value)), MaterialTheme.typography.bodyLarge, modifier)
+            PieceText(TextPiece.Dynamic(summary(value)), MaterialTheme.typography.bodyLarge)
         else -> OpenUIText(
             summary(value),
             MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-            modifier,
+            Modifier,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-private fun cardHeader(props: PropReader): @Composable (Modifier) -> Unit {
-    val title = props.optionalText("title")
-    val subtitle = props.optionalText("subtitle")
+private fun cardHeader(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
+    val texts = listOfNotNull(props.optionalText("title")?.let { it to true }, props.optionalText("subtitle")?.let { it to false })
     return { modifier ->
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            title?.let { PieceText(it, MaterialTheme.typography.titleMedium, Modifier.semantics { heading() }) }
-            subtitle?.let {
-                PieceText(it, MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlexBox(texts.size, FlexSpec(row = false, gap = 2.dp, align = "stretch", justify = "start", wrap = false), modifier, owner = element) { index ->
+            val (text, title) = texts[index]
+            if (title) {
+                PieceText(text, MaterialTheme.typography.titleMedium, Modifier.semantics { heading() })
+            } else {
+                PieceText(text, MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -301,46 +256,62 @@ private fun toneOf(variant: String): Tone {
         "info" -> fixed(0xFFDCE8FF, 0xFF1F5AA6, 0xFF1B2A44, 0xFF9EC2FF)
         "success" -> fixed(0xFFDDF3E0, 0xFF1B6E2E, 0xFF1E3A24, 0xFF8BD69A)
         "warning" -> fixed(0xFFFFEFD5, 0xFF8A5100, 0xFF3D2E12, 0xFFFFC266)
-        "error", "danger" -> Tone(colors.errorContainer, colors.onErrorContainer, colors.error)
+        "danger" -> Tone(colors.errorContainer, colors.onErrorContainer, colors.error)
         else -> Tone(colors.surfaceContainerHigh, colors.onSurface, colors.outlineVariant)
     }
 }
 
-/** The status a variant word names, for TalkBack; null for neutral or a word with no status. */
-private fun statusOf(variant: String): String? = when (variant) {
+/** The status a look names, for TalkBack; null for neutral. */
+private fun statusOf(look: String): String? = when (look) {
     "info" -> "Info"
     "success" -> "Success"
     "warning" -> "Warning"
-    "error" -> "Error"
     "danger" -> "Danger"
     else -> null
 }
 
 /**
- * Callout (and TextCallout): a title and a description on the status's
- * colours. Upstream draws no icon, and neither does this. TalkBack reads it
- * as one item, with the status as its state.
+ * The look a callout's variant word draws, as upstream maps it. Callout
+ * (genui-lib Callout/index.tsx): info, warning, success and neutral as
+ * named, error as warning, and anything else, absent included, as info.
+ * TextCallout passes its word through, neutral when absent; a word with no
+ * look of its own is drawn neutral, as upstream's base style is.
  */
-private fun callout(props: PropReader): @Composable (Modifier) -> Unit {
-    val variant = props.keyword("variant", "neutral")
-    val title = props.optionalText("title")
-    val description = props.optionalText("description")
-    if (title == null && description == null && !props.element.partial) throw Unusable
+private fun calloutLook(typeName: String, variant: String?): String = if (typeName == "Callout") {
+    when (variant) {
+        "info", "warning", "success", "neutral" -> variant
+        "error" -> "warning"
+        else -> "info"
+    }
+} else {
+    when (variant) {
+        "info", "warning", "success", "danger" -> variant
+        else -> "neutral"
+    }
+}
+
+/**
+ * Callout (and TextCallout): a title and a description on the look's
+ * colours, the full width it is given. Upstream draws no icon, and neither
+ * does this; with neither text, it is drawn empty, as upstream draws it.
+ * TalkBack reads it as one item, with the status as its state.
+ */
+private fun callout(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
+    val look = calloutLook(element.typeName, (props.value("variant") as? PropValue.Scalar)?.json?.takeIf(JsonPrimitive::isString)?.content)
+    val texts = listOfNotNull(props.optionalText("title")?.let { it to true }, props.optionalText("description")?.let { it to false })
     return { modifier ->
-        val tone = toneOf(variant)
-        val status = statusOf(variant)
-        Surface(
-            modifier.fillMaxWidth().semantics(mergeDescendants = true) {
-                if (status != null) stateDescription = status
-            },
-            shape = MaterialTheme.shapes.medium,
-            color = tone.container,
-            contentColor = tone.content,
-            border = BorderStroke(1.dp, tone.accent),
-        ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                title?.let { PieceText(it, MaterialTheme.typography.titleSmall) }
-                description?.let { PieceText(it, MaterialTheme.typography.bodyMedium) }
+        val tone = toneOf(look)
+        val status = statusOf(look)
+        CompositionLocalProvider(LocalContentColor provides tone.content) {
+            FlexBox(
+                count = texts.size,
+                spec = FlexSpec(row = false, gap = 2.dp, align = "stretch", justify = "start", wrap = false, padding = 12.dp, fullWidth = true),
+                modifier = modifier.semantics(mergeDescendants = true) { if (status != null) stateDescription = status },
+                surface = BoxSurface(tone.container, MaterialTheme.shapes.medium, border = tone.accent),
+                owner = element,
+            ) { index ->
+                val (text, title) = texts[index]
+                PieceText(text, if (title) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -349,12 +320,14 @@ private fun callout(props: PropReader): @Composable (Modifier) -> Unit {
 /**
  * Tag: a short label on the status's colours, with its icon element, if
  * any, drawn before it as any element is. TalkBack reads it as one item.
+ * In a row it is as wide as its label, as upstream's; in a column that
+ * stretches its items, as wide as the column, as upstream's flex box is.
  */
 private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
     val text = props.text("text")
     val icon = props.optionalElement("icon")
     val size = props.keyword("size", "md")
-    val variant = props.keyword("variant", "neutral")
+    val variant = props.keyword("variant", "neutral").let { if (it in setOf("info", "success", "warning", "danger")) it else "neutral" }
     return { modifier ->
         val tone = toneOf(variant)
         val status = statusOf(variant)
