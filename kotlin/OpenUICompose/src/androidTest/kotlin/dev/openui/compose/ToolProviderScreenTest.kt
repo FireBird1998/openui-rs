@@ -159,10 +159,11 @@ class ToolProviderScreenTest {
 
     @Test
     fun finishingTheActivityDisposesTheLiveProgramAndCancelsTheCall() {
+        val model = screen.activity.model
         val live = attached()
         val first = tools.waiting.single()
         screen.activityRule.scenario.moveToState(Lifecycle.State.DESTROYED)
-        assertTrue(screen.activity.model.cleared)
+        assertTrue("the view model was cleared", model.cleared)
         assertTrue("the call in flight was cancelled", first.cancelled)
         first.answer.complete(JsonPrimitive("late"))
         screen.eventually("nothing left running in the app's scope") { scopeJob.children.none() }

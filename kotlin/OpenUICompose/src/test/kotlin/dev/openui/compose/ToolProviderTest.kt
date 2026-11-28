@@ -215,6 +215,32 @@ class ToolProviderTest {
         assertTrue(world.errors.isEmpty())
     }
 
+    /**
+     * A rotation: the only drawing leaves and a new one comes, both before
+     * main runs anything. Each change is applied as it was made, in order,
+     * so the queries pause (the call in flight cancelled) and then resume
+     * (the call made again), whatever the timing; the emulator's recreation
+     * test once saw the pause skipped when the second change was read first.
+     */
+    @Test
+    fun aDrawingThatLeavesAndComesBackAtOncePausesThenResumes() {
+        show("q = Query(\"read\", {}, \"none\")\nroot = Text(\"Got \" + q)")
+        val tools = FakeTools()
+        world.attach(tools)
+        live.drawingVisible(true)
+        val first = tools.waiting.single()
+
+        live.drawingVisible(false)
+        live.drawingVisible(true)
+        world.idle()
+        assertTrue("the leaving drawing paused the queries", first.cancelled)
+        assertFalse("the new drawing resumed them", live.queriesPaused)
+        assertEquals(2, tools.made.size)
+        tools.answer("read", str("after"))
+        world.idle()
+        assertEquals("Got after", world.drawn)
+    }
+
     @Test
     fun pausingBeforeTheCallRunsNeverInvokesTheProvider() {
         show("q = Query(\"read\")\nroot = Text(q)")
