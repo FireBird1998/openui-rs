@@ -25,6 +25,9 @@ import kotlinx.serialization.json.booleanOrNull
 /**
  * A component and one of its props that is a two-way binding: given a state
  * variable, an input drawn from it reads and writes that variable.
+ *
+ * A lone surrogate in either name is at present replaced with U+FFFD, not
+ * refused (#268; `set` refuses one in a variable name).
  */
 public data class BindingProp(public val component: String, public val prop: String)
 
@@ -44,6 +47,12 @@ public data class BindingProp(public val component: String, public val prop: Str
  * blocked by the core. A call that has started the core's work finishes it
  * and publishes what it did even when its coroutine is cancelled meanwhile,
  * so what is shown and what the session holds never disagree.
+ *
+ * A lone surrogate (half of a UTF-16 pair on its own) in the program or
+ * response text is read as U+FFFD, as the core's other readers read it
+ * (ADR 0015). In the root name, the library's root, the prompt spec text and
+ * a [BindingProp]'s names it is at present replaced with U+FFFD too, not
+ * refused (#268).
  *
  * Forms, actions, host events and tool calls come with #261 and #81.
  */
