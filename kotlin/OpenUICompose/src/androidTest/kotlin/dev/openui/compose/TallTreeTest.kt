@@ -18,7 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
@@ -164,6 +164,28 @@ class TallTreeTest {
         assertEquals(largestLayout / 2, tallestInline)
     }
 
+    /**
+     * TalkBack's scroll by [y] on [node]: its ScrollBy action (the one Compose's
+     * `scrollable` gives it, which animates), then time for the animation.
+     */
+    private fun talkBackScroll(node: androidx.compose.ui.test.SemanticsNodeInteraction, y: Float) {
+        val action = node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action
+        assertTrue("TalkBack has a scroll action", action != null)
+        compose.onMain { action!!.invoke(0f, y) }
+        compose.mainClock.advanceTimeBy(2_000)
+    }
+
+    /** A swipe up across the part of [node] that is on screen. */
+    private fun swipeUpOn(node: androidx.compose.ui.semantics.SemanticsNode) {
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val bounds = node.boundsInRoot
+        val top = maxOf(bounds.top, screen.top) + 40f
+        val bottom = minOf(bounds.bottom, screen.bottom) - 40f
+        compose.onRoot().performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(bounds.center.x, bottom), androidx.compose.ui.geometry.Offset(bounds.center.x, top), 300)
+        }
+    }
+
     /** How many pixels of [node]'s part of the screen are not the theme's surface colour. */
     private fun paintedIn(node: androidx.compose.ui.semantics.SemanticsNode): Int {
         val pixels = compose.onRoot().captureToImage().toPixelMap()
@@ -211,31 +233,33 @@ class TallTreeTest {
         assertTrue("it scrolls itself: ${range().maxValue()}", range().maxValue() > tallestInline)
         assertTrue("its first word is painted", paintedIn(node.fetchSemanticsNode()) > 0)
 
-        // Touch: a swipe across the screen, which the text fills, scrolls it inside itself, not the list.
+        // Touch: a swipe on the text scrolls it inside itself, not the list.
         val listBefore = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
-        compose.onRoot().performTouchInput { swipeUp() }
-        compose.mainClock.advanceTimeBy(2_000)
+        swipeUpOn(node.fetchSemanticsNode())
+        // Let the fling that follows settle.
+        compose.mainClock.advanceTimeBy(10_000)
         assertTrue("a swipe scrolled it: ${range().value()}", range().value() > 0f)
         assertEquals(listBefore, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
 
         // Halfway, only blank lines are in view: nothing is painted.
-        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, range().maxValue() / 2 - range().value()) }
+        talkBackScroll(node, range().maxValue() / 2 - range().value())
+        assertEquals("halfway", range().maxValue() / 2, range().value(), range().maxValue() / 100)
         assertEquals(0, paintedIn(node.fetchSemanticsNode()))
 
         // TalkBack to the end: the last word is painted once the list brings it into view.
-        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, Float.MAX_VALUE) }
+        talkBackScroll(node, Float.MAX_VALUE)
         assertEquals(range().maxValue(), range().value())
         // Past its end, a swipe moves the list around it.
         repeat(3) {
-            compose.onRoot().performTouchInput { swipeUp() }
-            compose.mainClock.advanceTimeBy(2_000)
+            swipeUpOn(node.fetchSemanticsNode())
+            compose.mainClock.advanceTimeBy(10_000)
         }
         assertTrue("the list moved past the text's end", list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset != listBefore)
         assertTrue("its last word is painted", paintedIn(node.fetchSemanticsNode()) > 0)
 
         // And back to the start.
         compose.onMain { list.scrollToItem(1) }
-        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, -Float.MAX_VALUE) }
+        talkBackScroll(node, -Float.MAX_VALUE)
         assertEquals(0f, range().value())
         assertTrue("its first word is painted again", paintedIn(node.fetchSemanticsNode()) > 0)
     }
