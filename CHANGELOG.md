@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The Swift Intelligent UI library draws `Button`, `IconButton` and
+  `Pressable` (#174). A click runs the action's steps in order; a Button
+  with no action sends its label to the assistant. Inside a `Form`, a click
+  that sends checks the form's fields first. All three are disabled while
+  the response is blocked. Variants, sizes, tones, icons and the selected
+  tile's badge follow upstream.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

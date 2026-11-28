@@ -588,7 +588,7 @@ public final class LiveProgram {
     @ObservationIgnored var validationComponents: [String: @MainActor (Element, LiveProgram, String?) -> JSONValue?] = [:]
 
     /// Resolve the enclosing form from today's tree, not a retained view value.
-    func enclosingForm(of element: Element) -> Element? {
+    package func enclosingForm(of element: Element) -> Element? {
         guard let origin = element.origin, origin.program == id else { return nil }
         for end in origin.steps.indices.reversed() {
             if case let .element(form)? = locate(Array(origin.steps.prefix(end)))?.value,
@@ -881,7 +881,7 @@ public final class LiveProgram {
     }
 
     /// For built-in views: does `body`, keeping why it failed.
-    func attempt(_ body: () throws -> Void) {
+    package func attempt(_ body: () throws -> Void) {
         failure = nil
         do {
             try body()

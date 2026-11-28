@@ -494,6 +494,7 @@ sys.exit(gate([root]))
         "animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
         "arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()",
         "popoverOpensAtItsTriggerAndDismissesOnKeysOutsideClickAndScroll()",
+        "aMouseClickOnSendClosesAnOpenPopoverFirstAndSends()",
         "inlineScriptRunsAndRequestsOutsidePolicyAreBlocked()",
         "storageIsUnavailableInTwoViewsAndAFreshSession()",
         "reportedHeightFollowsContentAndClampsBothEnds()",

@@ -6,7 +6,7 @@ import SwiftUI
 
 extension IntelligentUI {
     static let inputs: [DefinedComponent] = [
-        component("Button", "icon is a lucide name. Without an action it sends its label to the assistant.", [
+        defineComponent(name: "Button", description: "icon is a lucide name. Without an action it sends its label to the assistant.", props: [
             .init("label", .string),
             .init("action", .action(), optional: true),
             .init("variant", .words(["solid", "outline", "soft", "ghost"]), optional: true),
@@ -15,21 +15,21 @@ extension IntelligentUI {
             .init("icon", .string, optional: true),
             .init("disabled", .boolean, optional: true),
             .init("block", .boolean, optional: true),
-        ]),
-        component("IconButton", "Round icon-only button; label is read aloud. Needs an action.", [
+        ]) { element, _ in IntelligentButton(element: element).id(element.programIdentity) },
+        defineComponent(name: "IconButton", description: "Round icon-only button; label is read aloud. Needs an action.", props: [
             .init("icon", .string),
             .init("action", .action(), optional: true),
             .init("label", .string, optional: true),
             .init("variant", .words(["outline", "ghost", "solid"]), optional: true),
-        ]),
-        component("Pressable", "Makes any content clickable, such as a tile or a swatch. Needs an action.", [
+        ]) { element, _ in IntelligentIconButton(element: element).id(element.programIdentity) },
+        defineComponent(name: "Pressable", description: "Makes any content clickable, such as a tile or a swatch. Needs an action.", props: [
             .init("children", .children),
             .init("action", .action(), optional: true),
             .init("selected", .boolean, optional: true),
             .init("padding", .number, optional: true),
             .init("background", .color, optional: true),
             .init("radius", .radius, optional: true),
-        ]),
+        ]) { element, path in IntelligentPressable(element: element, path: path).id(element.programIdentity) },
         defineComponent(name: "Input", description: "Text or number field; a number field stores numbers, and null when emptied.", props: [
             .init("value", .union([.string, .number]), binding: true),
             .init("label", .string, optional: true),
