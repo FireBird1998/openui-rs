@@ -1,0 +1,190 @@
+Source: 38 native and 38 wasm session methods, library schemas and definitions, opaque capabilities, errors and limits checked
+Swift: 38 session methods, opaque objects, typed errors and current limits checked
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 303]
+[Planning deferred tasks]
+[2 / 6]
+[3 / 7] OpenUIFFI
+[5 / 9] OpenUIFFI
+[9 / 13] OpenUINative
+[11 / 15] OpenUINative
+[14 / 18] OpenUIIntelligentUI
+[15 / 19] OpenUIIntelligentUI
+[18 / 21] OpenUIFFI
+[30 / 33] OpenUINative
+[42 / 45] OpenUIIntelligentUI
+[44 / 47] OpenUIIntelligentUITests-product
+[56 / 59] OpenUIIntelligentUITests-product
+[58 / 59] OpenUIIntelligentUITests-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/swift/OpenUINative/Package.swift: OpenUIIntelligentUITests-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/swift/OpenUINative/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[62 / 62] OpenUIIntelligentUITests-product
+[63 / 65] OpenUINativeTests-product
+[75 / 77] OpenUINativeTests-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/swift/OpenUINative/Package.swift: OpenUINativeTests-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/swift/OpenUINative/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[79 / 80] OpenUINativeTests-product
+Build complete! (24.59 secs)
+Building for debugging...
+[Pre-planning 1 / 245]
+[Planning deferred tasks]
+[69 / 127]
+[72 / 129] TestThreadBacktraces
+[82 / 143]
+[86 / 143] OpenUIFFI
+[106 / 220]
+[111 / 220]
+[124 / 220]
+[128 / 220]
+[136 / 220]
+[142 / 220]
+[147 / 220]
+[153 / 220]
+[157 / 220]
+[159 / 220]
+[165 / 220] SwiftTestSupport
+[178 / 221] SwiftTestSupport
+[178 / 221] OpenUINative
+[193 / 266]
+[200 / 266]
+[203 / 266]
+[207 / 266]
+[212 / 266]
+[213 / 266] OpenUIFFI
+[214 / 266]
+[227 / 266] OpenUINative
+[234 / 267] ViewerKit
+[241 / 279] ViewerKit
+[245 / 279] ViewerKit
+[246 / 279] ViewerKit
+[252 / 279] ViewerKit
+[257 / 280] ViewerKit
+[259 / 280] ViewerKit
+[259 / 280] Viewer-product
+[261 / 282] Viewer-product
+[270 / 283] ViewerKitTests-product
+[274 / 297] Viewer-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/viewer/Package.swift: Viewer-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/viewer/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[286 / 297] Viewer-product
+[286 / 297] ViewerKitTests-product
+[291 / 297] ViewerKitTests-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/viewer/Package.swift: ViewerKitTests-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/viewer/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[293 / 297] ViewerKitTests-product
+Build complete! (14.59 secs)
+Fetching https://github.com/mattt/eventsource.git from cache
+Fetching https://github.com/modelcontextprotocol/swift-sdk.git from cache
+Fetching https://github.com/apple/swift-collections.git from cache
+Fetching https://github.com/apple/swift-nio.git from cache
+Fetching https://github.com/apple/swift-system.git from cache
+Fetching https://github.com/apple/swift-log.git from cache
+Fetching https://github.com/apple/swift-atomics.git from cache
+Fetched https://github.com/mattt/eventsource.git from cache (0.95s)
+Fetched https://github.com/apple/swift-collections.git from cache (0.95s)
+Fetched https://github.com/apple/swift-log.git from cache (0.95s)
+Fetched https://github.com/apple/swift-system.git from cache (0.95s)
+Fetched https://github.com/apple/swift-atomics.git from cache (0.95s)
+Fetched https://github.com/apple/swift-nio.git from cache (0.96s)
+Fetched https://github.com/modelcontextprotocol/swift-sdk.git from cache (0.96s)
+Computing version for https://github.com/modelcontextprotocol/swift-sdk.git
+Computed https://github.com/modelcontextprotocol/swift-sdk.git at 0.12.1 (1.30s)
+Computing version for https://github.com/apple/swift-nio.git
+Computed https://github.com/apple/swift-nio.git at 2.94.0 (0.37s)
+Computing version for https://github.com/mattt/eventsource.git
+Computed https://github.com/mattt/eventsource.git at 1.1.0 (0.29s)
+Computing version for https://github.com/apple/swift-log.git
+Computed https://github.com/apple/swift-log.git at 1.6.2 (0.29s)
+Computing version for https://github.com/apple/swift-system.git
+Computed https://github.com/apple/swift-system.git at 1.4.0 (0.29s)
+Computing version for https://github.com/apple/swift-collections.git
+Computed https://github.com/apple/swift-collections.git at 1.3.0 (0.36s)
+Computing version for https://github.com/apple/swift-atomics.git
+Computed https://github.com/apple/swift-atomics.git at 1.3.0 (0.29s)
+Creating working copy for https://github.com/modelcontextprotocol/swift-sdk.git
+Working copy of https://github.com/modelcontextprotocol/swift-sdk.git resolved at 0.12.1
+Creating working copy for https://github.com/apple/swift-log.git
+Working copy of https://github.com/apple/swift-log.git resolved at 1.6.2
+Creating working copy for https://github.com/mattt/eventsource.git
+Working copy of https://github.com/mattt/eventsource.git resolved at 1.1.0
+Creating working copy for https://github.com/apple/swift-atomics.git
+Working copy of https://github.com/apple/swift-atomics.git resolved at 1.3.0
+Creating working copy for https://github.com/apple/swift-nio.git
+Working copy of https://github.com/apple/swift-nio.git resolved at 2.94.0
+Creating working copy for https://github.com/apple/swift-collections.git
+Working copy of https://github.com/apple/swift-collections.git resolved at 1.3.0
+Creating working copy for https://github.com/apple/swift-system.git
+Working copy of https://github.com/apple/swift-system.git resolved at 1.4.0
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 425]
+[Planning deferred tasks]
+[104 / 202] Chat_ChatKit
+[108 / 202]
+[117 / 207] TestThreadBacktraces
+[134 / 254]
+[140 / 254]
+[162 / 360]
+[173 / 360]
+[184 / 360]
+[187 / 360]
+[194 / 360]
+[199 / 360]
+[208 / 360] SystemPackage
+[209 / 360]
+[212 / 360] Logging
+[221 / 360]
+[230 / 360] SystemPackage
+[237 / 360] SystemPackage-product
+[244 / 360] Logging
+[251 / 360]
+[254 / 360]
+[262 / 360] SystemPackage
+[267 / 360] SystemPackage
+[268 / 360] Logging
+[274 / 360]
+[276 / 360]
+[278 / 360]
+[284 / 360]
+[294 / 360] EventSource
+[301 / 361] OpenUIFFI
+[308 / 362] SwiftTestSupport
+[308 / 362] MCP
+[313 / 379]
+[323 / 422]
+[331 / 422]
+[334 / 422]
+[339 / 422]
+[342 / 422]
+[346 / 422] SwiftTestSupport
+[348 / 422]
+[352 / 422] MCP
+[353 / 422] MCP
+[356 / 422] MCP
+[360 / 422] MCP
+[367 / 422] MCP
+[368 / 422]
+[374 / 422] OpenUINative
+[377 / 422] OpenUINative
+[379 / 422] OpenUINative
+[380 / 422] OpenUINative
+[387 / 423] MCP
+[387 / 423] OpenUINative
+[393 / 435] MCP
+[394 / 435] ChatKit
+[398 / 435] ChatKit
+[398 / 435] MCP
+[400 / 435] ChatKit
+[403 / 435] ChatKit
+[412 / 436] ChatKit
+[414 / 438] ChatKit
+[417 / 438] Chat-product
+[418 / 438] ChatKit
+[426 / 439] ChatKitTests-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/chat/Package.swift: Chat-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/chat/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[430 / 455] Chat-product
+[443 / 455] ChatKitTests-product
+[443 / 455]
+[444 / 455] ChatKitTests-product
+[449 / 455] ChatKitTests-product
+/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/chat/Package.swift: ChatKitTests-product: ld: warning: object file (/private/tmp/claude-501/-Users-ankitdas-AnkitPersonalProjech-openui-rs--claude-worktrees-bold-lovelace-ce4da1/29dc9597-9d2c-4752-858f-6ed116ba350c/scratchpad/t186/tools/chat/.build/out/Products/Debug/libopenui_ffi.a[750](2759c6e58623ef3d-aarch_aapcs64.o)) was built for newer 'macOS' version (27.2) than being linked (27.0)
+[451 / 455] ChatKitTests-product
+[454 / 455] ChatKitTests-product
+Build complete! (16.99 secs)

@@ -68,4 +68,25 @@ standalone = Row([Circle(50, 50, 5), Ellipse(50, 50, 8, 4), Rect(0, 0, 20, 10), 
         #expect(Placeholder(element: form).title == "Form")
         #expect(Placeholder.children(of: form).first?.typeName == "Input")
     }
+
+    /// The components whose drawing is still the named placeholder, read from
+    /// the type of the view each one's declaration draws.
+    private func placeholderComponents() -> Set<String> {
+        Set(IntelligentUI.components.filter { component in
+            let element = Element(typeName: component.name, props: [], partial: false, hasDynamicProps: false)
+            guard let view = component.draw?(element, ElementPath.root) else { return true }
+            return Mirror(reflecting: view).children.contains { child in
+                String(reflecting: type(of: child.value)).contains("OpenUIIntelligentUI.Placeholder")
+            }
+        }.map(\.name))
+    }
+
+    @Test func flashcardCelebrationAndTimerNoLongerDrawAPlaceholder() {
+        let placeholders = placeholderComponents()
+        #expect(placeholders.isDisjoint(with: ["Flashcard", "Celebration", "Timer"]))
+        // What still waits, outside #186: #174's buttons, #176's choice
+        // inputs and DatePicker, and YouTube.
+        #expect(placeholders == ["Button", "IconButton", "Pressable", "Select", "SegmentedControl", "Slider",
+                                 "Checkbox", "RadioGroup", "DatePicker", "YouTube"])
+    }
 }

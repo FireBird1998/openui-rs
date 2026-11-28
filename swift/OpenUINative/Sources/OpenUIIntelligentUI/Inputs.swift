@@ -85,10 +85,10 @@ extension IntelligentUI {
             .init("max", .string, optional: true),
             .init("rules", .rules, optional: true),
         ]),
-        component("Timer", "Countdown with start, pause and reset. It counts the bound seconds down to 0, so other statements can react, e.g. $left == 0.", [
+        defineComponent(name: "Timer", description: "Countdown with start, pause and reset. It counts the bound seconds down to 0, so other statements can react, e.g. $left == 0.", props: [
             .init("seconds", .number, binding: true),
             .init("label", .string, optional: true),
-        ]),
+        ]) { element, path in TimerDrawing(element: element, path: path).id(element.programIdentity) },
         defineComponent(name: "Form", description: "Groups fields; their values go with any @ToAssistant inside, once every field's rules pass.", props: [
             .init("children", .children),
         ]) { element, path in
