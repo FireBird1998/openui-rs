@@ -22,6 +22,10 @@ done
 cargo clippy --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -q -p openui-lang -p openui-runtime -p openui-session -p openui-ffi -p openui-wasm
 cargo test --all --no-fail-fast
+# The pattern rule's differential golden alone (#271): in the run above,
+# proptest's features turn on regex-syntax's Unicode tables for the whole
+# workspace; here they are off, as in a release build, and the test checks so.
+OPENUI_REQUIRE_NO_UNICODE_TABLES=1 cargo test -q -p openui-ffi --test pattern_golden
 # The stack-depth tests again unoptimised: the test profile's opt-level 1
 # shrinks frames enough to hide an overflow (#135, #203), and frames are
 # largest at opt-level 0. Only these files, not the whole suite (TESTING.md,
@@ -32,6 +36,7 @@ cargo test -q --profile dev --no-fail-fast \
   --test definition_traits --test weak_drop \
   -p openui-session --test library_definition \
   -p openui-ffi --test stack --test prompt_specs --test library_schemas --test library_definitions
+cargo test -q --profile dev --no-fail-fast -p openui-lang --features form-rules --test form_rules deep_patterns
 
 # The WebAssembly packages: scripts/wasm.sh builds both and loads them through
 # the package guard (ADR 0007), then Bun runs the package tests. Rust tests
