@@ -66,12 +66,13 @@ option, and the licence check's multi-licence allowlist records that ruling.
 ## What the first ticket assumed
 
 The spec leaves the live program's threading rule to its first live-program
-ticket (#260). Until then, a live program is used from one thread of control
-(the main thread in an app, the test's thread in a test): `show` is a
-suspending function that runs the core's work and decodes the evaluated tree
-off the calling thread, and changes `root`, which is Compose state, on the
-calling thread when that is done. One show runs at a time; a second waits
-for the first. #260 decides the rule and records it here or in its own ADR.
+ticket (#260), which recorded it in
+[ADR 0020](0020-a-kotlin-live-program-works-off-the-main-thread-and-publishes-on-it.md):
+a live program is owned by one thread of control (the main thread in an
+app); every call that reaches the core is a suspending function; calls run
+one at a time, in order, with the core's work and the decoding on a worker
+dispatcher; and what each call produced is published on the caller's
+dispatcher. The first slice's `show` already worked that way.
 
 A live program also reports when the core cut what it shows at a limit
 (`sizeLimited`, `depthLimited`, as OpenUINative's does), and `ElementView`

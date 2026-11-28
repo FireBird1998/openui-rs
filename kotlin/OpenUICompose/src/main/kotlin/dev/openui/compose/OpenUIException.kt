@@ -23,6 +23,21 @@ public class OpenUIException internal constructor(
 
         /** What the core returned couldn't be read in Kotlin, or JSON an app gave can't be written as JSON text for the core. */
         Decode,
+
+        /**
+         * What was drawn has changed since, so nothing was done: an element or
+         * marker from an earlier program or evaluation.
+         */
+        Stale,
+
+        /** A response is streaming, so nothing was done. */
+        Streaming,
+
+        /**
+         * The response shown is a response bundle that blocks interaction
+         * (ADR 0016); the message is the bundle's error when it has one.
+         */
+        Blocked,
     }
 }
 
@@ -34,16 +49,19 @@ internal fun <T> core(call: () -> T): T =
         throw publicError(error)
     }
 
-/** The binding's refusal, with its kind, and its reason as the message where it has one. */
-private fun publicError(error: OpenUiException): OpenUIException =
+/**
+ * The binding's refusal, with its kind, and its reason as the message where
+ * it has one; a refusal with no reason has OpenUINative's wording for it.
+ */
+internal fun publicError(error: OpenUiException): OpenUIException =
     when (error) {
-        is OpenUiException.Disposed -> OpenUIException(OpenUIException.Kind.Disposed, "Disposed", error)
-        is OpenUiException.ForeignHandle -> OpenUIException(OpenUIException.Kind.ForeignHandle, "ForeignHandle", error)
-        is OpenUiException.StaleHandle -> OpenUIException(OpenUIException.Kind.StaleHandle, "StaleHandle", error)
-        is OpenUiException.ConsumedHandle -> OpenUIException(OpenUIException.Kind.ConsumedHandle, "ConsumedHandle", error)
-        is OpenUiException.EvictedHandle -> OpenUIException(OpenUIException.Kind.EvictedHandle, "EvictedHandle", error)
-        is OpenUiException.InvalidHandle -> OpenUIException(OpenUIException.Kind.InvalidHandle, "InvalidHandle", error)
-        is OpenUiException.InvalidMarker -> OpenUIException(OpenUIException.Kind.InvalidMarker, "InvalidMarker", error)
+        is OpenUiException.Disposed -> OpenUIException(OpenUIException.Kind.Disposed, "session disposed", error)
+        is OpenUiException.ForeignHandle -> OpenUIException(OpenUIException.Kind.ForeignHandle, "foreign capability", error)
+        is OpenUiException.StaleHandle -> OpenUIException(OpenUIException.Kind.StaleHandle, "stale action capability", error)
+        is OpenUiException.ConsumedHandle -> OpenUIException(OpenUIException.Kind.ConsumedHandle, "continuation consumed", error)
+        is OpenUiException.EvictedHandle -> OpenUIException(OpenUIException.Kind.EvictedHandle, "continuation evicted", error)
+        is OpenUiException.InvalidHandle -> OpenUIException(OpenUIException.Kind.InvalidHandle, "invalid action path", error)
+        is OpenUiException.InvalidMarker -> OpenUIException(OpenUIException.Kind.InvalidMarker, "invalid binding marker", error)
         is OpenUiException.InvalidJson -> OpenUIException(OpenUIException.Kind.InvalidJson, error.reason, error)
         is OpenUiException.RefusedWrite -> OpenUIException(OpenUIException.Kind.RefusedWrite, error.reason, error)
         is OpenUiException.Evaluation -> OpenUIException(OpenUIException.Kind.Evaluation, error.reason, error)
@@ -52,8 +70,8 @@ private fun publicError(error: OpenUiException): OpenUIException =
         is OpenUiException.InvalidSchema -> OpenUIException(OpenUIException.Kind.InvalidSchema, error.reason, error)
         is OpenUiException.InvalidPromptSpec -> OpenUIException(OpenUIException.Kind.InvalidPromptSpec, error.reason, error)
         is OpenUiException.Prompt -> OpenUIException(OpenUIException.Kind.Prompt, error.reason, error)
-        is OpenUiException.ReferenceConflict -> OpenUIException(OpenUIException.Kind.ReferenceConflict, "ReferenceConflict", error)
-        is OpenUiException.InvalidToolCall -> OpenUIException(OpenUIException.Kind.InvalidToolCall, "InvalidToolCall", error)
+        is OpenUiException.ReferenceConflict -> OpenUIException(OpenUIException.Kind.ReferenceConflict, "tool provider conflicts with supplied reference values", error)
+        is OpenUiException.InvalidToolCall -> OpenUIException(OpenUIException.Kind.InvalidToolCall, "invalid tool call identity", error)
         is OpenUiException.QueriesPaused -> OpenUIException(OpenUIException.Kind.QueriesPaused, error.reason, error)
         is OpenUiException.InvalidAttribute -> OpenUIException(OpenUIException.Kind.InvalidAttribute, error.reason, error)
     }
