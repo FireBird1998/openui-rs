@@ -348,6 +348,11 @@ package final class FormValidation {
     /// path. Without a recorded selection, an app's Tabs validates all content.
     var selectedTabs: [String: Int] = [:]
 
+    /// The element paths of this form's Popovers whose panel is open. Their
+    /// content is mounted only then, so only then are its fields checked.
+    /// Nothing draws from it, so it is not observed.
+    @ObservationIgnored package var openPopovers: Set<String> = []
+
     private static let fieldTypes: Set<String> = [
         "Input", "Select", "TextArea", "RadioGroup", "CheckBoxGroup", "Slider",
         "DatePicker", "Chips", "OptionCards",
