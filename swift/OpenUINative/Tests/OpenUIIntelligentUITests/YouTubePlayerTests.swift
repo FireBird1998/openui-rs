@@ -556,13 +556,16 @@ extension CollectionDrawingTests {
         let unoccluded = try await mounted.waitForLayout("the window to be unoccluded", for: .seconds(3)) {
             mounted.window.occlusionState.contains(.visible)
         }
-        // WebKit grants transient activation, which requestFullscreen needs,
-        // only to a page it sees as visible; an occluded window's page is
-        // `hidden`. Say so rather than time out on the page text.
-        try #require(unoccluded, """
-            The test window is occluded (occlusionState \(mounted.window.occlusionState.rawValue), key \(mounted.window.isKeyWindow), \
-            app active \(NSApp.isActive)), so WebKit treats the page as hidden and refuses fullscreen without transient activation.
-            """)
+        // WebKit gives transient activation, which requestFullscreen needs,
+        // only to a page it sees as visible. Where this host keeps the window
+        // occluded, or WebKit reports the page hidden, the test cancels itself
+        // naming which; the gate requires that cancel exactly when its probe
+        // window stays occluded (OCCLUSION_TESTS in scripts/check-swift-tests.py).
+        // Any other refusal to enter fullscreen still fails below.
+        if !unoccluded { try Test.cancel(WindowOcclusion.occludedReason) }
+        if await evaluateString("document.visibilityState", in: try #require(player)) == "hidden" {
+            try Test.cancel(WindowOcclusion.hiddenPageReason)
+        }
         try await clickPage(at: CGPoint(x: 50, y: 60), in: try #require(player), mounted: mounted)
         try await requireText("fullscreen on", in: try #require(player), mounted: mounted)
         mounted.window.close()
@@ -721,6 +724,21 @@ extension CollectionDrawingTests {
                          state: () -> String = { "" }, _ condition: () -> Bool) async throws {
         guard try await mounted.waitForLayout(description, for: timeout, until: condition) else {
             throw CollectionInputFailure(description: "Timed out waiting for \(description). \(state())")
+        }
+    }
+
+    /// The skip reasons of the fullscreen test, matching the gate's
+    /// OCCLUDED_WINDOW_REASON and HIDDEN_PAGE_REASON.
+    enum WindowOcclusion {
+        static let occludedReason: Comment = "the test window is occluded, so WebKit gives its page no transient activation"
+        static let hiddenPageReason: Comment = "WebKit reports the page hidden, so it gives it no transient activation"
+    }
+
+    private func evaluateString(_ script: String, in web: WKWebView) async -> String? {
+        await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+            web.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+                if case let .success(text as String) = result { done.resume(returning: text) } else { done.resume(returning: nil) }
+            }
         }
     }
 
