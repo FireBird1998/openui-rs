@@ -182,6 +182,7 @@ struct TextLeaf: View {
     @Environment(\.font) private var font
     @Environment(\.fontResolutionContext) private var context
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.insidePressable) private var insidePressable
 
     private var metrics: TextMetrics {
         let size = element.word("size")
@@ -231,6 +232,8 @@ struct TextLeaf: View {
         case .currentColor: return parentInk
         case nil:
             if element.typeName == "Caption" || card?.muted == true { return theme.muted }
+            // A ticked checklist line inside a Pressable (#174).
+            if insidePressable && element.typeName == "Text" && element.flag("lineThrough") { return theme.muted }
             return element.typeName == "Text" ? parentInk : theme.ink
         }
     }
