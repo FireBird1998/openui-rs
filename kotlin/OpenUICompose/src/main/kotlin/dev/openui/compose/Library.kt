@@ -138,6 +138,8 @@ public class ComponentGroup(
 /** A component declared for a library: its name, what it is for, its props, and what draws it. */
 public class DefinedComponent internal constructor(
     public val name: String,
+    /** Its props' names, in order, for [createLibrary] to check. */
+    internal val propNames: List<String>,
     /** The composable that draws the component's evaluated element; none leaves it to `ElementView`. */
     internal val content: (@Composable (Element) -> Unit)?,
     internal val json: JsonObject,
@@ -157,7 +159,7 @@ public fun defineComponent(
     props: List<PropDefinition>,
     content: (@Composable (element: Element) -> Unit)? = null,
 ): DefinedComponent =
-    DefinedComponent(name, content, buildJsonObject {
+    DefinedComponent(name, props.map { it.name }, content, buildJsonObject {
         put("name", name)
         put("description", description)
         put("props", JsonArray(props.map { it.json }))
@@ -203,6 +205,14 @@ internal val LocalLibrary = staticCompositionLocalOf<Library?> { null }
  * lists them; an empty list declares none. `id` is copied into the prompt
  * spec, as upstream's `createLibrary({id})` copies it.
  *
+ * A component, prop, function, action or parameter name holding a lone
+ * surrogate (half of a UTF-16 pair on its own) is refused with
+ * [OpenUIException.Kind.InvalidArgument] before anything is made, as a
+ * live program's root and binding names are: U+FFFD in its place could
+ * match a name that really holds U+FFFD, and the core would keep the lone
+ * unit where no program text can reach it. Descriptions, defaults and other
+ * text cross with the lone unit kept, as the core keeps it.
+ *
  * The core refuses a definition it can't use, with an [OpenUIException]
  * carrying its kind and message: [OpenUIException.Kind.InvalidJson] naming
  * what is wrong (a `root` that isn't one of the components, or a function
@@ -218,6 +228,18 @@ public fun createLibrary(
     actions: List<DefinedAction> = emptyList(),
     id: String? = null,
 ): Library {
+    for (component in components) {
+        definitionName(component.name, "a component name")
+        for (prop in component.propNames) definitionName(prop, "a prop name of ${component.name}")
+    }
+    for (function in functions) {
+        definitionName(function.name, "a function name")
+        for (param in function.paramNames) definitionName(param, "a parameter name of ${function.name}")
+    }
+    for (action in actions) {
+        definitionName(action.name, "an action name")
+        for (param in action.paramNames) definitionName(param, "a parameter name of ${action.name}")
+    }
     val definition = buildJsonObject {
         put("components", JsonArray(components.map { it.json }))
         groups?.let { put("componentGroups", JsonArray(it.map { group -> group.json })) }
@@ -227,4 +249,27 @@ public fun createLibrary(
         id?.let { put("id", it) }
     }
     return Library(core { ComponentLibrary.fromDefinition(coreJson(definition)) }, root, components, functions)
+}
+
+/**
+ * A name in a definition, as given; one holding a lone surrogate is refused
+ * with [OpenUIException.Kind.InvalidArgument], with the rule and words of
+ * the live program's names (#261's `appName`). [what] names it.
+ */
+private fun definitionName(name: String, what: String) {
+    var i = 0
+    while (i < name.length) {
+        val c = name[i]
+        if (c.isHighSurrogate() && i + 1 < name.length && name[i + 1].isLowSurrogate()) {
+            i += 2
+            continue
+        }
+        if (c.isSurrogate()) {
+            throw OpenUIException(
+                OpenUIException.Kind.InvalidArgument,
+                "$what holds a lone surrogate at UTF-16 index $i, so nothing was done",
+            )
+        }
+        i++
+    }
 }

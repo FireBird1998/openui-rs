@@ -34,6 +34,13 @@ public class OpenUIException internal constructor(
         Streaming,
 
         /**
+         * A value the app gave can't be used as given, so nothing was done:
+         * a name for the core holding a lone surrogate, say. OpenUINative's
+         * `invalidArgument`.
+         */
+        InvalidArgument,
+
+        /**
          * The response shown is a response bundle that blocks interaction
          * (ADR 0016); the message is the bundle's error when it has one.
          */

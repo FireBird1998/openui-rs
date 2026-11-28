@@ -1,5 +1,6 @@
 package dev.openui.compose
 
+import dev.openui.compose.ffi.buildMessage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -7,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import java.math.BigDecimal
-import java.math.MathContext
 import java.math.RoundingMode
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -142,35 +142,18 @@ internal fun jsString(value: JsonElement?): String = when (value) {
 }
 
 /**
- * JavaScript's Number::toString: the fewest significant digits that read
- * back as the same double (the nearest such decimal), in JavaScript's
- * layout. Java's `Double.toString` keeps at least two digits for some
- * values (`4.9E-324` where JavaScript writes `5e-324`), so the digits are
- * found here: the exact value rounded to 1, 2, … 17 digits until one
- * round-trips.
+ * JavaScript's Number::toString, by the core: the core's message writer
+ * writes a context number as `JSON.stringify` does, so the number is handed
+ * to it exactly (every digit of the double) and its text read back, as the
+ * library's own `jsFormat` does (#261). NaN and the infinities, which JSON
+ * can't carry, and zero (both signs are "0") are written here.
  */
 internal fun jsNumberText(n: Double): String {
     if (n.isNaN()) return "NaN"
     if (n.isInfinite()) return if (n > 0) "Infinity" else "-Infinity"
     if (n == 0.0) return "0"
-    val sign = if (n < 0) "-" else ""
-    val exact = BigDecimal(Math.abs(n))
-    val shortest = (1..17).asSequence().map { exact.round(MathContext(it, RoundingMode.HALF_EVEN)) }
-        .first { it.toDouble() == Math.abs(n) }.stripTrailingZeros()
-    val digits = shortest.unscaledValue().toString()
-    val k = digits.length
-    val e = k - shortest.scale() // the value is 0.digits × 10^e
-    val body = when {
-        e in k..21 -> digits + "0".repeat(e - k)
-        e in 1..21 -> digits.substring(0, e) + "." + digits.substring(e)
-        e in -5..0 -> "0." + "0".repeat(-e) + digits
-        else -> {
-            val exponent = e - 1
-            val mantissa = if (k == 1) digits else digits[0] + "." + digits.substring(1)
-            mantissa + "e" + (if (exponent >= 0) "+" else "-") + Math.abs(exponent)
-        }
-    }
-    return sign + body
+    val built = core { buildMessage("{\"content\":\"\",\"context\":" + BigDecimal(n).toString() + "}") }
+    return built.substring(built.lastIndexOf('\n') + 1)
 }
 
 /** JavaScript's `x.toFixed(1)`. */
