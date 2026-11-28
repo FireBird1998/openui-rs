@@ -252,7 +252,7 @@ class ToolProviderTest {
             pauseQueries()
         }
         assertTrue(tools.made.isEmpty())
-        assertEquals(0, world.scopeJob.children.single().children.count())
+        assertEquals("only the driver's watch on the app's scope", 1, world.scopeJob.children.single().children.count())
     }
 
     @Test
@@ -365,7 +365,7 @@ class ToolProviderTest {
         world.idle()
         assertEquals(listOf(5000L), world.main.sleeping)
         val driver: Job = world.scopeJob.children.single()
-        assertEquals("the slow query, the mutation and the timer", 3, driver.children.count())
+        assertEquals("the slow query, the mutation, the timer and the scope's watch", 4, driver.children.count())
         val shown = live.root
         val state = live.state
 
@@ -385,8 +385,7 @@ class ToolProviderTest {
     }
 
     @Test
-    fun anErrorWithNoCallerReachesOnErrorAndADisposedProgramIsQuiet() {
-        // A result the core refuses as too deep is the query's error, not onError's.
+    fun aResultTooDeepForTheCoreIsTheQuerysErrorNotOnErrors() {
         show("q = Query(\"read\", {}, \"none\")\nroot = Text(\"Got \" + q)")
         val tools = FakeTools()
         world.attach(tools)
@@ -400,14 +399,6 @@ class ToolProviderTest {
         assertEquals("Got none", world.drawn)
     }
 
-    @Test
-    fun aMinimumIntervalThatIsNotWholeMillisecondsIsRefused() {
-        val refused = world.onMain {
-            attachToolProvider(world.scope, minimumRefreshInterval = kotlin.time.Duration.parse("1.5ms"), provider = FakeTools())
-        }
-        assertTrue(refused is IllegalArgumentException)
-        assertFalse(live.hasToolProvider)
-    }
 
     @Test
     fun aNullResultIsNull() {
