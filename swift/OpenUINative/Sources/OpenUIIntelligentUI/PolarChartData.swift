@@ -2,7 +2,9 @@ import Foundation
 import OpenUINative
 
 enum PolarChartKind: String {
-    case pie, donut
+    case pie, donut, radar, radial
+
+    var title: String { rawValue.capitalized + " chart" }
 }
 
 struct PolarChartData {
@@ -17,8 +19,23 @@ struct PolarChartData {
 
     let slices: [Slice]
     let isPercentage: Bool
+    let radar: CartesianChartData?
+    let explicitHeight: CGFloat?
 
     init?(_ element: Element) {
+        let kind = element.prop("type")?.ruleScalar?.string.flatMap(PolarChartKind.init)
+        explicitHeight = element.prop("height")?.ruleScalar?.number.map { layoutPoints($0) }
+        if kind == .radar {
+            // Radar receives the same numeric-only narrowing as the line chart.
+            guard let narrowed = CartesianChartData(element, kind: .line) else { return nil }
+            radar = narrowed
+            slices = narrowed.legendKeys.enumerated().map { index, key in
+                Slice(id: index, label: key, value: 0, colourIndex: narrowed.colourIndex(forSeriesIndex: index))
+            }
+            isPercentage = false
+            return
+        }
+        radar = nil
         guard case let .list(data)? = element.prop("data"),
               let row = data.lazy.compactMap(ChartRows.fields).first else { return nil }
         let first = ChartRows.objectKeys(row, key: \.name)
@@ -54,7 +71,7 @@ struct PolarChartData {
             // count here. The upstream wrapper's rotation leaves them in order.
             Slice(id: index, label: row.label, value: row.value, colourIndex: index % 6)
         }
-        isPercentage = element.prop("format")?.ruleScalar?.string == "percent"
+        isPercentage = kind != .radial && element.prop("format")?.ruleScalar?.string == "percent"
     }
 
     func liveHiddenKeys(_ hidden: Set<Label>) -> Set<Label> {
@@ -85,8 +102,12 @@ struct PolarChartData {
         if isPercentage {
             return total == 0 ? "0%" : Self.fixedPercent((slice.value / total) * 100)
         }
-        var magnitude = abs(slice.value)
-        let sign = slice.value < 0 ? "-" : ""
+        return Self.tooltipNumber(slice.value, locale: locale)
+    }
+
+    static func tooltipNumber(_ value: Double, locale: Locale) -> String {
+        var magnitude = abs(value)
+        let sign = value < 0 ? "-" : ""
         if magnitude < 100_000 {
             return sign + magnitude.formatted(
                 .number.precision(.fractionLength(0...3)).rounded(rule: .toNearestOrAwayFromZero).locale(locale)
