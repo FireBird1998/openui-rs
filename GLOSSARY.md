@@ -249,7 +249,7 @@ The Mac app in `tools/gallery/` that shows each component the Intelligent UI lib
 _Avoid_: the Viewer's gallery (the Viewer's File > Open Component Gallery is one program of the bench library), demo app
 
 **OpenUICompose**:
-The Android library in `kotlin/OpenUICompose` that draws programs with Jetpack Compose, for any Android app: the counterpart of OpenUINative and of upstream's `react-lang`. Its base components are Material 3 and follow the app's theme; what a program means comes from the shared core, through the Kotlin binding it holds, which is hidden from Kotlin callers but still reachable from Java (ADR 0019, open question #268).
+The Android library in `kotlin/OpenUICompose` that draws programs with Jetpack Compose, for any Android app: the counterpart of OpenUINative and of upstream's `react-lang`. Its base components are Material 3 and follow the app's theme; what a program means comes from the shared core, through the Kotlin binding it holds, which is hidden from Kotlin callers but still reachable from Java (ADR 0019, open question #268). Its `ElementView` draws each element as the app's own component, the composable its component was defined with, a base component, or the fallback (a labelled box by default), with an optional wrapper around what is drawn (`ElementDrawing`); a text too long to lay out on the main thread is laid out on a worker and drawn only where it is in view (`kotlin/OpenUICompose/README.md`).
 _Avoid_: the Kotlin binding (the binding is one part of it), the Android renderer, Compose kit
 
 **Android viewer**:

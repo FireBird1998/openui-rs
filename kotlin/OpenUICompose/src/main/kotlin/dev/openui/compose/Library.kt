@@ -164,7 +164,9 @@ public class DefinedComponent internal constructor(
  * that draws its evaluated element. `ElementView` draws an element of this
  * component with [content], given the element; without it, an element is
  * drawn as one of the library's base components when it has the name
- * (`TextContent`), and otherwise as a labelled box.
+ * (`TextContent`, `Stack`, `Card`, `CardHeader`, `Callout`, `TextCallout`,
+ * `Tag`), and otherwise by the fallback, a labelled box by default. An app's
+ * own component comes before both (`ElementDrawing`).
  */
 public fun defineComponent(
     name: String,
