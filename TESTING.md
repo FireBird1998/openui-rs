@@ -1473,7 +1473,26 @@ There's no script for iOS yet. The suite was run by hand in an iPhone 16 simulat
 
 ## On GitHub
 
-Every push to `main`, and every pull request, runs the check on Linux with Bun installed, so the conformance tests diff against the reference too, and the viewer's check on macOS 27 (`.github/workflows/ci.yml`). The Linux job also installs the `wasm32-unknown-unknown` target and the wasm-bindgen CLI at the version `Cargo.lock` names (built once per version and kept in the Actions cache), and sets `OPENUI_REQUIRE_WASM=1`, so the WebAssembly packages are always built, loaded and tested there and a missing tool fails the job. Both use the maintainer's stable Rust, 1.97.1, so clippy's lints there are the ones the check passed locally. The long runs don't run on their own: each is a workflow started by hand, from the repository's Actions tab or with `gh`:
+Everyday CI is one workflow, `.github/workflows/ci.yml`, with one job a suite:
+
+| Job | Suite | Runs when a pull request changes |
+|---|---|---|
+| `check` | `scripts/check.sh` on Linux: the Rust workspace, conformance, WebAssembly | the core (`crates/`, `conformance/`, `fuzz/`, `reference/`, `Cargo.*`), `CONFORMANCE.md` or `README.md` (Rust tests read both) |
+| `viewer` | `scripts/check-viewer.sh` on macOS 27: the Swift packages, the viewer, the chat app | `swift/`, `tools/`, their scripts, or the core |
+| `jvm` | `scripts/kotlin-check.sh`: the Kotlin library on the JVM | `kotlin/`, `android-demo/`, their scripts, or the core |
+| `emulator` | the same with the instrumented tests on an x86_64 emulator | the same as `jvm` |
+
+A pull request runs only the suites its changed files need. `scripts/ci-areas.py` decides and the `changes` job prints the list and the reason. The core is under everything, so a change to it runs all four. So does a change to a workflow, a shared script, or a path the script does not know. A change to the other documents runs none. To see what a branch will run:
+
+```bash
+git diff --name-only origin/main...HEAD | scripts/ci-areas.py
+```
+
+Run the same suites locally before opening the pull request, and no others. A push to `main` always runs all four, so `main` is tested in full after every merge. For a full run of a change before it merges, push it to a `ci/**` branch or start the workflow by hand (`gh workflow run ci.yml --ref <branch>`).
+
+`gate` is the last job and the only check branch protection requires. It passes when every suite the change needs ran and passed. A needed suite that was skipped, cancelled or never started fails it, so a skipped job cannot let a pull request merge.
+
+The `check` job has Bun installed, so the conformance tests diff against the reference too. It also installs the `wasm32-unknown-unknown` target and the wasm-bindgen CLI at the version `Cargo.lock` names (built once per version and kept in the Actions cache), and sets `OPENUI_REQUIRE_WASM=1`, so the WebAssembly packages are always built, loaded and tested there and a missing tool fails the job. Every job uses the maintainer's stable Rust, 1.97.1, so clippy's lints there are the ones the check passed locally. The long runs don't run on their own: each is a workflow started by hand, from the repository's Actions tab or with `gh`:
 
 ```bash
 gh workflow run mutants.yml -f group=parsing -f shards=16       # or rest, runtime, query, both, all
@@ -1494,7 +1513,7 @@ A job on GitHub's machines may run 6 hours, so each workflow splits its run:
 
 The 64-bit ARM run stays on the Mac's emulator or a phone.
 
-The Kotlin library has its own workflow, `kotlin.yml`, which runs on its own: `scripts/kotlin-check.sh` (JVM tests, binding checks, licence checks, the release build) on every push and pull request, and the same with the instrumented tests on an x86_64 emulator (`--abi x86_64 --device`) on pushes to `main` and to Kotlin branches (`kt-*`, `ci/kt-*`). Each job keeps the Gradle reports (test results and the licence reports) as `kotlin-jvm-reports` or `kotlin-emulator-reports`. On GitHub's runner the first run (46091619447, on #258's tree) took 4 minutes for the JVM job and 9.5 minutes for the emulator job; that is the Kotlin job's budget, to be compared against when a ticket adds tests.
+The two Kotlin jobs run `scripts/kotlin-check.sh` (JVM tests, binding checks, licence checks, the release build), and the same with the instrumented tests on an x86_64 emulator (`--abi x86_64 --device`). Each job keeps the Gradle reports (test results and the licence reports) as `kotlin-jvm-reports` or `kotlin-emulator-reports`. On GitHub's runner the first run (46091619447, on #258's tree) took 4 minutes for the JVM job and 9.5 minutes for the emulator job; that is the Kotlin job's budget, to be compared against when a ticket adds tests.
 
 ## Manual checks and display limits
 
