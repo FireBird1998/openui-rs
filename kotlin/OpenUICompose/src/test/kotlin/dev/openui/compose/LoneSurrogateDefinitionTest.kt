@@ -166,11 +166,11 @@ class LoneSurrogateDefinitionTest {
     @Test
     fun aRootThatIsNoComponentIsRefusedTyped() {
         try {
-            createLibrary(listOf(box), root = "B\uD800")
+            createLibrary(listOf(box), root = "Nope")
             fail("accepted")
         } catch (error: OpenUIException) {
             assertEquals(OpenUIException.Kind.InvalidJson, error.kind)
-            assertTrue(error.message, error.message!!.startsWith("[createLibrary] Root component \"B"))
+            assertTrue(error.message, error.message!!.startsWith("[createLibrary] Root component \"Nope\""))
         }
     }
 }
