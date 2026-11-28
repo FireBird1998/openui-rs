@@ -104,59 +104,14 @@ class FormValidationTest {
         }
     }
 
-    private class Case(val rules: String, val value: String, val error: String?)
-
-    /** Upstream's rules, each kept or broken: OpenUINative's cases, with upstream's message. */
-    private val cases = listOf(
-        Case("{required: true}", "\"\"", "This field is required"),
-        Case("{required: true}", "\"x\"", null),
-        Case("{required: false}", "\"\"", null),
-        Case("{email: true}", "\"a@b\"", "Please enter a valid email"),
-        Case("{email: true}", "\"a@b.co\"", null),
-        Case("{email: true}", "\"\"", null),
-        Case("{url: true}", "\"example.com\"", "Please enter a valid URL"),
-        Case("{url: true}", "\"https://example.com/a\"", null),
-        Case("{numeric: true}", "\"12abc\"", null),
-        Case("{numeric: true}", "\"abc\"", "Must be a number"),
-        Case("{min: 5}", "\"4\"", "Must be at least 5"),
-        Case("{min: 5}", "5", null),
-        Case("{max: 5}", "\"6\"", "Must be no more than 5"),
-        Case("{minLength: 3}", "\"ab\"", "Must be at least 3 characters"),
-        Case("{maxLength: 3}", "\"abcd\"", "Must be no more than 3 characters"),
-        Case("{maxLength: 3}", "\"abc\"", null),
-        Case("{pattern: \"^[a-z]+\$\"}", "\"abc1\"", "Invalid format"),
-        Case("{pattern: \"^[a-z]+\$\"}", "\"abc\"", null),
-        Case("[\"required\", \"minLength:3\"]", "\"ab\"", null),
-        Case("[\"required\", \"minLength:3\"]", "\"abc\"", null),
-        Case("{pattern: \"^\\\\d+\$\"}", "\"١٢\"", "Invalid format"),
-        Case("{pattern: \"^\\\\d+\$\"}", "\"12\"", null),
-        Case("{pattern: \"^[\\\\d]+\$\"}", "\"١٢\"", "Invalid format"),
-        Case("{pattern: \"^a\$\"}", "\"a\\n\"", "Invalid format"),
-        Case("{email: true}", "\"a@b.co\\n\"", "Please enter a valid email"),
-        Case("{url: true}", "\"http://user@\"", "Please enter a valid URL"),
-        Case("{url: true}", "\"http://host:99999\"", "Please enter a valid URL"),
-        Case("{url: true}", "\"\\u00a0http://host\"", "Please enter a valid URL"),
-        Case("{url: true}", "\" http://user@host:65535 \"", null),
-        Case("[\"required\"]", "\"\"", null),
-        Case("{pattern: \"^\\\\D+\$\"}", "\"١٢\"", null),
-        Case("{pattern: \"^\\\\D+\$\"}", "\"12\"", "Invalid format"),
-        Case("{pattern: \"^[\\\\D]+\$\"}", "\"١٢\"", null),
-        Case("{pattern: \"^\\\\$\$\"}", "\"$\"", null),
-        Case("{pattern: \"^[$]$\"}", "\"$\"", null),
-        Case("{pattern: \"[\"}", "\"abc\"", null),
-        // JavaScript's word characters are ASCII.
-        Case("{pattern: \"^\\\\w+\$\"}", "\"é\"", "Invalid format"),
-        Case("{url: true}", "\"http:\\r\\n//host\"", null),
-        Case("{url: true}", "\"http://host:65536\"", "Please enter a valid URL"),
-        Case("{unknown: true}", "\"\"", null),
-    )
-
     @Test
     fun eachRuleIsKeptOrBrokenAsUpstreamDecides() {
         val wrong = mutableListOf<String>()
-        for (case in cases) {
+        for (case in ValidationChecks.rules) {
             val events = mutableListOf<HostEvent>()
-            using("\$v = ${case.value}\nroot = Form(\"f\", [FormControl(\"V\", Input(\"v\", \$v, ${case.rules}))], Buttons([Button(\"Go\", @ToAssistant(\"go\"))]))", events) { live ->
+            // The rules in the program's own words: the JSON object's keys unquoted.
+            val rules = case.rules.replace(Regex("\"([A-Za-z]+)\":"), "$1:")
+            using("\$v = ${case.value}\nroot = Form(\"f\", [FormControl(\"V\", Input(\"v\", \$v, $rules))], Buttons([Button(\"Go\", @ToAssistant(\"go\"))]))", events) { live ->
                 val errors = live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors
                 val ran = events.size == 1
                 if (errors["v"] != case.error || ran != (case.error == null)) {
@@ -167,79 +122,60 @@ class FormValidationTest {
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
-    /** JavaScript patterns java.util.regex reads differently, each as JavaScript reads it. */
+    /**
+     * Patterns, numbers and URLs as JavaScript reads them, and every rule
+     * case again without a live program; the same list runs on ART
+     * (ValidationDeviceTest).
+     */
     @Test
-    fun aPatternMeansWhatItMeansInJavaScript() {
-        val patterns = listOf(
-            // Annex B: a brace that isn't a quantifier, an identity escape, `]` alone.
-            Triple("^a{\$", "a{", null), Triple("^a{,2}\$", "a{,2}", null), Triple("^\\\\q\$", "q", null),
-            Triple("^]\$", "]", null), Triple("^[a&&b]\$", "&", null), Triple("^\\\\v\$", "\u000B", null),
-            // `.` matches U+0085 in JavaScript; `$` is the very end without the multiline flag.
-            Triple("^.\$", "\u0085", null), Triple("^.\$", "\n", "Invalid format"), Triple("a\$", "a\n", "Invalid format"),
-            // `[^]` matches anything, `[]` nothing.
-            Triple("^[^]\$", "\n", null), Triple("[]", "a", "Invalid format"),
-            // ECMAScript's whitespace: NBSP and BOM yes, NEL no.
-            Triple("^\\\\s\$", "\u00A0", null), Triple("^\\\\s\$", "\uFEFF", null), Triple("^\\\\s\$", "\u0085", "Invalid format"),
-            // What JavaScript refuses never checks anything: possessive, atomic, bare flags, a trailing backslash.
-            Triple("^a++\$", "b", null), Triple("(?>a)", "b", null), Triple("(?i)a", "b", null), Triple("a\\\\", "b", null),
-            // A scoped flag group both read.
-            Triple("^(?i:a)\$", "A", null), Triple("\\\\bb", "ab", "Invalid format"),
-        )
-        val wrong = mutableListOf<String>()
-        for ((pattern, value, error) in patterns) {
-            using("root = Input(\"v\", null, {pattern: \"$pattern\"})") { live ->
-                val got = validationError(str(value), live.root!!.prop("rules"))
-                if (got != error) wrong += "/$pattern/ on ${js(str(value))}: $got, JavaScript's $error"
-            }
-        }
+    fun patternsNumbersAndUrlsAreJavaScripts() {
+        val wrong = ValidationChecks.mismatches()
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
     @Test
-    fun aRulesArgumentIsANumberAsJavaScriptReadsIt() {
-        val wrong = mutableListOf<String>()
-        for ((rules, value, error) in listOf(
-            Triple("{min: \"0x10\"}", "15", "Must be at least 16"),
-            Triple("{min: \" 2 \"}", "1", "Must be at least 2"),
-            Triple("{min: \"\"}", "-1", "Must be at least 0"),
-            Triple("{min: \"1e3\"}", "999", "Must be at least 1000"),
-            Triple("{min: \"0x1p3\"}", "1", "Must be at least NaN"), // not a JavaScript number: no number is at least NaN
-            Triple("{max: 0.1}", "1", "Must be no more than 0.1"),
-            Triple("{max: 1e21}", "1e22", "Must be no more than 1e+21"),
-            Triple("{max: 0.0000001}", "1", "Must be no more than 1e-7"),
-            Triple("{max: [5]}", "6", "Must be no more than 5"),
-            Triple("{minLength: null}", "\"\"", null),
-            Triple("{minLength: \"x\"}", "\"ab\"", "Must be at least NaN characters"),
-            Triple("{min: 5}", "\"6 apples\"", null),
-            Triple("{min: 5}", "\"apples\"", null),
-            Triple("{numeric: true}", "\" \"", "Must be a number"),
-            Triple("{numeric: true}", "\"Infinity\"", null),
-        )) {
-            using("\$v = $value\nroot = Input(\"v\", \$v, $rules)") { live ->
-                val got = validationError(live.value("\$v"), live.root!!.prop("rules"))
-                if (got != error) wrong += "$rules with $value: $got, upstream's $error"
-            }
-        }
+    fun aValueNested100000DeepIsReadWithoutRecursion() {
+        val wrong = ValidationChecks.deepValues()
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
 
+    /** Values a model may write where a number is checked: each is upstream's String() and parseFloat, never an untyped exception. */
     @Test
-    fun aUrlIsWhatWhatwgsParserTakes() {
-        val wrong = mutableListOf<String>()
-        for ((url, valid) in listOf(
-            "mailto:ann@example.com" to true, "custom+scheme:anything" to true, "1http://x" to false,
-            "http://[::1]:8080/" to true, "http://[::zz]/" to false, "http://0x7f.1/" to true,
-            "http://256.256.256.256/" to false, "http://1.2.3.4.5/" to false, "http://4294967295/" to true,
-            "http://4294967296/" to false, "http://exa mple.com/" to false, "http://a%20b/" to false,
-            "http://xn--nxasmq6b/" to true, "https://\uD800.com/" to false,
-            "ws://host:0/" to true, "ftp://host:/" to true,
-        )) {
-            using("root = Input(\"v\", null, {url: true})") { live ->
-                val got = validationError(str(url), live.root!!.prop("rules"))
-                if ((got == null) != valid) wrong += "$url: $got, WHATWG's ${if (valid) "valid" else "invalid"}"
-            }
+    fun aBooleanOrAListWhereANumberIsCheckedIsReadAsUpstreamReadsIt() {
+        val events = mutableListOf<HostEvent>()
+        using("""
+            ${'$'}x = true
+            root = Form("f", [Input("a", true, {min: 1}), TextArea("b", [true], {max: 1}), Input("c", "5", {min: [true]}), Input("d", ${'$'}x, {min: 1})], Buttons([Button("Go", @ToAssistant("go"))]))
+        """.trimIndent(), events) { live ->
+            val errors = live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors
+            // Only "5" against NaN breaks its rule: no number is at least NaN.
+            assertEquals(mapOf("c" to "Must be at least NaN"), errors)
         }
-        assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        val forged = kotlinx.serialization.json.JsonUnquotedLiteral("abc")
+        using("root = Input(\"v\", null, {min: 1})") { live ->
+            assertNull("a literal that isn't a number is text: NaN, so the rule passes", validationError(forged, live.root!!.prop("rules")))
+        }
+    }
+
+    /** OpenUINative's Tabs rule: only the recorded tab's fields, or every tab's when none is recorded. */
+    @Test
+    fun onlyTheRecordedTabsFieldsAreChecked() {
+        val events = mutableListOf<HostEvent>()
+        using("""
+            root = Form("f", [Tabs([TabItem("a", "A", [Input("x", null, {required: true})]), TabItem("b", "B", [Input("y", null, {required: true})])])], Buttons([Button("Send", @ToAssistant("s"))]))
+        """.trimIndent(), events) { live ->
+            live.enter(str("filled"), live.at("/fields/0/items/0/content/0"), form = "f")
+            assertEquals("nothing recorded: every tab", mapOf("y" to "This field is required"), live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors)
+            assertTrue(events.isEmpty())
+            live.selectTab(live.at("/fields/0"), 0)
+            assertTrue("tab A on screen, its field filled", live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors.isEmpty())
+            assertEquals(listOf("s"), events.map { it.humanFriendlyMessage })
+            live.selectTab(live.at("/fields/0"), 1)
+            assertEquals(mapOf("y" to "This field is required"), live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors)
+            live.selectTab(live.at("/fields/0"), null)
+            assertEquals(mapOf("y" to "This field is required"), live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors)
+        }
     }
 
     @Test
@@ -275,16 +211,5 @@ class FormValidationTest {
             assertTrue(live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors.isEmpty())
             assertEquals(1, events.size)
         }
-    }
-
-    @Test
-    fun everyTabsFieldsAreChecked() = using("""
-        root = Form("f", [Tabs([TabItem("one", "One", [Input("a", null, {required: true})]), TabItem("two", "Two", [Input("b", null, {minLength: 2})])])], Buttons([Button("Go", @ToAssistant("go"))]))
-    """.trimIndent()) { live ->
-        live.enter(str("x"), live.at("/fields/0/items/1/content/0"), form = "f")
-        assertEquals(
-            mapOf("a" to "This field is required", "b" to "Must be at least 2 characters"),
-            live.click(live.at("/buttons/buttons/0"), form = "f").fieldErrors,
-        )
     }
 }

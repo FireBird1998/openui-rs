@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.math.BigDecimal
 import java.math.BigInteger
+import dev.openui.compose.ffi.buildMessage as coreBuildMessage
 import java.net.IDN
 import java.net.URI
 import java.util.regex.Pattern
@@ -31,13 +32,40 @@ import java.util.regex.PatternSyntaxException
  * `{required: true, minLength: 3}`, as upstream's react-ui registers it
  * (a list of rule strings is ignored, as react-ui ignores it). A null
  * [value] is undefined. Rule names upstream doesn't know are skipped, as
- * upstream skips them.
+ * upstream skips them. Internal, as OpenUINative keeps its checker: a
+ * drawing reaches it through [LiveProgram.click].
+ *
+ * A `pattern` is written by the model and matched as JavaScript would
+ * match it, which can take without end (catastrophic backtracking); no
+ * limit is set (#253). [stop] is asked at every character the match reads
+ * and ends the match by throwing; never call this on the main thread.
  */
-public fun validationError(value: JsonElement?, rules: PropValue?): String? {
+internal fun validationError(value: JsonElement?, rules: PropValue?, stop: Interrupt = Interrupt {}): String? {
     for ((type, arg) in rulesOf(rules)) {
-        check(value, type, arg)?.let { return it }
+        check(value, type, arg, stop)?.let { return it }
     }
     return null
+}
+
+/** Asked at every character a pattern match reads; throws to end the match. */
+internal fun interface Interrupt {
+    fun check()
+}
+
+/**
+ * [text] for java.util.regex, asking [stop] at every character the match
+ * reads, so a match that would run without end can be ended. HotSpot's
+ * matcher reads its input through `charAt`; ART's hands the text to ICU as a
+ * String, so there the match can't be ended from here (#253).
+ */
+private class Interruptible(private val text: String, private val stop: Interrupt) : CharSequence {
+    override val length: Int get() = text.length
+    override fun get(index: Int): Char {
+        stop.check()
+        return text[index]
+    }
+    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = Interruptible(text.substring(startIndex, endIndex), stop)
+    override fun toString(): String = text
 }
 
 /** react-ui's `parseStructuredRules`: each key whose value isn't false or null, with its value unless it is true. */
@@ -53,7 +81,7 @@ internal fun rulesOf(rules: PropValue?): List<Pair<String, JsonElement?>> {
     }
 }
 
-private fun check(value: JsonElement?, type: String, arg: JsonElement?): String? {
+private fun check(value: JsonElement?, type: String, arg: JsonElement?, stop: Interrupt): String? {
     val empty = isEmpty(value)
     return when (type) {
         "required" -> when {
@@ -65,7 +93,7 @@ private fun check(value: JsonElement?, type: String, arg: JsonElement?): String?
         "email" -> when {
             empty -> null
             value !is JsonPrimitive || !value.isString -> "Please enter a valid email"
-            jsRegexMatches(emailPattern, value.content) == true -> null
+            jsRegexMatches(emailPattern, value.content, stop) == true -> null
             else -> "Please enter a valid email"
         }
         "url" -> when {
@@ -75,17 +103,14 @@ private fun check(value: JsonElement?, type: String, arg: JsonElement?): String?
         }
         "numeric" -> when {
             empty -> null
-            value is JsonPrimitive && !value.isString && value != JsonNull && !value.isBoolean() -> null
+            value is JsonPrimitive && numberOf(value) != null -> null
             value is JsonPrimitive && value.isString && !jsParseFloat(value.content).isNaN() && jsTrim(value.content).isNotEmpty() -> null
             else -> "Must be a number"
         }
         "min", "max" -> {
             if (empty) return null
-            val n = if (value is JsonPrimitive && !value.isString && value != JsonNull && !value.isBoolean()) {
-                value.content.toDouble()
-            } else {
-                jsParseFloat(jsString(value))
-            }
+            // Upstream's `typeof value === "number" ? value : parseFloat(String(value))`.
+            val n = (value as? JsonPrimitive)?.let(::numberOf) ?: jsParseFloat(jsString(value))
             if (n.isNaN()) return null
             val bound = jsNumber(arg)
             if (type == "min") {
@@ -107,13 +132,23 @@ private fun check(value: JsonElement?, type: String, arg: JsonElement?): String?
         "pattern" -> {
             if (empty || value !is JsonPrimitive || !value.isString) return null
             val pattern = (arg as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-            if (jsRegexMatches(pattern, value.content) == false) "Invalid format" else null
+            if (jsRegexMatches(pattern, value.content, stop) == false) "Invalid format" else null
         }
         else -> null
     }
 }
 
 private fun JsonElement.isBoolean(): Boolean = this is JsonPrimitive && !isString && (content == "true" || content == "false")
+
+private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
+/**
+ * A JSON number's value; null for a string, a boolean, null, or a literal
+ * that isn't a JSON number (one a caller forged), which then goes the way
+ * of any other value that isn't a number.
+ */
+private fun numberOf(value: JsonPrimitive): Double? =
+    if (value.isString || value == JsonNull || !jsonNumber.matches(value.content)) null else value.content.toDouble()
 
 /**
  * Upstream's `isEmpty`: undefined, null, "", [], {}, or an object with a
@@ -189,7 +224,7 @@ internal fun jsNumber(value: JsonElement?): Double = when (value) {
         value.isString -> jsNumber(value.content)
         value.content == "true" -> 1.0
         value.content == "false" -> 0.0
-        else -> value.content.toDouble()
+        else -> numberOf(value) ?: jsNumber(value.content)
     }
     is JsonArray -> when (value.size) {
         0 -> 0.0
@@ -224,40 +259,61 @@ internal fun jsNumber(s: String): Double {
     return Double.NaN
 }
 
-/** `String(x)` of a JSON value; null (undefined) is "undefined". */
+/**
+ * `String(x)` of a JSON value; null (undefined) is "undefined". An array is
+ * its items joined with commas, a null item empty and a nested array
+ * joined the same way, walked without recursion however deep it nests.
+ */
 internal fun jsString(value: JsonElement?): String = when (value) {
     null -> "undefined"
-    JsonNull -> "null"
-    is JsonPrimitive -> if (value.isString) value.content else jsFormat(value.content.toDouble())
-    is JsonArray -> value.joinToString(",") { if (it == JsonNull) "" else jsString(it) }
-    is JsonObject -> "[object Object]"
+    is JsonArray -> {
+        val out = StringBuilder()
+        // What is left to write, last first: values, and the commas between items.
+        val pending = ArrayList<Any>()
+        pending.add(value)
+        while (pending.isNotEmpty()) {
+            when (val next = pending.removeAt(pending.size - 1)) {
+                Separator -> out.append(',')
+                is JsonArray -> for (i in next.indices.reversed()) {
+                    pending.add(next[i])
+                    if (i > 0) pending.add(Separator)
+                }
+                JsonNull -> {}
+                else -> out.append(scalarString(next as JsonElement))
+            }
+        }
+        out.toString()
+    }
+    else -> scalarString(value)
 }
 
-/** A number as JavaScript's `String(n)` writes it. */
+private object Separator
+
+private fun scalarString(value: JsonElement): String = when (value) {
+    JsonNull -> "null"
+    is JsonPrimitive -> when {
+        value.isString -> value.content
+        else -> numberOf(value)?.let(::jsFormat) ?: value.content
+    }
+    is JsonObject -> "[object Object]"
+    is JsonArray -> jsString(value)
+}
+
+/**
+ * A number as JavaScript's `String(n)` writes it, by the core: the core's
+ * message writer writes a context number as `JSON.stringify` does
+ * (CONFORMANCE.md, "Message format"), so the number is handed to it exactly
+ * (every digit of the double, which reads back as the same double) and its
+ * text read back. Not Kotlin's `Double.toString`, which on ART is not the
+ * shortest text (2e23 as 1.9999999999999998E23). NaN and the infinities,
+ * which JSON can't carry, and zero (both signs are "0") are written here.
+ */
 internal fun jsFormat(n: Double): String {
     if (n.isNaN()) return "NaN"
     if (n.isInfinite()) return if (n > 0) "Infinity" else "-Infinity"
     if (n == 0.0) return "0"
-    // The shortest digits that read back as n, and where the point goes.
-    val decimal = BigDecimal(n.toString()).stripTrailingZeros()
-    val negative = decimal.signum() < 0
-    val digits = decimal.unscaledValue().abs().toString()
-    val k = digits.length
-    val point = k - decimal.scale() // the point's place: n = 0.digits × 10^point
-    val out = StringBuilder()
-    if (negative) out.append('-')
-    when {
-        point in k..21 -> out.append(digits).append("0".repeat(point - k))
-        point in 1..21 -> out.append(digits, 0, point).append('.').append(digits, point, k)
-        point in -5..0 -> out.append("0.").append("0".repeat(-point)).append(digits)
-        else -> {
-            val exponent = point - 1
-            out.append(digits[0])
-            if (k > 1) out.append('.').append(digits, 1, k)
-            out.append('e').append(if (exponent >= 0) "+" else "-").append(kotlin.math.abs(exponent))
-        }
-    }
-    return out.toString()
+    val built = core { coreBuildMessage("{\"content\":\"\",\"context\":" + BigDecimal(n).toString() + "}") }
+    return built.substring(built.lastIndexOf('\n') + 1)
 }
 
 // JavaScript regular expressions on java.util.regex.
@@ -269,18 +325,22 @@ internal fun jsFormat(n: Double): String {
  * `\d`, `\s`, `\w` and their negations, `\b` and `\B` as JavaScript's ASCII
  * or ECMAScript classes; `.` and `$` without the multiline flag; a class
  * that is empty, negated empty or holds `[` or `&&`; `{` and `}` that aren't
- * a quantifier; and the identity escapes of letters with no meaning. What
- * JavaScript refuses (bare inline flags, atomic groups, possessive
- * quantifiers) doesn't compile. Not translated, so not as JavaScript: a
- * pattern matched against UTF-16 units one by one where Java reads a whole
- * pair as one character, a backreference to a group that doesn't exist, and
- * group names outside ASCII letters and digits.
+ * a quantifier; the identity escapes of letters with no meaning; Annex B's
+ * `\N` where there is no group N (an octal escape, or the digit itself for
+ * 8 and 9); and `\k<name>` in a pattern with no named group (the letters
+ * themselves). What JavaScript refuses (bare inline flags, atomic groups,
+ * possessive quantifiers) doesn't compile. Not translated, so not as
+ * JavaScript: a pattern matched against UTF-16 units one by one where Java
+ * reads a whole pair as one character, a backreference to a group not yet
+ * matched (empty in JavaScript, a failure in Java), group names outside ASCII
+ * letters and digits, and a lookbehind without a bounded length (JavaScript
+ * takes it; Java and ICU refuse it, so it checks nothing).
  *
  * A match that runs out of stack (java.util.regex recurses where JavaScript
  * keeps a stack of its own, and V8 throws a RangeError there, which
  * upstream's `try` treats as no error) is no error too.
  */
-internal fun jsRegexMatches(pattern: String, text: String): Boolean? {
+internal fun jsRegexMatches(pattern: String, text: String, stop: Interrupt = Interrupt {}): Boolean? {
     val translated = translateJsRegex(pattern) ?: return null
     val compiled = try {
         Pattern.compile(translated)
@@ -288,7 +348,7 @@ internal fun jsRegexMatches(pattern: String, text: String): Boolean? {
         return null
     }
     return try {
-        compiled.matcher(text).find()
+        compiled.matcher(Interruptible(text, stop)).find()
     } catch (_: StackOverflowError) {
         null
     }
@@ -300,6 +360,7 @@ private fun isHex(c: Int): Boolean = isDigit(c) || (c in 0x41..0x46) || (c in 0x
 /** The JavaScript pattern for java.util.regex; null for one JavaScript itself refuses. */
 internal fun translateJsRegex(pattern: String): String? {
     val word = "[A-Za-z0-9_]"
+    val (groups, named) = capturingGroups(pattern)
     val out = StringBuilder()
     var inClass = false
     var i = 0
@@ -354,10 +415,30 @@ internal fun translateJsRegex(pattern: String): String? {
                 } else {
                     out.append('u')
                 }
-                '0' -> if (i < pattern.length && isDigit(pattern[i].code)) out.append("\\0") else out.append("\\x{00}")
-                'k' -> if (i < pattern.length && pattern[i] == '<' && !inClass) out.append("\\k") else out.append('k')
+                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> {
+                    // Annex B: a backreference when the pattern has that many
+                    // groups (all its digits are the number), else an octal
+                    // escape, or 8 and 9 themselves.
+                    var end = i
+                    while (end < pattern.length && isDigit(pattern[end].code)) end++
+                    val number = pattern.substring(i - 1, end).toBigInteger()
+                    if (!inClass && e != '0' && number <= BigInteger.valueOf(groups.toLong())) {
+                        out.append("(?:\\").append(number).append(')')
+                        i = end
+                    } else if (e == '8' || e == '9') {
+                        out.append(e)
+                    } else {
+                        // Up to three octal digits while the value stays within 0o377.
+                        var value = e.code - 0x30
+                        while (i < pattern.length && pattern[i].code in 0x30..0x37 && value * 8 + (pattern[i].code - 0x30) <= 0xFF) {
+                            value = value * 8 + (pattern[i].code - 0x30)
+                            i++
+                        }
+                        out.append("\\x{").append(value.toString(16)).append('}')
+                    }
+                }
+                'k' -> if (named && i < pattern.length && pattern[i] == '<' && !inClass) out.append("\\k") else out.append('k')
                 else -> when {
-                    isDigit(e.code) -> out.append('\\').append(e)
                     // A letter with no meaning in JavaScript stands for itself;
                     // in Java it may mean something (\h, \R, \Q) or not compile.
                     isAsciiLetter(e.code) -> out.append(e)
@@ -433,6 +514,35 @@ internal fun translateJsRegex(pattern: String): String? {
         }
     }
     return out.toString()
+}
+
+/**
+ * How many capturing groups [pattern] has, wherever they are (JavaScript
+ * counts them all before reading a backreference), and whether any is named.
+ */
+private fun capturingGroups(pattern: String): Pair<Int, Boolean> {
+    var count = 0
+    var named = false
+    var inClass = false
+    var i = 0
+    while (i < pattern.length) {
+        val c = pattern[i]
+        when {
+            c == '\\' -> i++
+            inClass -> if (c == ']') inClass = false
+            c == '[' -> inClass = true
+            c == '(' -> if (i + 1 < pattern.length && pattern[i + 1] == '?') {
+                if (pattern.startsWith("?<", i + 1) && !pattern.startsWith("?<=", i + 1) && !pattern.startsWith("?<!", i + 1)) {
+                    count++
+                    named = true
+                }
+            } else {
+                count++
+            }
+        }
+        i++
+    }
+    return count to named
 }
 
 // URLs, as WHATWG's parser decides for the special schemes.
