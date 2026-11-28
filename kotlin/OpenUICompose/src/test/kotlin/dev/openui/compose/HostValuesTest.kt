@@ -40,8 +40,8 @@ class HostValuesTest {
         work.submit { thread = Thread.currentThread() }.get()
         workThread = thread!!
     }
-    private val schema = """{"${'$'}defs":{"Box":{"properties":{"value":{}}},"Input":{"properties":{"value":{}}},"Text":{"properties":{"value":{}}}}}"""
-    private val program = "\$v = 1\nroot = Box([Input(\$v), Text(\$v)])"
+    private val schema = """{"${'$'}defs":{"Box":{"properties":{"value":{}}},"Input":{"properties":{"value":{}}},"Text":{"properties":{"value":{}}},"Field":{"properties":{"name":{},"value":{}}}}}"""
+    private val program = "\$v = 1\nroot = Box([Input(\$v), Text(\$v), Field(\"f\")])"
     private val live = LiveProgram(Library(ComponentLibrary(schema), null, emptyList()), null, null, listOf(BindingProp("Input", "value")), work.asCoroutineDispatcher())
 
     @After
@@ -69,12 +69,24 @@ class HostValuesTest {
     private fun marker(): BindingMarker = (((live.root!!.prop("value") as PropValue.ListValue).items[0] as PropValue.ElementValue)
         .element.prop("value") as PropValue.Binding).marker
 
-    /** The three entry points a caller's value reaches the core through. */
+    /** The unbound Field element, whose form field is `f`. */
+    private fun field(): Element = ((live.root!!.prop("value") as PropValue.ListValue).items[2] as PropValue.ElementValue).element
+
+    /** The entry points a caller's value reaches the core through. */
     private val entries: List<Pair<String, suspend (JsonElement) -> Unit>> = listOf(
         "set" to { v -> live.set("\$v", v) },
         "write" to { v -> live.write(marker(), v) },
         "show(persisted)" to { v -> live.show(program, persisted = JsonObject(mapOf("\$v" to v))) },
+        "enter" to { v -> live.enter(v, field()) },
+        "setField" to { v -> live.setField(null, "f", v) },
     )
+
+    /** The two entry points that write the form field `f`, not `$v`. */
+    private val fieldEntries = setOf("enter", "setField")
+
+    /** What [name] stored: `$v`, or the form field `f`'s value as the store holds it. */
+    private fun stored(name: String): JsonElement? =
+        if (name in fieldEntries) (live.state["f"] as? JsonObject)?.get("value") else live.value("\$v")
 
     private suspend fun outcome(call: suspend () -> Unit): String = try {
         call()
@@ -182,16 +194,16 @@ class HostValuesTest {
             // expression is the written value) the variable becomes undefined.
             live.show(program)
             enter(JsonNull)
-            val ofNull = live.value("\$v")
+            val ofNull = stored(name)
             assertEquals("$name of null", if (name == "write") null else JsonNull, ofNull)
             live.set("\$v", JsonPrimitive(1))
             live.show(program)
             enter(JsonPrimitive(Double.NaN))
-            assertEquals("$name of NaN is $name of null", ofNull, live.value("\$v"))
+            assertEquals("$name of NaN is $name of null", ofNull, stored(name))
             live.set("\$v", JsonPrimitive(1))
             live.show(program)
             enter(JsonArray(listOf(JsonPrimitive(Double.NEGATIVE_INFINITY), JsonPrimitive(1))))
-            assertEquals("$name of [-Infinity, 1]", JsonArray(listOf(JsonNull, JsonPrimitive(1))), live.value("\$v"))
+            assertEquals("$name of [-Infinity, 1]", JsonArray(listOf(JsonNull, JsonPrimitive(1))), stored(name))
             live.set("\$v", JsonPrimitive(1))
         }
     }
@@ -202,7 +214,7 @@ class HostValuesTest {
             live.show(program)
             val value = JsonObject(mapOf("k\uDBFF" to JsonPrimitive("lone \uD800 and a pair 😀 and \uDC00")))
             enter(value)
-            assertEquals(name, value, live.value("\$v"))
+            assertEquals(name, value, stored(name))
         }
     }
 
@@ -236,6 +248,8 @@ class HostValuesTest {
             val setCall: suspend () -> Unit = { live.set("\$v", string) }
             val writeCall: suspend () -> Unit = { live.show(program); live.write(marker(), string) }
             val persistedCall: suspend () -> Unit = { live.show(program, persisted = JsonObject(mapOf("\$v" to inObject))) }
+            val setFieldCall: suspend () -> Unit = { live.setField(null, "f", string) }
+            val enterCall: suspend () -> Unit = { live.show(program); live.enter(string, field()) }
             // The same texts, written by hand for the core, which counts them itself.
             val stringText = "\"" + "a".repeat(bytes - 2) + "\""
             val objectText = key + "\"" + "a".repeat(bytes - 2 - key.length - 1) + "\"}"
@@ -249,6 +263,8 @@ class HostValuesTest {
                 }),
                 Triple("show(persisted)", persistedCall,
                     direct { it.replaceProgramWithResponse(parsed, objectText, null, false, ResponseState()) }),
+                Triple("setField", setFieldCall, direct { it.setField(null, null, "f", stringText, true) }),
+                Triple("enter", enterCall, direct { it.setField(null, null, "f", stringText, true) }),
             )
             for ((name, call, core) in cases) {
                 live.show(program)
@@ -285,6 +301,7 @@ class HostValuesTest {
                                 live.show(program)
                                 s.writeBinding(coreJson(marker().json), text)
                             }
+                            "enter", "setField" -> s.setField(null, null, "f", text, true)
                             else -> s.replaceProgramWithResponse(parsed, "{\"\$v\":$text}", null, false, ResponseState())
                                 .initialization.refused.firstOrNull()?.let { refusal ->
                                     throw refusal.error
@@ -303,7 +320,10 @@ class HostValuesTest {
                     val where = "$name of a value $depth deep (${if (array) "array" else "object"})"
                     assertEquals(where, core, result)
                     println("$where: $result")
-                    if (result == "accepted") {
+                    if (result == "accepted" && name in fieldEntries) {
+                        accepted++
+                        assertEquals("$where is stored whole", depth, jsonDepth(stored(name)!!))
+                    } else if (result == "accepted") {
                         accepted++
                         // Drawn whole, or cut by the evaluation and said so.
                         val drawnWhole = depth(shown()) == depth
@@ -317,12 +337,27 @@ class HostValuesTest {
                         }
                     }
                     live.set("\$v", JsonPrimitive(1))
+                    live.setField(null, "f", null)
                     stillWorks()
                 }
             }
         }
         println("deep values accepted and drawn: $accepted")
         assertTrue("some deep values were accepted and drawn: $accepted", accepted >= 12)
+    }
+
+    /** How deep [value] nests, walked without recursion. */
+    private fun jsonDepth(value: JsonElement): Int {
+        var d = 0
+        var at = value
+        while (true) {
+            at = when (at) {
+                is JsonArray -> at.single()
+                is JsonObject -> at.values.single()
+                else -> return d
+            }
+            d++
+        }
     }
 
     @Test

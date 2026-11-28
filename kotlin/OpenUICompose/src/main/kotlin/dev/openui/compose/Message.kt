@@ -226,6 +226,14 @@ public suspend fun buildActionUserMessage(
     context: JsonElement? = null,
 ): String = withContext(Dispatchers.Default) { actionUserMessageText(label, formState, context) }
 
+/**
+ * Builds the stored user turn for a host event, as react-ui's chat helper
+ * does for a click or form submit: [buildActionUserMessage] with the event's
+ * message, its form state and its `context` parameter.
+ */
+public suspend fun buildActionUserMessage(event: HostEvent): String =
+    buildActionUserMessage(event.humanFriendlyMessage, event.formState, (event.params as? JsonObject)?.get("context"))
+
 internal fun actionUserMessageText(label: String, formState: JsonElement?, context: JsonElement?): String {
     val parts = mutableListOf<JsonElement>(JsonPrimitive("User clicked: $label"))
     if (context != null) {
