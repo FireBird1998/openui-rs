@@ -4077,6 +4077,67 @@ while streaming and shows once settled, and that one already true does not
 burst. Timer checks its buttons' labels and enabled states and a counted
 second through the drawn Start, Pause and Reset.
 
+### YouTube drawing (#184)
+
+`YouTubeTests` runs without a window. It checks a table of 35 ids and URLs
+against the embed addresses upstream's pattern gives, worked out under Bun
+from the pinned `YouTube.tsx`, and an input with no id draws nothing and
+leaves no gap. It also checks the player's navigation rules, its WebKit
+configuration and its load request. The drawn box is full width at 16:9 in
+a start-aligned column and in a row, black, with the large radius.
+
+It also checks the browser hand-off's host rule (youtube.com, its
+subdomains and youtu.be over https, matched label by label, with look-alike,
+userinfo, trailing-dot, port and scheme cases refused), the one-second
+real-click window, the challenge dispositions, the emptied context menu and
+the refusal of downloads.
+
+`YouTubePlayerTests` mounts the player in a native window against
+`YouTubeLoopback`, a loopback stand-in for youtube-nocookie.com. No test
+loads the real YouTube. Its 22 cases need a display and are named in the
+Swift test gate's frame tests.
+
+- `onlyTheBuiltEmbedAddressLoadsWithNoReferrerOrSharedCookie` gives a model
+  URL that points elsewhere on the fixture. Only `/embed/<id>` is requested,
+  with no Referer, and a second player's request carries no cookie from the
+  first player's store.
+- `navigationFramesAndPopupsOutsideTheEmbedAreRefusedAndClickedLinksGoToTheBrowser`
+  covers scripted and clicked navigation, a form, a nested frame, an
+  unclicked popup and a host load. Only the embed reaches the server. The
+  clicked `target="_blank"` https link and a clicked `window.open` reach the
+  browser hand-off; an http one does not.
+- `aRedirectedEmbedIsRefusedBeforeItsTargetIsRequested` makes the embed
+  redirect; the target is never requested.
+- `theVideoLoadsOnlyOnceItsBoxComesIntoView` and
+  `aStreamedVideoWaitsForItsFullStatement` check upstream's lazy loading
+  and the wait for a finished statement.
+- `aPlayingVideoKeepsItsPageWhenItsWindowHidesAndShows`,
+  `closingTheWindowStopsTheVideoAndReopeningLoadsItAfresh` and
+  `removingTheVideoClosesItsPage` use a ticking stand-in page for a
+  playing video. Hiding by `orderOut` or by hiding the app keeps the same
+  page; closing or removing releases it; reopening loads a new page.
+- `onlyClicksInsideTheVideoReachIt` clicks a page button where it
+  overflows below the player, then inside it.
+- Each of these is refused or inert on the fixture:
+  - a redirect to a second fixture origin (`aCrossOriginRedirectIsRefusedAndTheOtherOriginGetsNoRequest`);
+  - a redirect let past the request policy by a test-only seam, which the
+    response policy refuses (`aRedirectPastTheRequestPolicyIsRefusedByTheResponsePolicy`);
+  - a service worker after the window closes and reopens (`aServiceWorkerDoesNotOutliveItsClosedWindow`);
+  - a script navigating a frame with no `src` (`aSourcelessFrameNavigatedByScriptIsRefused`);
+  - `mailto:`, `itms-apps:` and custom-scheme new-window links (`newWindowLinksWithOtherSchemesOpenNothing`);
+  - an embed served as an attachment (`anEmbedServedAsADownloadIsRefusedAndNothingIsWritten`);
+  - a 401 Basic challenge (`aBasicChallengeShowsNoSheetAndIsNotRetriedWithCredentials`);
+    client certificates are a manual check;
+  - `alert`, `confirm`, `prompt` and a file input (`javaScriptPanelsAndTheFilePickerOpenNothing`);
+  - a script's `a.click()` on a new-window link (`aScriptClickOnANewWindowLinkIsNotHandedOff`).
+- `oneRealClickHandsOffAtMostOnce` loops `a.click()` five times inside a real
+  click's handler; one hand-off results. `anEndedPageIsReopenedOnceWhileItsWindowShows`
+  and `anEndedPageInAHiddenWindowIsNotReopened` call the process-ended
+  delegate directly.
+- `closingTheWindowDuringFullscreenReleasesThePlayer` enters element
+  fullscreen on a click, closes the window, and checks the player is
+  released and no fullscreen window is left.
+
 ### Theme and value rules (#159)
 
 `ThemeTests` holds the light and dark themes to
