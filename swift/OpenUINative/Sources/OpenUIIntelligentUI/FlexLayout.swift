@@ -64,6 +64,9 @@ struct FlexItem: LayoutValueKey {
     var selfAlignment: FlexAlign?
     var margin: CGFloat = 0
     var minimum: CGFloat = 0
+    /// Takes no part in the flex line, as a component that renders nothing
+    /// in place (Celebration's portal) has no box: no size, no gap.
+    var outOfFlow = false
 
     func stretches(inRow row: Bool, align: FlexAlign) -> Bool {
         let length = row ? height : width
@@ -176,7 +179,7 @@ struct FlexLayout: Layout {
         let main = row ? width : height, cross = row ? height : width
         var lines: [Line] = []
         var line = Line()
-        for view in views {
+        for view in views where !view[FlexItem.self].outOfFlow {
             let item = view[FlexItem.self]
             let media = row && (item.photo || item.photoBox)
             let w = media ? min(200, max(120, (width ?? 0) * 0.33))
@@ -315,6 +318,9 @@ struct FlexLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews where view[FlexItem.self].outOfFlow {
+            view.place(at: bounds.origin, anchor: .topLeading, proposal: .zero)
+        }
         for (view, rect) in plan(proposal, subviews).placements {
             view.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
                        anchor: .topLeading, proposal: ProposedViewSize(rect.size))

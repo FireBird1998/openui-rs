@@ -4025,6 +4025,41 @@ make one photo request, through `PhotoLoopback`. The clipping test clicks
 empty space beside the table that only the overflowing button covers. None
 of these tests needs a display.
 
+### Flashcard, Celebration and Timer drawing (#186)
+
+`TimerTests` drives `TimerField` and `TimerCountdown` with a live program
+and no window. Ticks sleep on a `ManualClock`, so each check names the
+exact deadline (1000, 2000, … ms after a start) and moves the clock to it.
+They cover counting a binding and an unbound field down to 0, pause,
+resume from a value changed by another statement, reset to the first
+start, the refused start at 0 and while streaming, the clock text and
+`Number` coercion, including a value beyond any integer type.
+
+`PlayRuleTests` holds Celebration's trigger rule and the 70 pieces to
+upstream's inline-style formulas, and Flashcard's flip animation and hover
+border. `PlayLayoutTests` lays out without a window: Celebration takes no
+space or gap in a Col or Row, a Flashcard is 168 points high and sized by
+its larger face with only the front painted, and a Timer wraps its buttons
+when narrow. `PlaceholderTests.flashcardCelebrationAndTimerNoLongerDrawAPlaceholder`
+reads the view type each declaration draws and lists the components still
+drawing a placeholder.
+
+`PlayDrawingTests` mounts real programs in a window and clicks through
+AppKit. Each is `.requiresDisplay` and in `FRAME_TESTS`, so it runs where a
+display gives frames (GitHub's runner) and skips, naming why, elsewhere.
+Flashcard checks are on its accessible toggle control, which AppKit
+reports as a checkbox with the AXToggle subrole and a 0 or 1 value: its
+label (only the shown face
+and its hint), on a click on a face's text, and on a click beside an
+overflowing child outside the card, which must not flip it. Celebration
+checks the child window over the content, its 70 pieces and chart colours,
+the 2.2-second removal on a `ManualClock`, and no window at all with
+Reduce Motion pinned on through `reduceMotionOverride`. They also check
+that a change needs a click since the Celebration appeared, is ignored
+while streaming and shows once settled, and that one already true does not
+burst. Timer checks its buttons' labels and enabled states and a counted
+second through the drawn Start, Pause and Reset.
+
 ### Theme and value rules (#159)
 
 `ThemeTests` holds the light and dark themes to
