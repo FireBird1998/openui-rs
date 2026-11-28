@@ -15,6 +15,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -128,6 +134,110 @@ class TallTreeTest {
         val text = drawn("a", lines, "A end")
         assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().size == 3 })
         assertTrue(largestScroll() > largestLayout)
+    }
+
+    /**
+     * What Compose refuses when a layout reports [height] pixels: its own
+     * `MeasureScope.layout` checks the size, the check a node of this library
+     * would meet in a scrolling column.
+     */
+    private fun refusalOf(height: Int): Throwable? {
+        val scope = object : androidx.compose.ui.layout.MeasureScope {
+            override val density = 1f
+            override val fontScale = 1f
+            override val layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr
+        }
+        return try {
+            scope.layout(1080, height) {}
+            null
+        } catch (e: IllegalStateException) {
+            e
+        }
+    }
+
+    @Test
+    fun theTallestLayoutIsComposesOwnBound() {
+        // The library's bound, checked against Compose: it lays out, one more pixel is refused.
+        assertEquals(null, refusalOf(largestLayout))
+        val refused = refusalOf(largestLayout + 1)
+        assertTrue("one pixel more is refused: $refused", refused?.message?.contains("out of range") == true)
+        assertEquals(largestLayout / 2, tallestInline)
+    }
+
+    /** How many pixels of [node]'s part of the screen are not the theme's surface colour. */
+    private fun paintedIn(node: androidx.compose.ui.semantics.SemanticsNode): Int {
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val bounds = node.boundsInRoot
+        val surface = lightColorScheme().surface
+        var painted = 0
+        val top = bounds.top.toInt().coerceAtLeast(0)
+        val bottom = bounds.bottom.toInt().coerceAtMost(pixels.height)
+        for (y in top until bottom step 2) for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(pixels.width) step 2) {
+            if (pixels[x, y] != surface) painted++
+        }
+        return painted
+    }
+
+    /**
+     * A text too tall to lay out whole, in a lazy list's item: a swipe on it
+     * scrolls it inside itself, TalkBack's scroll takes it to its last
+     * character and back to its first, and past its end a swipe moves the
+     * list. The text is blank between its first and last word, so pixels
+     * painted in it (what this test reads, since what is shown is what it
+     * checks) are one of those two words.
+     */
+    @Test
+    fun aTallTextInALazyListScrollsByTouchAndByTalkBackToItsFirstAndLastCharacter() {
+        val lines = linesFor(0.6)
+        val list = androidx.compose.foundation.lazy.LazyListState()
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        runBlocking { live.show("root = TextContent(\"FIRST" + "\\n".repeat(lines) + "LAST\")") }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(), typography = typography) {
+                Scaffold { padding ->
+                    LazyColumn(Modifier.padding(padding), state = list) {
+                        item { Text("above") }
+                        item { ElementView(live) }
+                        item { Text("below") }
+                    }
+                }
+            }
+        }
+        val text = "FIRST" + "\n".repeat(lines) + "LAST"
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
+        val node = compose.onNode(hasWholeText(text))
+        fun range() = node.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("it scrolls itself: ${range().maxValue()}", range().maxValue() > tallestInline)
+        assertTrue("its first word is painted", paintedIn(node.fetchSemanticsNode()) > 0)
+
+        // Touch: a swipe across the screen, which the text fills, scrolls it inside itself, not the list.
+        val listBefore = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        compose.onRoot().performTouchInput { swipeUp() }
+        compose.mainClock.advanceTimeBy(2_000)
+        assertTrue("a swipe scrolled it: ${range().value()}", range().value() > 0f)
+        assertEquals(listBefore, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+
+        // Halfway, only blank lines are in view: nothing is painted.
+        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, range().maxValue() / 2 - range().value()) }
+        assertEquals(0, paintedIn(node.fetchSemanticsNode()))
+
+        // TalkBack to the end: the last word is painted once the list brings it into view.
+        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, Float.MAX_VALUE) }
+        assertEquals(range().maxValue(), range().value())
+        // Past its end, a swipe moves the list around it.
+        repeat(3) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.mainClock.advanceTimeBy(2_000)
+        }
+        assertTrue("the list moved past the text's end", list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset != listBefore)
+        assertTrue("its last word is painted", paintedIn(node.fetchSemanticsNode()) > 0)
+
+        // And back to the start.
+        compose.onMain { list.scrollToItem(1) }
+        compose.onMain { node.fetchSemanticsNode().config[SemanticsActions.ScrollBy].action?.invoke(0f, -Float.MAX_VALUE) }
+        assertEquals(0f, range().value())
+        assertTrue("its first word is painted again", paintedIn(node.fetchSemanticsNode()) > 0)
     }
 
     @Test

@@ -28,7 +28,10 @@ where Kotlin style allows.
   and follow the app's Material theme, dark mode included. They are not drawn
   to upstream's sizes and colours, unlike the Swift Intelligent UI library.
   This is a difference in pixels, not in meaning, so it is not a conformance
-  difference.
+  difference. The containers (Stack, Card, CardHeader, Callout) are drawn
+  from Material 3's tokens (colour roles, shapes, elevation) rather than
+  Material's `Card` composables, so each nesting level is one layout node
+  and a tree as deep as the core admits fits the main thread's stack (#262).
 - **Behaviour is the shared core's.** What a program means, and every limit
   and rule that governs it, comes from the Rust core through the generated
   binding, so a program behaves the same on Android as on the Mac and as

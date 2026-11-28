@@ -45,8 +45,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The tallest a layout node may be: Compose refuses a size past 2^24 - 1
- * pixels in either direction ("Size(...) is out of range").
+ * The tallest a layout node may be: Compose refuses a measured size past
+ * 2^24 - 1 pixels in either direction ("Size(...) is out of range. Each
+ * dimension must be between 0 and 16777215"). Compose keeps that bound in an
+ * internal constant of its layout code, with no public name, and its public
+ * `Constraints` encoding has a different, smaller maximum (it packs a
+ * dimension into at most 18 bits), so this is written as the same 24-bit
+ * expression; `TallTreeTest` checks it against Compose itself on the device
+ * (this size lays out, one pixel more is refused), so a Compose that changes
+ * the bound fails that test rather than drawing wrongly.
  */
 internal const val largestLayout: Int = (1 shl 24) - 1
 
