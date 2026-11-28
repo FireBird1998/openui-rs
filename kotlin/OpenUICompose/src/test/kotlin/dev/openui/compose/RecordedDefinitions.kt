@@ -91,8 +91,11 @@ internal class TypedDefinition(
     val components: List<DefinedComponent>,
     val groups: List<ComponentGroup>?,
     val root: String?,
+    val functions: List<DefinedFunction> = emptyList(),
+    val actions: List<DefinedAction> = emptyList(),
+    val id: String? = null,
 ) {
-    fun create(root: String? = this.root): Library = createLibrary(components, groups, root)
+    fun create(root: String? = this.root): Library = createLibrary(components, groups, root, functions, actions, id)
 }
 
 private fun JsonObject.onlyKeys(vararg allowed: String) {
@@ -121,19 +124,22 @@ internal fun typedType(json: JsonElement): PropType {
         "number" -> PropType.number.also { type.onlyKeys("kind") }
         "boolean" -> PropType.boolean.also { type.onlyKeys("kind") }
         "any" -> PropType.any.also { type.onlyKeys("kind") }
+        "unknown" -> PropType.unknown.also { type.onlyKeys("kind") }
         "enum" -> { type.onlyKeys("kind", "values"); PropType.words(type.getValue("values").strings()) }
-        "array" -> { type.onlyKeys("kind", "items"); PropType.array(typedType(type.getValue("items"))) }
+        "array" -> {
+            type.onlyKeys("kind", "items", "minItems")
+            val minItems = type["minItems"]?.let { m ->
+                (m as? JsonPrimitive)?.takeUnless { it.isString }?.content?.toIntOrNull() ?: throw Untyped("minItems $m")
+            }
+            PropType.array(typedType(type.getValue("items")), minItems)
+        }
         "union" -> {
             type.onlyKeys("kind", "options")
             PropType.union(type.getValue("options").jsonArray.map(::typedType))
         }
         "object" -> {
             type.onlyKeys("kind", "fields")
-            PropType.objectOf(type.getValue("fields").jsonArray.map { field ->
-                val f = field.jsonObject
-                f.onlyKeys("name", "type", "optional")
-                FieldDefinition(f.getValue("name").string(), typedType(f.getValue("type")), optional = f.flag("optional"))
-            })
+            PropType.objectOf(type.getValue("fields").jsonArray.map(::typedField))
         }
         "record" -> { type.onlyKeys("kind", "values"); PropType.record(typedType(type.getValue("values"))) }
         "nullable" -> { type.onlyKeys("kind", "type"); PropType.nullable(typedType(type.getValue("type"))) }
@@ -147,19 +153,38 @@ internal fun typedType(json: JsonElement): PropType {
     }
 }
 
+/** A field of an inline object, or a parameter of a function or action. */
+private fun typedField(json: JsonElement): FieldDefinition {
+    val f = json.jsonObject
+    f.onlyKeys("name", "type", "optional", "default")
+    return FieldDefinition(f.getValue("name").string(), typedType(f.getValue("type")), optional = f.flag("optional"),
+        default = f["default"])
+}
+
+/** A recorded function or action's name, description and parameters; a function's return type too. */
+private class TypedCall(json: JsonElement, function: Boolean) {
+    private val c = json.jsonObject.also {
+        if (function) it.onlyKeys("name", "description", "params", "returns") else it.onlyKeys("name", "description", "params")
+    }
+    val name = c.getValue("name").string()
+    val description = c.getValue("description").string()
+    val params = c.getValue("params").jsonArray.map(::typedField)
+    val returns = c["returns"]?.let(::typedType)
+}
+
 /** The typed declarations for a recorded definition, or [Untyped] if they can't say it exactly. */
 internal fun typedDefinition(json: JsonElement): TypedDefinition {
     val definition = json.jsonObject
-    definition.onlyKeys("components", "componentGroups", "root")
+    definition.onlyKeys("components", "componentGroups", "functions", "actions", "root", "id")
     val components = definition.getValue("components").jsonArray.map { component ->
         val c = component.jsonObject
         c.onlyKeys("name", "description", "props")
         defineComponent(c.getValue("name").string(), c.getValue("description").string(),
             c.getValue("props").jsonArray.map { prop ->
                 val p = prop.jsonObject
-                p.onlyKeys("name", "type", "optional", "binding")
+                p.onlyKeys("name", "type", "optional", "binding", "default")
                 PropDefinition(p.getValue("name").string(), typedType(p.getValue("type")),
-                    optional = p.flag("optional"), binding = p.flag("binding"))
+                    optional = p.flag("optional"), binding = p.flag("binding"), default = p["default"])
             })
     }
     val groups = definition["componentGroups"]?.let { groups ->
@@ -170,7 +195,17 @@ internal fun typedDefinition(json: JsonElement): TypedDefinition {
             ComponentGroup(g.getValue("name").string(), g.getValue("components").strings(), g["notes"]?.strings())
         }
     }
-    return TypedDefinition(components, groups, definition["root"]?.string())
+    // An empty list declares nothing, and the typed declarations write
+    // none; no recorded definition holds one, and one would be refused here.
+    val functions = definition["functions"]?.let { list ->
+        if (list.jsonArray.isEmpty()) throw Untyped("empty functions")
+        list.jsonArray.map { TypedCall(it, function = true).run { defineFunction(name, description, params, returns) } }
+    }.orEmpty()
+    val actions = definition["actions"]?.let { list ->
+        if (list.jsonArray.isEmpty()) throw Untyped("empty actions")
+        list.jsonArray.map { TypedCall(it, function = false).run { defineAction(name, description, params) } }
+    }.orEmpty()
+    return TypedDefinition(components, groups, definition["root"]?.string(), functions, actions, definition["id"]?.string())
 }
 
 private fun JsonObject.bool(key: String): Boolean? = this[key]?.let {

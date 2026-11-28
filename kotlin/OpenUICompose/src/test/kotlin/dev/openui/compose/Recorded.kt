@@ -14,6 +14,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.util.Collections
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /*
  * The recorded upstream fixtures under conformance/, read the way the Rust
@@ -40,13 +43,24 @@ class Case(val name: String, val json: JsonObject, val schemaPath: String, val s
     val root: String? get() = json["root"].text()
     val stateValues: JsonObject get() = json["stateValues"].obj()
 
-    /** A library from the case's JSON Schema, as the corpus tests load it. */
-    fun library(): Library = Library(ComponentLibrary(File(conformance, schemaPath).readText()), null, emptyList())
+    /**
+     * A library from the case's JSON Schema, as the corpus tests load it,
+     * with the corpus's implementation of each of its functions in Kotlin,
+     * each counting its calls in [counts].
+     */
+    fun library(counts: MutableMap<String, AtomicInteger> = LinkedHashMap()): Library =
+        Library(ComponentLibrary(File(conformance, schemaPath).readText()), null, emptyList(), corpusFunctions(schema, counts))
 
     /** The prompt spec's library object that says which props are bindings, if the schema has one. */
     fun promptSpec(): String? = specPath?.let { load(it).obj()["library"].toString() }
 
-    fun live(): LiveProgram = LiveProgram(library(), root = root, promptSpec = promptSpec())
+    /** A live program on the case's library; its observations carry the functions' call counts, as upstream's do. */
+    fun live(): LiveProgram {
+        val counts = LinkedHashMap<String, AtomicInteger>()
+        return LiveProgram(library(counts), root = root, promptSpec = promptSpec()).also {
+            if ("functions" in schema) callCounts[it] = counts
+        }
+    }
 }
 
 /** Every case of the six corpus manifests the Rust corpus test reads, in order. */
@@ -75,7 +89,6 @@ val divergences: Set<String> by lazy {
  */
 fun leftOut(case: Case): String? = when {
     case.name in divergences -> "a pinned divergence"
-    "functions" in case.schema -> "library functions (a later ticket)"
     "referenceValues" in case.json -> "supplied query results (#81)"
     "queryComplete" in case.json -> "query completion (#81)"
     "fuzzInput" in case.json || "fuzzSchema" in case.json -> "a generated input"
@@ -111,11 +124,23 @@ fun RuntimeIssue.toJson(): JsonObject = buildJsonObject {
     hint?.let { put("hint", it) }
 }
 
-/** What upstream's harness records of a draw: the tree, its errors and the store. */
+/** Each corpus live program with library functions, and how often each function was called since its last observation. */
+private val callCounts: MutableMap<LiveProgram, Map<String, AtomicInteger>> =
+    Collections.synchronizedMap(WeakHashMap())
+
+/**
+ * What upstream's harness records of a draw: the tree, its errors and the
+ * store, and for a library with functions how many times each was called
+ * for it (counted afresh for each observation, as upstream's harness counts
+ * each draw).
+ */
 fun LiveProgram.observation(): JsonObject = buildJsonObject {
     put("root", root?.toJson() ?: JsonNull)
     put("errors", buildJsonArray { errors.forEach { add(it.toJson()) } })
     put("snapshot", state)
+    callCounts[this@observation]?.let { counts ->
+        put("callCounts", JsonObject(counts.mapValues { JsonPrimitive(it.value.getAndSet(0)) }))
+    }
 }
 
 /** JSON text as JavaScript's `JSON.stringify` writes it, which the recorded fingerprints hash. */

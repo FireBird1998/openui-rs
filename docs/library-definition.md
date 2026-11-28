@@ -51,8 +51,12 @@ a defined view to draw children in the same live program.
 `PropType.objectOf`, since `object` is a Kotlin keyword), each component with
 an optional composable that receives the evaluated element. A component
 declared without a composable is drawn by the base component of the same
-name if the library has one, and otherwise as a labelled box. Functions and
-actions can't be declared in Kotlin yet.
+name if the library has one, and otherwise as a labelled box. Beyond
+OpenUINative's declarations, Kotlin says four more of upstream's:
+`PropType.unknown`, `PropType.array(items, minItems)`, a `default` on a
+`PropDefinition` or `FieldDefinition` (null is none, `JsonNull` a default
+of `null`), and `createLibrary(id = ...)`, so every recorded upstream
+definition can be written with the typed API.
 
 ```kotlin
 val badge = defineComponent("Badge", "A short label.", listOf(PropDefinition("label", PropType.string))) { element ->
@@ -67,6 +71,50 @@ live.show("root = Badge(\"Ready\")")
 
 `library.promptSpec` and `library.jsonSchema` are the core's texts, and
 `cloudConfigBlock(library, options, instructions)` is the Cloud config block.
+
+## Define functions and actions in Kotlin
+
+`defineFunction` and `defineAction` have OpenUINative's shape: a name, a
+description and an ordered list of `FieldDefinition` parameters; a function
+may name the type it `returns` and give an implementation. `createLibrary`
+takes them as `functions` and `actions`, after `root`. In the example above,
+this displays “Day 3”.
+
+```kotlin
+val label = defineFunction("Label", "Number a label.", listOf(
+    FieldDefinition("prefix", PropType.string), FieldDefinition("n", PropType.number),
+), returns = PropType.string) { args ->
+    JsonPrimitive("${args["prefix"]?.jsonPrimitive?.content} ${args["n"]?.jsonPrimitive?.content}")
+}
+val copy = defineAction("Copy", "Copy text.", listOf(FieldDefinition("text", PropType.string)))
+val library = createLibrary(listOf(badge), functions = listOf(label), actions = listOf(copy))
+val live = LiveProgram(library)
+live.show("root = Badge(@Label(\"Day\", 3))")
+```
+
+The implementation is Kotlin code and never enters the core: a live program
+registers it with its runtime session, and the core calls it while it
+evaluates, with the checked arguments in one `JsonObject` under their
+declared names. It returns a `JsonElement`, or Kotlin null for JavaScript's
+`undefined`. It runs synchronously on the session's callback thread, never
+the main thread or the caller's, while the live program's call waits on the
+worker dispatcher (ADR 0020); there is no time limit, so one that never
+returns keeps that call and the ones after it waiting (ADR 0009). The
+arguments are read with the library's non-recursive reader and the result
+written with its one JSON writer: a non-finite number becomes `null`, a lone
+surrogate comes back as itself, and a throw, a forged literal, a result past
+the 8 MiB host input limit ("host function result byte limit"), one nested
+past the core's depth limit or of the wrong type gives null and the runtime
+error `@Name threw: …` (or the core's type message), as in OpenUINative. A
+suspending call of the same live program from inside the implementation,
+directly or through another live program's function, is refused at once
+with `Worker` "session already in use", where waiting would never end. A
+declaration without an implementation gives null and takes none of the
+session's 256 registrations; a 257th implementation makes `LiveProgram`
+throw `LimitExceeded` "function registration limit". A name a built-in, a
+component or another declaration already has is refused by `createLibrary`
+with `InvalidJson` and upstream's message. Running a declared action hands
+the app a host event (#261).
 
 ## Define functions and actions in Swift
 

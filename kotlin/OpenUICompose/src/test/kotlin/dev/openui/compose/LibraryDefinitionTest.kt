@@ -39,12 +39,14 @@ class LibraryDefinitionTest {
         val cases = Recorded.golden("library-definitions.json").jsonArray
         assertEquals("the recording's samples changed", 99, cases.size)
         val asked = mutableListOf<String>()
+        val untyped = mutableMapOf<String, String>()
         var refusals = 0
         for (case in cases) {
             val name = case.name()
             val typed = try {
                 typedDefinition(case.jsonObject.getValue("definition"))
-            } catch (_: Untyped) {
+            } catch (why: Untyped) {
+                untyped[name] = why.message.orEmpty()
                 continue
             }
             asked += name
@@ -58,14 +60,16 @@ class LibraryDefinitionTest {
             assertEquals("$name: JSON Schema", Recorded.stringify(case.jsonObject.getValue("schema")), library.jsonSchema)
             assertEquals("$name: prompt spec", Recorded.stringify(case.jsonObject.getValue("spec")), library.promptSpec)
         }
-        // Every recorded definition of components, groups and a root with
-        // the prop types OpenUINative offers. The rest declare functions,
-        // actions, an `id`, a default, `minItems` or an unknown kind, which
-        // the typed declarations don't (and OpenUINative's don't either).
-        assertEquals("cases asked for: $asked", 57, asked.size)
-        assertEquals("refusals asked for", 6, refusals)
+        // The whole record: functions, actions, an `id`, defaults, `minItems`
+        // and `unknown` included (the last four aren't in OpenUINative's typed
+        // declarations; they are upstream's, and Kotlin says them).
+        assertEquals("definitions the typed declarations can't say", emptyMap<String, String>(), untyped)
+        assertEquals("cases asked for", 99, asked.size)
+        assertEquals("refusals asked for", 23, refusals)
         for (name in listOf("scalars", "nested-kinds", "binding", "named-type-collisions", "action-slot",
-            "reference-cycle", "strict-object", "enum-quotes", "root-missing", "root-description-no-proto-component")) {
+            "reference-cycle", "strict-object", "enum-quotes", "root-missing", "root-description-no-proto-component",
+            "default", "array-min", "unknown", "key-order", "empty-groups", "functions-and-actions-with-groups",
+            "function-collides-with-builtin-function", "action-collides-with-action")) {
             assertTrue("$name wasn't asked for", name in asked)
         }
     }

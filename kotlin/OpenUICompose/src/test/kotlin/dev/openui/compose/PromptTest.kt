@@ -24,27 +24,22 @@ class PromptTest {
     private val libraries: Map<String, Library> =
         Recorded.golden("library-definitions.json").jsonArray
             .filter { it.field("error") == null }
-            .mapNotNull { case ->
-                try {
-                    case.name() to typedDefinition(case.jsonObject.getValue("definition")).create()
-                } catch (_: Untyped) {
-                    null
-                }
-            }
-            .toMap()
+            .associate { case -> case.name() to typedDefinition(case.jsonObject.getValue("definition")).create() }
 
     @Test
     fun theFullPromptIsUpstreamsForEveryRecordedTypedLibraryAndOptions() {
-        assertEquals("libraries the typed declarations can say", 51, libraries.size)
+        assertEquals("every recorded library that upstream builds", 76, libraries.size)
         val cases = golden.getValue("prompts").jsonArray
         assertEquals("the recording's prompts changed", 131, cases.size)
         var asked = 0
         val withOptions = mutableSetOf<String>()
+        val leftOut = mutableListOf<String>()
         for (case in cases) {
-            val library = libraries[case.name()] ?: continue
+            val library = libraries.getValue(case.name())
             val options = try {
                 typedOptions(case.field("options"))
-            } catch (_: Untyped) {
+            } catch (why: Untyped) {
+                leftOut += "${case.name()}: ${why.message}"
                 continue
             }
             val want = case.field("prompt")!!.text!!
@@ -52,9 +47,13 @@ class PromptTest {
             asked++
             case.field("options")?.let { withOptions += (it as JsonObject).keys }
         }
-        // All but three: upstream's spread lets `{root, componentGroups}`
-        // through library.prompt, which isn't one of its PromptOptions.
-        assertEquals("prompts asked for", 75, asked)
+        // All but four: upstream's `library.prompt` spreads its options over
+        // the library's spec, so the record passes `{root, componentGroups}`
+        // through it, which are not among upstream's PromptOptions; neither
+        // PromptOptions here nor OpenUINative's can say them.
+        assertEquals("prompts left out, and why", listOf("scalars", "action-slot", "binding",
+            "functions-and-actions-with-groups").map { "$it: key root" }, leftOut)
+        assertEquals("prompts asked for", 127, asked)
         assertEquals("every option was given", setOf("tools", "editMode", "inlineMode", "toolCalls", "bindings",
             "builtinFunctions", "preamble", "examples", "toolExamples", "additionalRules"), withOptions)
     }
@@ -66,7 +65,7 @@ class PromptTest {
         var asked = 0
         var refusals = 0
         for (case in cases) {
-            val library = libraries[case.name()] ?: continue
+            val library = libraries.getValue(case.name())
             // Upstream picks the options Cloud carries from whatever it is
             // given (here tools and editMode too); so does CloudPromptOptions(options).
             val options = CloudPromptOptions(typedOptions(case.field("promptOptions")))
@@ -87,8 +86,8 @@ class PromptTest {
             }
             asked++
         }
-        assertEquals("cloud configs asked for", 60, asked)
-        assertEquals("refusals asked for", 11, refusals)
+        assertEquals("cloud configs asked for: every one recorded", 88, asked)
+        assertEquals("refusals asked for", 13, refusals)
     }
 
     @Test
