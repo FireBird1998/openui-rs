@@ -145,8 +145,7 @@ private enum TextFunctions {
         guard count.isFinite else { throw FunctionError("n is not a finite number") }
         let word = try args.stringArgument("word")
         let noun = abs(count) == 1 ? word : (args["plural"]?.string ?? word + "s")
-        let amount = FormatAmount(count, places: 2, padded: false, compact: false)
-        return .string(amount.sign + amount.text + " " + noun)
+        return .string(upstreamLocaleNumber(count) + " " + noun)
     }
 
     static func pad(_ args: JSONValue) throws -> JSONValue {
@@ -348,6 +347,13 @@ private extension TextFunctions {
         }
         try append("\"", to: &out)
     }
+}
+
+/// A finite number as `toLocaleString("en-US", {maximumFractionDigits: 2})`
+/// writes it, as Plural writes its count.
+func upstreamLocaleNumber(_ value: Double) -> String {
+    let amount = FormatAmount(value, places: 2, padded: false, compact: false)
+    return amount.sign + amount.text
 }
 
 // Bun's en-US Intl rounds the shortest decimal representation of a finite

@@ -3916,6 +3916,36 @@ Run its scale tests individually with `OPENUI_POLAR_CHART_ABSOLUTE_MAX=1` to
 measure 65,536 radar rows and keys with one cell, or 100,000 radial bars from
 an 8,388,606-byte tool result.
 
+### Table drawing (#178)
+
+`TableDataTests` holds Table's model to upstream's lib/Table rule. Its
+expected values are what upstream's own lines (the NUMERIC pattern, the
+column filter, `toLocaleString("en-US", {maximumFractionDigits: 2})` and
+`String()`) gave in Bun for the same inputs. It covers 57 amount strings,
+including JavaScript's `\s` and ASCII-only `\d`. It checks 14 column cases
+for alignment, among them the ignored empty markers in any case and with
+spaces, a space-only cell, booleans, components and lists. It also covers
+number printing (rounding ties, `-0`, 1e21, the infinities), dropped
+non-list rows, extra and missing cells, and `String()` of the other values.
+A table of 2,000 columns and 2,000 empty rows holds only the cells its
+input has.
+
+`TableDrawingTests` mounts real tables in an off-screen window. It reads
+each cell's drawn text (Markdown in a text cell, a formatted number) and
+finds each component at its own path inside its row. It compares header and
+cell edges in right- and left-aligned columns and checks that dropped rows
+leave no gap and extra cells draw nothing. It clicks beside an overflowing
+component cell outside the table, which must not reach it. The suite also
+scrolls a wide table sideways and scrolls a 200-row table's outer viewport,
+so only rows in view are mounted. Once mounted, component rows take their
+component's size. A header in Markdown shows its text as it is. Counting
+tests check that a host component's onAppear runs once per cell and that a
+2,000-row table of components mounts only the dozen in view, before and
+after scrolling. An HtmlView cell must mount one web view and an Image cell
+make one photo request, through `PhotoLoopback`. The clipping test clicks
+empty space beside the table that only the overflowing button covers. None
+of these tests needs a display.
+
 ### Theme and value rules (#159)
 
 `ThemeTests` holds the light and dark themes to

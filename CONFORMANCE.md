@@ -1242,6 +1242,37 @@ produces no layout child. Signed values contribute to the visible total that
 formats shares, and only positive values contribute wedge area. Each
 displayed share is rounded independently to one decimal place.
 
+### Intelligent UI Table drawing (#178)
+
+Table follows upstream's rules for what it draws. Rows that are not lists
+are dropped. A row draws one cell per column, so extra cells are not drawn
+and a short row draws empty cells. Numbers print as
+`toLocaleString("en-US", {maximumFractionDigits: 2})`. Other text goes
+through the inline Markdown that text components share, and headers show
+their text as it is. A column, header included, aligns right when every
+cell that is not empty is a number or matches upstream's amount pattern.
+Cells that are missing, null, `""`, or `n/a`, `—`, `–` or `-` after
+trimming (in any case) are ignored.
+
+The pinned library leaves the table's look to react-components, whose
+table styles were not archived with it. The native table borrows the
+Markdown table's frame, radius, header fill, type and padding. Cells keep
+to one line, as react-components' `white-space: nowrap` does. Tracks
+take an equal share of the width and grow to their widest cell. The
+table scrolls sideways in a clipped native viewport, and rows mount only
+while in view, components included. A component is mounted only in its
+drawn cell and reports its ideal size when its row mounts. Until then its
+row has a text row's height, and its column only its text's width. The
+table settles in the next layout, and a column can widen as a wider
+component scrolls into view. Rows that have never been on screen keep the
+one-line estimate, so the table's height and its scroll bar grow as rows
+mount, and scrolling up into rows not yet seen moves what is below them.
+A windowless render keeps those estimates, so there a component taller
+than one line draws over the next row.
+Browser table layout sizes every row and track up front. A record with `type: "element"` that
+isn't in the core's element shape prints as `[object Object]`, where
+upstream would try to draw it.
+
 ### Intelligent UI function values at the JSON boundary
 
 The Swift host sees U+FFFD for each unpaired UTF-16 surrogate and null for

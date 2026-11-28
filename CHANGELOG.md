@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Swift Intelligent UI draws `Table` (#178). Cells hold text, numbers or
+  components. Number and amount columns align right by upstream's rule,
+  and wide tables scroll sideways. Only the rows in view are mounted.
 - Swift Intelligent UI draws radar polygons and radial bars (#181). Radar
   hover shows the values on a spoke. Radial bars sort by value and rescale
   when the stacked legend hides a category.

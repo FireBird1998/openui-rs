@@ -190,30 +190,41 @@ final class MarkdownTableSizing {
     }
 }
 
-private struct SingleLineCells {
+struct SingleLineCells {
     let available: CGFloat
     let textCase: Text.Case?
     private let font = layoutPlatformFont(size: MarkdownTableContent.body.size, weight: MarkdownTableContent.body.weight)
 
     private var widths: [String: CGFloat] = [:]
 
+    init(available: CGFloat, textCase: Text.Case?) {
+        self.available = available
+        self.textCase = textCase
+    }
+
     mutating func fits(_ text: String) -> Bool {
-        if let known = widths[text] { return known <= available }
+        guard available >= 4, let width = width(text) else { return false }
+        return width <= available
+    }
+
+    /// The body line's width, or nil for text Core Text can't stand in for.
+    mutating func width(_ text: String) -> CGFloat? {
+        if let known = widths[text] { return known }
         // No markup, normalization, forced breaks, or locale casing. Leave
         // room for SwiftUI's pixel rounding before sharing the line height.
-        guard textCase == nil, available >= 4, !text.isEmpty,
+        guard textCase == nil, !text.isEmpty,
               text.first != " ", text.last != " ", !text.contains("  "),
               text.utf8.allSatisfy({ (32...126).contains($0) && $0 != 42
-                  && $0 != 91 && $0 != 95 && $0 != 96 && $0 != 126 }) else { return false }
+                  && $0 != 91 && $0 != 95 && $0 != 96 && $0 != 126 }) else { return nil }
         let line = CTLineCreateWithAttributedString(NSAttributedString(
             string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil).rounded(.up) + 2
         if widths.count < 512, text.utf8.count <= 256 { widths[text] = width }
-        return width <= available
+        return width
     }
 }
 
-@MainActor private struct TableTextContext {
+@MainActor struct TableTextContext {
     struct Key: Hashable {
         let text: String
         let width: CGFloat?

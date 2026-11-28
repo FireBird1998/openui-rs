@@ -22,10 +22,10 @@ extension IntelligentUI {
             .init("size", .words(["sm", "md", "lg", "xl"]), optional: true),
             .init("color", .color, optional: true),
         ]) { element, _ in IconDrawing(element: element) },
-        component("Table", "Each row lists its cells in column order; a cell may be a component. Number columns align right.", [
+        defineComponent(name: "Table", description: "Each row lists its cells in column order; a cell may be a component. Number columns align right.", props: [
             .init("columns", .array(.string)),
             .init("rows", .array(.array(.any))),
-        ]),
+        ]) { element, path in IntelligentTable(element: element, path: path) },
         defineComponent(name: "Chart", description: upstreamChartDescription + IntelligentUIAdditions.chartDescription, props: [
             .init("type", .words(upstreamChartTypes + IntelligentUIAdditions.chartTypes)),
             .init("data", .array(.record(.union([.string, .number])))),
