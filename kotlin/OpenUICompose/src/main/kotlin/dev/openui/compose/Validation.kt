@@ -229,11 +229,9 @@ internal fun jsNumber(value: JsonElement?): Double = when (value) {
         value.content == "false" -> 0.0
         else -> numberOf(value) ?: jsNumber(value.content)
     }
-    is JsonArray -> when (value.size) {
-        0 -> 0.0
-        1 -> jsNumber(jsString(value[0]))
-        else -> Double.NaN
-    }
+    // Number(list) is Number(String(list)): null items join as "", so
+    // Number([null]) is 0 and Number([null, null]) is NaN.
+    is JsonArray -> jsNumber(jsString(value))
     is JsonObject -> Double.NaN
 }
 
