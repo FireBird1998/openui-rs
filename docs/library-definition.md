@@ -99,7 +99,10 @@ declared names. It returns a `JsonElement`, or Kotlin null for JavaScript's
 `undefined`. It runs synchronously on the session's callback thread, never
 the main thread or the caller's, while the live program's call waits on the
 worker dispatcher (ADR 0020); there is no time limit, so one that never
-returns keeps that call and the ones after it waiting (ADR 0009). The
+returns keeps that call and the ones after it waiting (ADR 0009). Each live
+program has its own callback thread, so an implementation shared by two live
+programs may run on two threads at once; a live program holds its
+implementations until it is disposed. The
 arguments are read with the library's non-recursive reader and the result
 written with its one JSON writer: a non-finite number becomes `null`, a lone
 surrogate comes back as itself, and a throw, a forged literal, a result past
@@ -115,6 +118,14 @@ throw `LimitExceeded` "function registration limit". A name a built-in, a
 component or another declaration already has is refused by `createLibrary`
 with `InvalidJson` and upstream's message. Running a declared action hands
 the app a host event (#261).
+
+A lone surrogate anywhere in a Kotlin definition (a component, prop,
+function, action or parameter name, a description, a default) crosses to
+the core escaped, as every other caller value does, and the core accepts it
+and keeps the lone unit, for every kind alike. An implemented function
+whose name holds one can't be registered, since the binding can't send that
+name: `LiveProgram` refuses with `InvalidJson` "expected a declared library
+function name".
 
 ## Define functions and actions in Swift
 

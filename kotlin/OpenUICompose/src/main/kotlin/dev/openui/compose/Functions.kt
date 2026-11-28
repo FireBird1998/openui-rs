@@ -41,7 +41,12 @@ public class DefinedFunction internal constructor(
  * live program's call waits for it on the worker dispatcher. Never the main
  * thread, and never the thread that made the call. There is no time limit:
  * an implementation that never returns keeps that call, and every call
- * after it on the same live program, waiting (ADR 0009).
+ * after it on the same live program, waiting (ADR 0009). Each live program
+ * has its own callback thread, so an implementation shared by several (two
+ * live programs on one library) may run on several threads at once, and
+ * must be safe to. A live program holds its registered implementations
+ * until it is disposed, so an implementation that captures its own live
+ * program keeps it alive until then.
  *
  * **What crosses (the JSON boundary rule).** The arguments arrive as the
  * core's JSON, read without recursion; the value returned crosses back
@@ -134,7 +139,7 @@ internal class FunctionCalls {
     fun register(library: Library, session: RuntimeSession) {
         for (function in library.functions) {
             val implementation = function.implementation ?: continue
-            session.registerFunction(function.name, HostFunction(implementation, this))
+            session.registerFunction(responseText(function.name, streaming = false), HostFunction(implementation, this))
         }
     }
 
@@ -172,10 +177,13 @@ private class HostFunction(
         }
         return try {
             coreJson(result)
-        } catch (error: OpenUIException) {
-            // The core's own words for a result past the host input limit.
+        } catch (error: Throwable) {
+            // Writing reads the caller's value, which can fail in any way
+            // (a list whose get throws, say); the core's own words for a
+            // result past the host input limit.
             throw FunctionException.Thrown(
-                if (error.kind == OpenUIException.Kind.LimitExceeded) "host function result byte limit" else reason(error),
+                if ((error as? OpenUIException)?.kind == OpenUIException.Kind.LimitExceeded) "host function result byte limit"
+                else reason(error),
             )
         }
     }
