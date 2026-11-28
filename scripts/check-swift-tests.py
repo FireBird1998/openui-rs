@@ -50,6 +50,15 @@ GALLERY_FRAME_TESTS = (
 )
 GALLERY_MINIMISE_TESTS = ("theGalleryWindowStillDrawsAfterMinimising()",)
 MINIMISE_TESTS = NATIVE_MINIMISE_TESTS + GALLERY_MINIMISE_TESTS
+# Some test hosts keep a new window of the test process occluded, and WebKit
+# then reports its page hidden and gives it no transient activation, which
+# requestFullscreen needs. The fullscreen test then cancels itself naming
+# which of the two it measured (YouTubePlayerTests.swift). The probe's fourth
+# fact says whether a probe window shows. GitHub's runner shows its windows.
+OCCLUDED_WINDOW_REASON = "the test window is occluded, so WebKit gives its page no transient activation"
+HIDDEN_PAGE_REASON = "WebKit reports the page hidden, so it gives it no transient activation"
+OCCLUSION_SKIP_REASONS = frozenset({OCCLUDED_WINDOW_REASON, HIDDEN_PAGE_REASON})
+OCCLUSION_TESTS = ("closingTheWindowDuringFullscreenReleasesThePlayer()",)
 MENU_TESTS = (
     "pickingFromItsMenuWritesItsBinding()", "pickingInAFormWritesItsField()",
     "aSelectsRulesAreChecked()", "selectingTheAlreadySelectedValueDoesNotApplyItsTransform()",
@@ -139,12 +148,16 @@ PACKAGE_DISPLAY_TESTS = {
                      REDUCED_MOTION_TESTS),
     GALLERY_PACKAGE: (GALLERY_FRAME_TESTS, GALLERY_FRAME_TESTS, GALLERY_MINIMISE_TESTS, ()),
 }
-# Prints three words. The first matches DisplayFrames in
+# The packages whose tests may cancel when the window server keeps a window
+# occluded; only the library's fullscreen test.
+PACKAGE_OCCLUSION_TESTS = {NATIVE_PACKAGE: OCCLUSION_TESTS}
+# Prints four words. The first matches DisplayFrames in
 # OpenUIIntelligentUITests/CollectionWindow.swift: a screen whose main display
 # is asleep, or whose display link gives no tick in 150 ms, has no frames. The
 # second says whether the session's screen is locked, for the log only. The
 # third matches WindowMinimise: whether AppKit minimises a small probe window
-# once the window server shows it.
+# once the window server shows it. The fourth says whether that probe window
+# was shown unoccluded within a second ("shows") or stayed occluded.
 DISPLAY_PROBE = """
 import AppKit
 final class Counter: NSObject { var ticks = 0; @objc func tick(_ link: CADisplayLink) { ticks += 1 } }
@@ -175,6 +188,7 @@ MainActor.assumeIsolated {
     window.orderFrontRegardless()
     let shown = Date(timeIntervalSinceNow: 1)
     while !window.occlusionState.contains(.visible), Date() < shown { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+    let occlusion = window.occlusionState.contains(.visible) ? "shows" : "occluded"
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
     window.miniaturize(nil)
     let deadline = Date(timeIntervalSinceNow: 3)
@@ -182,7 +196,7 @@ MainActor.assumeIsolated {
     let minimise = window.isMiniaturized ? "minimises" : "refuses"
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.close()
-    print(screen, lock, minimise)
+    print(screen, lock, minimise, occlusion)
 }
 """
 # OpenUINative runs one `swift test` per test target, each filtered to its
@@ -378,16 +392,18 @@ def runner_names(tests):
 
 
 def display_facts(when=""):
-    """Run DISPLAY_PROBE: (screen, lock, minimise), reported on one line."""
+    """Run DISPLAY_PROBE: (screen, lock, minimise, occlusion), reported on one line."""
     status, output = run_swift(["swift", "-e", DISPLAY_PROBE], "the macOS display probe", DISPLAY_PROBE_TIMEOUT)
     facts = output.split()
-    if (status or len(facts) != 3 or facts[0] not in {"absent", "asleep", "present"}
-            or facts[1] not in {"locked", "unlocked"} or facts[2] not in {"minimises", "refuses"}):
+    if (status or len(facts) != 4 or facts[0] not in {"absent", "asleep", "present"}
+            or facts[1] not in {"locked", "unlocked"} or facts[2] not in {"minimises", "refuses"}
+            or facts[3] not in {"shows", "occluded"}):
         raise IncompleteRun("could not determine whether a macOS display is available")
-    screen, lock, minimise = facts
-    report(f"Swift test gate: macOS display {screen}{when}; session {lock}; AppKit {minimise} a probe window",
-           sys.stdout)
-    return screen, lock, minimise
+    screen, lock, minimise, occlusion = facts
+    shown = "shows" if occlusion == "shows" else "keeps occluded"
+    report(f"Swift test gate: macOS display {screen}{when}; session {lock}; AppKit {minimise} a probe window; "
+           f"the window server {shown} a probe window", sys.stdout)
+    return screen, lock, minimise, occlusion
 
 
 def expected_skips(package, tests):
@@ -397,13 +413,16 @@ def expected_skips(package, tests):
         return {}, None
     display, frame, minimise_tests, always = lists
     names = runner_names(tests)
-    for name in display + always + minimise_tests:
+    occlusion_tests = PACKAGE_OCCLUSION_TESTS.get(Path(package).resolve(), ())
+    for name in display + always + minimise_tests + occlusion_tests:
         if names[name] != 1:
             raise IncompleteRun(f"expected {name} exactly once in the test inventory, found {names[name]}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return {}, None
-    screen, _, minimise = display_facts()
+    screen, _, minimise, occlusion = display_facts()
     skips = {name: MINIMISE_SKIP_REASON for name in minimise_tests} if minimise == "refuses" else {}
+    if occlusion == "occluded":
+        skips.update({name: OCCLUSION_SKIP_REASONS for name in occlusion_tests})
     if screen == "absent":
         skips.update({name: DISPLAY_SKIP_REASON for name in display})
     if screen == "asleep":
@@ -423,7 +442,7 @@ def frame_skips_after_run(before, names):
     """
     if before is None or not any(names[name] for name in FRAME_TESTS):
         return {}
-    after, _, _ = display_facts(" after the run")
+    after, _, _, _ = display_facts(" after the run")
     if after == before:
         return {}
     if {before, after} != {"present", "asleep"}:
@@ -486,14 +505,15 @@ def test_runs(package, tests):
 # cancelled case, which has no message, from the known issue the trait
 # records first. A cancel whose reason the gate can't read fails it.
 CANCELLED = re.compile(r'Test (.+) was cancelled after [0-9.]+ seconds?: "(.*)"$')
-CANCEL_REASONS = {DISPLAY_SKIP_REASON, ASLEEP_SKIP_REASON}
+CANCEL_REASONS = {DISPLAY_SKIP_REASON, ASLEEP_SKIP_REASON, *OCCLUSION_SKIP_REASONS}
 
 
 def audit(tests, events, required_skips, token_check=None, filtered_out_targets=0, optional_skips=None,
           display=None):
     """Check completed tests, named skips and final summaries from Swift Testing.
 
-    required_skips maps each test that must skip to its skip reason.
+    required_skips maps each test that must skip to its skip reason, or to a
+    frozenset of the reasons it may give.
     optional_skips maps each test that may skip, or finish, to the reason a
     skip must give. A test cancelled as it starts, naming its reason, counts
     as a skip with that reason. display is the display probed before and
@@ -561,8 +581,10 @@ def audit(tests, events, required_skips, token_check=None, filtered_out_targets=
                                  None)
     for name in skipped:
         reason = required_skips.get(name, optional_skips.get(name))
-        if reason is not None and reasons.get(name) != reason:
-            problems.append(f'{name} must skip with reason "{reason}"')
+        allowed = reason if isinstance(reason, frozenset) else {reason}
+        if reason is not None and reasons.get(name) not in allowed:
+            named = " or ".join(f'"{text}"' for text in sorted(allowed))
+            problems.append(f'{name} must skip with reason {named}')
     optional = collections.Counter({name: count for name, count in skipped.items() if name in optional_skips})
     unexpected = skipped - required - optional
     slept = sorted(name for name in unexpected if name in FRAME_TESTS and reasons.get(name) == ASLEEP_SKIP_REASON)
