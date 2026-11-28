@@ -247,7 +247,7 @@ private struct LayoutPanel: View {
         }
         item.photo = child.typeName == "Image"
         item.boxedPhoto = photoBox && item.photo
-        if item.photo || ["Divider", "Card", "HtmlView"].contains(child.typeName) {
+        if item.photo || ["Divider", "Card", "HtmlView", "YouTube"].contains(child.typeName) {
             item.width = .percent(100)
         }
         if child.typeName == "Box" || child.typeName == "Card" {

@@ -783,7 +783,7 @@ and [the plain-data form](docs/library-definition.md).
 | Defaults, unknown values, array minima, refined props and string descriptions | The converter and core reproduce each shape's schema and prompt signature. | [Definition goldens](conformance/golden/library-definitions.json), [react-ui definition](conformance/real-libraries/react-ui.json) |
 | A component declaration carries its renderer | OpenUINative draws the declared SwiftUI view with the evaluated element through `ElementDrawing`. A viewless declaration uses its fallback. | [Binding example](docs/library-definition.md), [ADR 0017](docs/adr/0017-library-definition-lives-where-upstream-puts-it.md) |
 | react-ui column-oriented tables and label/value pie charts | OpenUINative draws both shapes and the bench shapes. 18 of 152 recorded react-ui programs draw throughout their evaluated trees. | [Swift replay](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift), [component coverage](swift/OpenUINative/README.md) |
-| `@openuidev/intelligent-ui-library` 0.0.2: its components, groups, functions and prompt options | The `OpenUIIntelligentUI` Swift target declares the same 52 components, 59 functions and prompt options; `Chart`'s `radar` and `radial` are the only additions. All nine layout components, the nine text components listed below, HtmlView and Chart's bar, line, area and scatter types draw natively. Components awaiting native drawing show named placeholders. `@MixColor`, the 19 list functions and the nine number functions replay their recorded Bun calls through their Swift implementations. The eight date functions replay all their recorded pairs. The ten data functions replay all 287 recorded pairs. | [Upstream's schema, spec, prompt options and prompt](conformance/real-libraries/intelligent-ui.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/WhatTheModelSeesTests.swift), [upstream's function results](conformance/golden/intelligent-ui-functions.json), [Swift replay](swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift) |
+| `@openuidev/intelligent-ui-library` 0.0.2: its components, groups, functions and prompt options | The `OpenUIIntelligentUI` Swift target declares the same 52 components, 59 functions and prompt options; `Chart`'s `radar` and `radial` are the only additions. All nine layout components, the nine text components listed below, HtmlView, YouTube and Chart's bar, line, area and scatter types draw natively. Components awaiting native drawing show named placeholders. `@MixColor`, the 19 list functions and the nine number functions replay their recorded Bun calls through their Swift implementations. The eight date functions replay all their recorded pairs. The ten data functions replay all 287 recorded pairs. | [Upstream's schema, spec, prompt options and prompt](conformance/real-libraries/intelligent-ui.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/WhatTheModelSeesTests.swift), [upstream's function results](conformance/golden/intelligent-ui-functions.json), [Swift replay](swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift) |
 | Intelligent UI Chart (#179) | Bar, line, area and scatter draw natively. Category and series defaults use the first row. Bars group and areas overlap unless stacked. All four draw axes and grid in a 296-point drawing area by default and put the legend below it. With an explicit height the legend fits inside the container. Live updates disable animation. Pie, donut, radar and radial still draw the Chart placeholder. | [Drawing tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDrawingTests.swift), [data tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDataTests.swift), [click tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartInteractionTests.swift) |
 | Intelligent UI Svg (#182) | `Svg` and its nine shapes draw natively with upstream's attribute checks: finite numbers, clamped opacity, the `d`, `points`, `viewBox` and `transform` rules and the Color guard. A refused attribute is ignored, and path data whose last command is cut off draws nothing. A shape outside an `Svg` draws in a 160-point drawing on the 0 to 100 grid. | [Attribute tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/SvgAttributeTests.swift), [drawing tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/SvgDrawingTests.swift) |
 | Intelligent UI pie and donut charts (#180) | Both now draw with Swift Charts, using every row's category and the first series value. Descending slices and legend rows share the six theme colours in order. The stacked legend moves beside the plot at 400 points, always shows shares, and toggles by category. The tooltip shows a value or a share according to `format`. | [Drawing](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDrawingTests.swift), [values](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDataTests.swift), [clicks](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartInteractionTests.swift) |
@@ -1195,6 +1195,56 @@ remains subject to WebKit and the operating system.
 | Model output | Upstream | openui-rs |
 | --- | --- | --- |
 | `HtmlView` with a script that loops forever | In single-process headless Chromium, the host page freezes and the shared process keeps using a core after the tab closes. Multi-process Chromium is unmeasured. | The host and other pages stay responsive. After dismissal, the page's WebContent process keeps running at background priority, using about one available CPU core and 29 MiB of resident memory until the app quits. WebKit exposes no public API to end it sooner. |
+
+### Intelligent UI native YouTube player (#184)
+
+Upstream embeds the video in an iframe in the host page, with
+`sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"`
+and `referrerpolicy="strict-origin-when-cross-origin"`. Native YouTube does
+not reuse HtmlView. HtmlView runs the model's own HTML under a content
+policy that forbids every frame and navigation, and loosening it for one
+fixed address would widen what model HTML can do.
+
+Instead the player is a separate WebKit view whose top frame is
+`https://www.youtube-nocookie.com/embed/<id>`, built from the id alone. It
+admits that address and nothing else: no other navigation, redirect or
+frame. Each player has its own private data store, sends no referrer (the
+app's view has no origin to send) and injects no script. A link the person
+opens in a new window, such as "Watch on YouTube", opens in the default
+browser only for YouTube's own https hosts (youtube.com, its subdomains and
+youtu.be) and only after a real click in the player. The player loads once
+it is in view and its statement has finished streaming. Closing its window
+stops the video.
+
+Differences from upstream:
+
+- The player waits for a finished statement before loading; upstream loads
+  each id as it streams.
+- A new window is handed to the browser only for YouTube's https hosts and
+  only during a real click, which is stricter than upstream's `allow-popups`.
+- The player cannot navigate its own top frame; upstream's sandbox lets the
+  iframe navigate itself.
+- No Referer is sent.
+
+Details of the hand-off and the page's limits:
+
+- A new window counts as clicked only after a real mouse-down in the player
+  within the last second, and one click hands off at most one link. A
+  keyboard or VoiceOver activation of a new-window link has no mouse-down,
+  so it does not hand off.
+- The player's context menu is empty, so it offers no "Open Link in New
+  Window" or "Download Linked File".
+- `alert`, `confirm`, `prompt` and file pickers are answered at once without
+  a sheet: `confirm` gives false, `prompt` gives null, a picker picks nothing.
+- Every sign-in challenge other than server trust is cancelled, so no sheet
+  asks for credentials.
+- If the page's WebContent process ends, the player reopens it once, and
+  only while its window shows.
+- "No Referer" is about the top-level load of the embed page. Requests that
+  page makes itself use WebKit's default referrer policy.
+
+No automated test plays a real video; the tests use a loopback stand-in for
+youtube-nocookie.com.
 
 ### Intelligent UI Cartesian chart drawing (#179)
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Swift Intelligent UI draws `YouTube` (#184). It takes the video id from
+  an id or URL with upstream's pattern and plays
+  `https://www.youtube-nocookie.com/embed/<id>`, full width at 16:9 on black
+  with the large radius; an input with no id draws nothing. The player is
+  its own WebKit view, separate from `HtmlView`, whose policy is unchanged.
+  It loads only that address, once it comes into view and its statement has
+  finished streaming, with a fresh private data store and no referrer. It
+  refuses every other navigation, redirect, frame and download, cancels
+  every sign-in challenge, answers JavaScript dialogs and file pickers
+  without showing them, and shows no context menu. A link the person
+  clicks into a new window, such as "Watch on YouTube", opens in the
+  default browser only for YouTube's own https hosts and only after a
+  real click. Closing the window stops the video; showing it again loads
+  the video afresh.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse
