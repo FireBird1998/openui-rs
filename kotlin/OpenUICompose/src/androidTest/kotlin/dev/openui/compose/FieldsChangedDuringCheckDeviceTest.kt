@@ -15,9 +15,10 @@ import org.junit.runner.RunWith
 
 /**
  * The confirm's case on ART with a real hostile pattern: a field emptied
- * while another field's slow match runs is checked again, so the click
- * gives its error and sends nothing. `^(?:(a+)+$|.*!)` on 30 a's and "!"
- * backtracks for about 20 s on ART before `.*!` matches. The caps only keep
+ * (by `setField`, and by `enter` as a person would) while another field's
+ * slow match runs is checked again, so the click gives its error and sends
+ * nothing. `^(?:(a+)+$|.*!)` on 28 a's and "!" backtracks for seconds on
+ * ART before `.*!` matches. The caps only keep
  * a broken build from hanging the suite; nothing is timed.
  */
 @RunWith(AndroidJUnit4::class)
@@ -29,13 +30,17 @@ class FieldsChangedDuringCheckDeviceTest {
             frames.any { it.className.startsWith("java.util.regex.") || it.className.contains("icu", ignoreCase = true) }
     }
 
-    @Test
-    fun aFieldEmptiedDuringAHostileMatchIsCheckedAgainAndNothingIsSent() {
+    /**
+     * Clicks Go on Main, waits until the form-check thread is inside a real
+     * match, then runs [edit] on Main; the click must give the emptied
+     * field's error and send nothing.
+     */
+    private fun raceDuringAHostileMatch(edit: suspend (LiveProgram) -> Unit) {
         val events = mutableListOf<HostEvent>()
         val live = LiveProgram(Library(dev.openui.compose.ffi.ComponentLibrary(schema), null, emptyList()), onHostEvent = { events += it })
         try {
             runBlocking(Dispatchers.Main) {
-                live.show("root = Form(\"f\", [Input(\"name\", \"Ada\", {required: true}), Input(\"code\", \"${"a".repeat(30)}!\", {pattern: \"^(?:(a+)+\$|.*!)\"})], Buttons([Button(\"Go\", @ToAssistant(\"go\"))]))")
+                live.show("root = Form(\"f\", [Input(\"name\", \"Ada\", {required: true}), Input(\"code\", \"${"a".repeat(28)}!\", {pattern: \"^(?:(a+)+\$|.*!)\"})], Buttons([Button(\"Go\", @ToAssistant(\"go\"))]))")
             }
             val button = ((live.root!!.prop("buttons") as PropValue.ElementValue).element.prop("buttons") as PropValue.ListValue).items[0]
                 .let { (it as PropValue.ElementValue).element }
@@ -45,12 +50,22 @@ class FieldsChangedDuringCheckDeviceTest {
                 if (++polls > 1200) fail("the match never started")
                 Thread.sleep(50)
             }
-            runBlocking(Dispatchers.Main) { live.setField("f", "name", JsonPrimitive("")) }
+            runBlocking(Dispatchers.Main) { edit(live) }
             val outcome = runBlocking { withTimeout(300_000) { click.await() } }
             assertEquals(mapOf("name" to "This field is required"), outcome.fieldErrors)
             assertTrue("nothing was sent", events.isEmpty())
         } finally {
             live.dispose()
         }
+    }
+
+    @Test
+    fun aFieldSetEmptyDuringAHostileMatchIsCheckedAgainAndNothingIsSent() =
+        raceDuringAHostileMatch { it.setField("f", "name", JsonPrimitive("")) }
+
+    @Test
+    fun aFieldEnteredEmptyDuringAHostileMatchIsCheckedAgainAndNothingIsSent() = raceDuringAHostileMatch { live ->
+        val name = (live.root!!.prop("fields") as PropValue.ListValue).items[0].let { (it as PropValue.ElementValue).element }
+        live.enter(JsonPrimitive(""), name, form = "f")
     }
 }
