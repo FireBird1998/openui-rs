@@ -89,4 +89,33 @@ class AppNamesTest {
             live.dispose()
         }
     }
+
+    /**
+     * The prompt spec text is not a name: a lone surrogate in it becomes
+     * U+FFFD, as the Swift library (whose strings can't hold one) and the
+     * WebAssembly package (wasm-bindgen's string lowering) receive it. A
+     * spec naming the binding prop `va\uD800lue` marks the prop that really
+     * is `va\uFFFDlue`.
+     */
+    @Test
+    fun aLoneSurrogateInThePromptSpecTextBecomesUFFFD() = runBlocking {
+        val spec = "{\"components\": {\"Input\": {\"signature\": \"Input(va\uD800lue?: \$binding<any>)\"}}}"
+        val live = LiveProgram(library("va\uFFFDlue"), promptSpec = spec)
+        try {
+            live.show("\$v = 1\nroot = Input(\$v)")
+            val prop = live.root!!.props.single()
+            assertEquals("va\uFFFDlue", prop.name)
+            assertTrue("marked as a binding through U+FFFD", prop.value is PropValue.Binding)
+        } finally {
+            live.dispose()
+        }
+        // The same spec with the prop's real name marks nothing that isn't there.
+        val plain = LiveProgram(library("value"), promptSpec = spec)
+        try {
+            plain.show("\$v = 1\nroot = Input(\$v)")
+            assertTrue("no prop of that name: not a binding", plain.root!!.props.single().value !is PropValue.Binding)
+        } finally {
+            plain.dispose()
+        }
+    }
 }

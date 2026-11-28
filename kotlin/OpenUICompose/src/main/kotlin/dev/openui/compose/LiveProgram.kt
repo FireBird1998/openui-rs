@@ -13,6 +13,10 @@ import dev.openui.compose.ffi.StreamSession
 import dev.openui.compose.ffi.parse
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -111,6 +115,11 @@ public class LiveProgram internal constructor(
      * do. It is called on the dispatcher of the call that produced the
      * events ([run], [click], [resume]; the main dispatcher in an app), after
      * what the call changed is shown, and before that call returns.
+     *
+     * A blocking call into this live program from the handler
+     * (`runBlocking { live.set(…) }`) waits forever, since the call that is
+     * handing the events over holds the call lock; a suspending call launched
+     * from there works.
      */
     public var onHostEvent: (HostEvent) -> Unit = onHostEvent
 
@@ -488,7 +497,7 @@ public class LiveProgram internal constructor(
      * Refused while the response [isBlocked], as upstream's buttons are
      * disabled then; a prop holding something that isn't an action is
      * refused with [OpenUIException.Kind.InvalidHandle]. A [message] is sent
-     * as given, every UTF-16 unit of it.
+     * as given, every UTF-16 unit of it. It checks no form; [click] does.
      */
     public suspend fun run(prop: String, element: Element, message: String, form: String? = null): ActionResult = call { current ->
         refuseWhileBlocked(current)
@@ -511,19 +520,101 @@ public class LiveProgram internal constructor(
      * The fields checked are the form's Input, TextArea, Select, RadioGroup,
      * CheckBoxGroup, Slider, DatePicker, Chips and OptionCards with rules,
      * each read as its control shows it; a nested form's fields are its own.
-     * Every Tabs item's fields are checked, where upstream checks only the
-     * tab on screen.
+     * Of a Tabs, only the fields of the tab the drawing recorded as on screen
+     * are checked, as upstream checks only what is mounted; with none
+     * recorded, every tab's.
+     *
+     * The fields are read in the click's turn; their rules are checked after
+     * it, on the worker dispatcher and outside the call lock, so other calls
+     * go on meanwhile; the action then runs in a second turn, on what is drawn
+     * then (a click from a draw that has gone is refused as stale). **A
+     * `pattern` rule is written by the model, and a pattern such as
+     * `^(a+)+$` can keep one click busy without end** (catastrophic
+     * backtracking, as in JavaScript; no limit is set, #253): the click
+     * occupies a worker thread until its coroutine is cancelled or this live
+     * program is disposed, which ends the match where the platform's matcher
+     * lets it (on the JVM; ART's matcher can't be ended from outside, so
+     * there the match runs to its end and only then is the click ended, and
+     * hung clicks can occupy every thread of `Dispatchers.Default`).
+     * A cancelled click ends with its cancellation, a disposed one with
+     * [OpenUIException.Kind.Disposed], never with a validation answer.
      */
-    public suspend fun click(button: Element, form: String? = null): ActionResult = call { current ->
-        refuseWhileBlocked(current)
-        val drawn = currentElement(current, button, form) ?: throw stale()
-        val label = textOf(drawn.prop("label")) ?: if (drawn.partial) "" else
-            throw OpenUIException(OpenUIException.Kind.InvalidArgument, "${drawn.typeName} has no label to send")
-        if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
-            val errors = fieldErrors(current, drawn, form?.let { readName(it, "the form name") })
-            if (errors.isNotEmpty()) return@call Turn(null, ActionResult(fieldErrors = errors))
+    public suspend fun click(button: Element, form: String? = null): ActionResult {
+        val fields = call { current ->
+            refuseWhileBlocked(current)
+            val drawn = currentElement(current, button, form) ?: throw stale()
+            label(drawn)
+            val checked = if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
+                fieldsToCheck(current, drawn, form?.let { readName(it, "the form name") })
+            } else {
+                emptyList()
+            }
+            Turn(null, checked)
         }
-        ran(current, drawn, "action", label, form)
+        if (fields.isNotEmpty()) {
+            val errors = withContext(work) { checked(fields) }
+            if (errors.isNotEmpty()) return ActionResult(fieldErrors = errors)
+        }
+        return call { current ->
+            refuseWhileBlocked(current)
+            val drawn = currentElement(current, button, form) ?: throw stale()
+            ran(current, drawn, "action", label(drawn), form)
+        }
+    }
+
+    /** A Button's label as the message it sends; refused when it isn't text. */
+    private fun label(drawn: Element): String = textOf(drawn.prop("label")) ?: if (drawn.partial) "" else
+        throw OpenUIException(OpenUIException.Kind.InvalidArgument, "${drawn.typeName} has no label to send")
+
+    /**
+     * Which tab of each Tabs the drawing shows, by the path of the Tabs'
+     * `items` (`/fields/0/items`), as OpenUINative's form keeps
+     * `selectedTabs`: a form's check walks only the recorded tab's content,
+     * and every tab's when none is recorded. The index counts the TabItems,
+     * nulls left out. The drawing records it with [selectTab].
+     */
+    internal val selectedTabs: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap()
+
+    /** Records that the Tabs drawn from [tabs] shows tab [index]; null when it is no longer drawn. */
+    internal fun selectTab(tabs: Element, index: Int?) {
+        val path = tabs.path ?: return
+        val items = if (path == "/") "/items" else "$path/items"
+        if (index == null) selectedTabs.remove(items) else selectedTabs[items] = index
+    }
+
+    /** A field to check: its name, what it holds and its rules. */
+    private class FieldCheck(val name: String, val value: JsonElement?, val rules: PropValue?)
+
+    /**
+     * [fields]' errors, by name, in order, on the worker and outside the call
+     * lock. A pattern's match asks at every character whether the click was
+     * cancelled or this live program disposed, and ends there.
+     */
+    private suspend fun checked(fields: List<FieldCheck>): Map<String, String> {
+        val job = currentCoroutineContext()[Job]
+        val stop = Interrupt { if (lifetime.isEnded || job?.isActive == false) throw MatchStopped() }
+        val errors = LinkedHashMap<String, String>()
+        try {
+            for (field in fields) {
+                // Also between fields, so a click whose turn on the worker came
+                // after it was cancelled or disposed checks nothing.
+                stop.check()
+                validationError(field.value, field.rules, stop)?.let { errors[field.name] = it }
+            }
+            // And after the last: on ART a match can't be ended from outside, so
+            // a click cancelled or disposed during it ends here, not with an answer.
+            stop.check()
+        } catch (_: MatchStopped) {
+            if (lifetime.isEnded) throw disposed()
+            currentCoroutineContext().ensureActive()
+            throw CancellationException("the click was cancelled")
+        }
+        return errors
+    }
+
+    /** Thrown inside a pattern match to end it. */
+    private class MatchStopped : RuntimeException() {
+        override fun fillInStackTrace(): Throwable = this
     }
 
     /**
@@ -589,12 +680,12 @@ public class LiveProgram internal constructor(
     }
 
     /**
-     * The fields of the form [drawn] sits in that break their rules, by
-     * name, in the order they are found; empty outside a form. A later field
+     * The fields with rules of the form [drawn] sits in, with what each
+     * holds, in the order they are found; empty outside a form. A later field
      * of the same name replaces an earlier one, as upstream's registry does.
      */
-    private fun fieldErrors(current: Display, drawn: Element, formName: String?): Map<String, String> {
-        val steps = drawn.origin?.steps ?: return emptyMap()
+    private fun fieldsToCheck(current: Display, drawn: Element, formName: String?): List<FieldCheck> {
+        val steps = drawn.origin?.steps ?: return emptyList()
         var form: Element? = null
         for (end in steps.size - 1 downTo 0) {
             val candidate = (find(current.root, steps.subList(0, end))?.value as? PropValue.ElementValue)?.element
@@ -603,7 +694,7 @@ public class LiveProgram internal constructor(
                 break
             }
         }
-        if (form == null) return emptyMap()
+        if (form == null) return emptyList()
         val fields = LinkedHashMap<String, Element>()
         // Depth first, in prop order, without recursion: a stack of what is left, last first.
         val pending = ArrayList<PropValue>()
@@ -613,6 +704,20 @@ public class LiveProgram internal constructor(
                 is PropValue.ElementValue -> {
                     val element = value.element
                     if (element.typeName == "Form") continue
+                    if (element.typeName == "Tabs") {
+                        val selected = element.path?.let { selectedTabs[if (it == "/") "/items" else "$it/items"] }
+                        if (selected != null) {
+                            // OpenUINative's `props.elements("items", of: "TabItem")`: nulls
+                            // left out, and no tabs when any item is something else.
+                            val items = (element.prop("items") as? PropValue.ListValue)?.items.orEmpty()
+                                .filterNot { (it as? PropValue.Scalar)?.json == JsonNull }
+                                .map { (it as? PropValue.ElementValue)?.element?.takeIf { e -> e.typeName == "TabItem" } }
+                            val tabs = if (items.any { it == null }) emptyList() else items.filterNotNull()
+                            tabs.getOrNull(selected)?.prop("content")?.takeUnless { (it as? PropValue.Scalar)?.json == JsonNull }
+                                ?.let { pending.add(it) }
+                            continue
+                        }
+                    }
                     if (element.typeName in fieldTypes && rulesOf(element.prop("rules")).isNotEmpty()) {
                         textOf(element.prop("name"))?.let { name ->
                             fields.remove(name)
@@ -626,14 +731,11 @@ public class LiveProgram internal constructor(
                 else -> {}
             }
         }
-        val errors = LinkedHashMap<String, String>()
-        for ((name, element) in fields) {
+        return fields.map { (name, element) ->
             // Input and Select show an empty control for a list or record value prop.
             val composite = element.typeName != "Input" && element.typeName != "Select"
-            val held = heldValue(current, element, readName(name, "the field name"), formName, composite)
-            validationError(held, element.prop("rules"))?.let { errors[name] = it }
+            FieldCheck(name, heldValue(current, element, readName(name, "the field name"), formName, composite), element.prop("rules"))
         }
-        return errors
     }
 
     /**
@@ -825,7 +927,10 @@ public class LiveProgram internal constructor(
      * does when it leaves, so disposing never waits for the core.
      */
     private class Lifetime {
-        private var ended = false
+        @Volatile private var ended = false
+
+        /** Disposed; read without the lock, by a pattern match asking whether to stop. */
+        val isEnded: Boolean get() = ended
         private var busy = false
 
         /** A call starts; false once disposed. */
