@@ -1,7 +1,6 @@
 package dev.openui.compose
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -37,14 +36,18 @@ public fun ElementView(live: LiveProgram, modifier: Modifier = Modifier) {
 @Composable
 private fun LiveTree(live: LiveProgram, modifier: Modifier) {
     val root = live.root
-    if (!live.sizeLimited && !live.depthLimited) {
-        root?.let { ElementView(it, modifier) }
-        return
-    }
-    Column(modifier) {
-        if (live.sizeLimited) LimitNotice("Cut at the size limit")
-        if (live.depthLimited) LimitNotice("Cut at the depth limit")
-        root?.let { ElementView(it) }
+    val notices = listOfNotNull(
+        "Cut at the size limit".takeIf { live.sizeLimited },
+        "Cut at the depth limit".takeIf { live.depthLimited },
+    )
+    // One column as upstream's page is: the root as wide as it is, and a
+    // tree too tall to be laid out whole scrolls itself (FlexBox).
+    FlexBox(
+        count = notices.size + if (root != null) 1 else 0,
+        spec = FlexSpec(row = false, gap = 0.dp, align = "stretch", justify = "start", wrap = false),
+        modifier = modifier,
+    ) { index ->
+        if (index < notices.size) LimitNotice(notices[index]) else root?.let { ElementView(it) }
     }
 }
 
@@ -134,10 +137,10 @@ public fun ElementView(element: Element, modifier: Modifier = Modifier) {
     val base = baseComponent(element)
     if (base != null) {
         val wrapper = drawing.wrapper
-        if (wrapper == null) {
-            base(modifier)
-        } else {
-            Box(modifier) { wrapper(element) { base(Modifier) } }
+        when {
+            wrapper == null -> base(modifier)
+            modifier == Modifier -> wrapper(element) { base(Modifier) }
+            else -> Box(modifier) { wrapper(element) { base(Modifier) } }
         }
         return
     }
@@ -148,10 +151,18 @@ public fun ElementView(element: Element, modifier: Modifier = Modifier) {
     }
 }
 
-/** [content] in the app's wrapper, if any, laid out as one node so [modifier] applies to all of it. */
+/**
+ * [content] in the app's wrapper, if any. With a [modifier], laid out as one
+ * node so it applies to all of it; with none, no node is added, since every
+ * node a level adds costs main-thread stack in a deep tree (FlexBox).
+ */
 @Composable
 private fun Wrapped(drawing: ElementDrawing, element: Element, modifier: Modifier, content: @Composable () -> Unit) {
     val wrapper = drawing.wrapper
+    if (modifier == Modifier) {
+        if (wrapper == null) content() else wrapper(element, content)
+        return
+    }
     Box(modifier) {
         if (wrapper == null) content() else wrapper(element, content)
     }
