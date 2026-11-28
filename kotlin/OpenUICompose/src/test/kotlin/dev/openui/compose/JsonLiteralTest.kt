@@ -90,11 +90,12 @@ class JsonLiteralTest {
     fun validNumbersAreWrittenAsTheyAre() {
         // Odd-looking but valid JSON numbers, from parsed text, from a
         // Number, and from a number's text: each must reach the core as written.
-        for (text in listOf("0", "-0", "1.50", "1e21", "1E-7", "-12.5e+300", "12345678901234567890123", "0.000")) {
+        for (text in listOf("0", "-0", "1.50", "1e21", "1E-7", "-12.5e+300", "12345678901234567890123", "0.000",
+            "0e0", "-0.0e-0", "-1e-999999")) {
             val parsed = prompt(JsonObject(mapOf("maximum" to Json.parseToJsonElement(text))))
             assertEquals(text, parsed, prompt(JsonObject(mapOf("maximum" to JsonPrimitive(Sneaky(text))))))
         }
-        for (bad in listOf("01", "1.", ".5", "+1", "1e", "1e+", "-", "", "0x10", "1 ", "truey", "nul")) {
+        for (bad in listOf("01", "00", "1.", "1.e1", ".5", "+1", "1e", "1e+", "-", "", "0x10", "1 ", "truey", "nul")) {
             assertEquals(bad, OpenUIException.Kind.Decode,
                 refused { prompt(JsonObject(mapOf("maximum" to JsonPrimitive(Sneaky(bad))))) }.kind)
         }

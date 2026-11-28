@@ -44,8 +44,8 @@ class WideTextTest {
 
     private fun tool(schema: JsonElement) = PromptOptions(tools = listOf(PromptTool.Spec(ToolSpec("lookup", inputSchema = schema))))
 
-    /** [call] is refused at the host input limit, allocating less than [ceiling]. */
-    private fun refusedAtTheLimitCheaply(call: () -> Unit) {
+    /** [call] is refused at the host input limit, allocating less than [limit] ([ceiling] unless a case sets its own). */
+    private fun refusedAtTheLimitCheaply(limit: Long = ceiling, call: () -> Unit) {
         var error: OpenUIException? = null
         val allocated = allocatedDuring {
             try {
@@ -58,7 +58,7 @@ class WideTextTest {
         assertEquals(OpenUIException.Kind.LimitExceeded, refusal.kind)
         assertEquals("host input byte limit", refusal.message)
         println("allocated $allocated bytes")
-        assertTrue("allocated $allocated bytes, over $ceiling", allocated < ceiling)
+        assertTrue("allocated $allocated bytes, over $limit", allocated < limit)
     }
 
     @Test
@@ -104,6 +104,23 @@ class WideTextTest {
         assertTrue(6L * controls.length > maxJsonBytes)
         refusedAtTheLimitCheaply { systemPrompt(library, PromptOptions(preamble = controls)) }
         refusedAtTheLimitCheaply { createLibrary(listOf(defineComponent("A", controls, emptyList()))) }
+    }
+
+    @Test
+    fun astralTextPastTheLimitIsRefusedWithoutWritingItAll() {
+        // 3,000,000 astral characters (surrogate pairs), each four bytes in
+        // UTF-8: 12 MB of text, past the limit two thirds of the way in.
+        val astral = "😀".repeat(3_000_000)
+        assertTrue(4L * 3_000_000 > maxJsonBytes)
+        // Its own ceiling, tighter than [ceiling]: writing the whole text and
+        // refusing it after (12 MB of UTF-8, 6,000,000 UTF-16 units grown by
+        // doubling) could stay under eight times the limit. Stopping at the
+        // limit measured 18,876,704 and 18,877,256 bytes for the two calls,
+        // the same with the JIT and under -Xint (#259); 24 MiB leaves about
+        // 6 MB over that.
+        val astralCeiling = 24L * 1024 * 1024
+        refusedAtTheLimitCheaply(astralCeiling) { systemPrompt(library, PromptOptions(preamble = astral)) }
+        refusedAtTheLimitCheaply(astralCeiling) { createLibrary(listOf(defineComponent("A", astral, emptyList()))) }
     }
 
     @Test

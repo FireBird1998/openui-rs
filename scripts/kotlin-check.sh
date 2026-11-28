@@ -11,7 +11,8 @@
 #      starting libraries not added yet (Coil, Vico); and, after the release
 #      build, that no test-only library's classes are in the .aar;
 #   4. the JVM tests, on the core built for this machine;
-#   5. the release build of the library;
+#   5. the release build of the library, and that none of the library's
+#      own classes, debug or release, calls Intrinsics.compare (below);
 #   6. with --device or --serial (or ANDROID_SERIAL set), the instrumented
 #      tests on that emulator or phone. Without one they are skipped, and
 #      the script says so in its last lines: it never picks a device itself.
@@ -99,6 +100,33 @@ echo "Running Gradle: ${tasks[*]}"
 # --continue: a failing task (a licence, say) doesn't stop the others, so
 # one run reports every failure; the script still fails.
 "$gradle" --no-daemon --continue -p kotlin -Popenui.bindingDir="$binding" -Popenui.hostLibDir="$host_dir" "${tasks[@]}"
+
+echo "Checking the library's classes for Intrinsics.compare"
+# Kotlin compiles a `<` or `>` on two Chars to Intrinsics.compare and a
+# branch on its result. HotSpot 21's C2 compiler once ran the wrong branch of
+# such a compare in the JSON writer (TESTING.md, "The Kotlin library"), so
+# none of the library's own classes may hold one: compare `.code` instead.
+# The generated binding (dev/openui/compose/ffi) is not checked.
+javap="${JAVA_HOME:+$JAVA_HOME/bin/}javap"
+classes="kotlin/OpenUICompose/build/intermediates/built_in_kotlinc"
+compare_found=false
+for dir in "$classes/debug/compileDebugKotlin/classes" "$classes/release/compileReleaseKotlin/classes"; do
+  [[ -d "$dir/dev/openui/compose" ]] || { echo "kotlin-check.sh: no compiled classes in $dir" >&2; exit 1; }
+  hits="$(find "$dir/dev/openui/compose" -name '*.class' -not -path '*/compose/ffi/*' -print0 \
+    | xargs -0 "$javap" -c -p \
+    | awk '/^[^ ].* (class|interface) / { for (i = 1; i <= NF; i++) if ($i == "class" || $i == "interface") { cls = $(i + 1); break } }
+           /^  [^ ].*\(.*\).*;$/ || /^  static \{\};$/ { method = $0; sub(/^  /, "", method) }
+           /kotlin\/jvm\/internal\/Intrinsics\.compare/ { print cls ": " method }' | sort -u)"
+  if [[ -n "$hits" ]]; then
+    compare_found=true
+    echo "!!! Intrinsics.compare in $dir:" >&2
+    echo "$hits" | sed 's/^/!!!   /' >&2
+  fi
+done
+if $compare_found; then
+  echo "kotlin-check.sh: the library compares Chars with Intrinsics.compare; compare their .code instead" >&2
+  exit 1
+fi
 
 if $device; then
   echo "Kotlin check passed, with the instrumented tests on $("${adb[@]}" shell getprop ro.product.model | tr -d '\r') ($abi)"

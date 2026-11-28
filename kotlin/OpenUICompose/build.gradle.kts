@@ -34,6 +34,10 @@ android {
             kotlin.directories.add("$bindingDir/kotlin")
             jniLibs.directories.add("$bindingDir/jniLibs")
         }
+        // Checks both test kinds run, on the JVM and on a device
+        // (WarmWriterChecks): one source, so they can't drift apart.
+        named("test") { kotlin.directories.add("src/sharedTest/kotlin") }
+        named("androidTest") { kotlin.directories.add("src/sharedTest/kotlin") }
     }
 
     testOptions {

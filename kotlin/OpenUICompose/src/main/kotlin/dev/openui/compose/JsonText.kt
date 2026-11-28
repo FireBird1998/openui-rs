@@ -118,34 +118,62 @@ private class CountedText {
         text.append(piece)
     }
 
-    /** A string as kotlinx writes it: `"`, `\` and the C0 controls escaped, the rest as it is. */
+    /**
+     * A string as kotlinx writes it: `"`, `\` and the C0 controls escaped, the
+     * rest as it is. Each unit's code is read once, as an Int, and the C0
+     * controls are one range check: an index into the escape tables is only
+     * ever computed inside it, and masked, so whatever a compiler does with
+     * the branches no index can come from a code at or above 0x20.
+     */
     fun quoted(value: String) {
         ascii("\"")
+        val n = value.length
         var i = 0
-        while (i < value.length) {
-            val c = value[i]
+        while (i < n) {
+            val code = value[i].code
+            // Every branch ends with an append, never with a change to `i`:
+            // Kotlin takes a branch's last statement as its value, and an
+            // `i++` or `i += 1` there is boxed (Integer.valueOf) on every
+            // surrogate pair, even when the chain's value is unused.
             when {
-                c == '"' -> ascii("\\\"")
-                c == '\\' -> ascii("\\\\")
-                c == '\t' -> ascii("\\t")
-                c == '\b' -> ascii("\\b")
-                c == '\n' -> ascii("\\n")
-                c == '\r' -> ascii("\\r")
-                c == '\u000C' -> ascii("\\f")
-                c < ' ' -> {
-                    count(6)
-                    text.append("\\u00").append(HEX[c.code shr 4]).append(HEX[c.code and 15])
+                code < 0x20 -> {
+                    val short = SHORT_ESCAPES[code and 0x1F]
+                    if (short != '.') {
+                        count(2)
+                        text.append('\\').append(short)
+                    } else {
+                        count(6)
+                        text.append("\\u00").append(HEX[(code ushr 4) and 0xF]).append(HEX[code and 0xF])
+                    }
                 }
-                c.code < 0x80 -> { count(1); text.append(c) }
-                c.code < 0x800 -> { count(2); text.append(c) }
-                c.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate() -> {
+                code == 0x22 -> {
+                    count(2)
+                    text.append("\\\"")
+                }
+                code == 0x5C -> {
+                    count(2)
+                    text.append("\\\\")
+                }
+                code < 0x80 -> {
+                    count(1)
+                    text.append(value[i])
+                }
+                code < 0x800 -> {
+                    count(2)
+                    text.append(value[i])
+                }
+                code in 0xD800..0xDBFF && i + 1 < n && value[i + 1].code in 0xDC00..0xDFFF -> {
                     count(4)
-                    text.append(c).append(value[i + 1])
-                    i++
+                    text.append(value[i])
+                    i += 1
+                    text.append(value[i])
                 }
-                else -> { count(3); text.append(c) }
+                else -> {
+                    count(3)
+                    text.append(value[i])
+                }
             }
-            i++
+            i += 1
         }
         ascii("\"")
     }
@@ -154,6 +182,9 @@ private class CountedText {
 
     private companion object {
         const val HEX = "0123456789abcdef"
+
+        /** The short escape of each C0 control, by code (`\b`, `\t`, `\n`, `\f`, `\r`), or `.` for `\u00XX`. */
+        const val SHORT_ESCAPES = "........btn.fr.................."
     }
 }
 
@@ -176,25 +207,41 @@ private fun literal(text: String): String {
 private fun nonFinite(text: String): String? =
     if (text == "NaN" || text == "Infinity" || text == "-Infinity") "null" else null
 
-/** Whether [text] is a number by JSON's grammar: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`, scanned once. */
+/**
+ * Whether [text] is a number by JSON's grammar:
+ * `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`, scanned once with a
+ * plain index. No closure captures the index, so a call allocates nothing
+ * (a captured `var` would be a heap `IntRef` on every call).
+ */
 private fun isJsonNumber(text: String): Boolean {
-    var i = 0
     val n = text.length
-    fun digits(): Boolean {
-        val start = i
-        while (i < n && text[i] in '0'..'9') i++
-        return i > start
-    }
+    var i = 0
     if (i < n && text[i] == '-') i++
-    if (i < n && text[i] == '0') i++ else if (i >= n || text[i] !in '1'..'9' || !digits()) return false
-    if (i < n && text[i] == '.') {
+    if (i < n && text[i] == '0') {
         i++
-        if (!digits()) return false
+    } else if (i < n && text[i] in '1'..'9') {
+        i = digitsFrom(text, i)
+    } else {
+        return false
+    }
+    if (i < n && text[i] == '.') {
+        val end = digitsFrom(text, i + 1)
+        if (end == i + 1) return false
+        i = end
     }
     if (i < n && (text[i] == 'e' || text[i] == 'E')) {
         i++
         if (i < n && (text[i] == '+' || text[i] == '-')) i++
-        if (!digits()) return false
+        val end = digitsFrom(text, i)
+        if (end == i) return false
+        i = end
     }
     return i == n
+}
+
+/** The index just past the run of ASCII digits in [text] that starts at [from]. */
+private fun digitsFrom(text: String, from: Int): Int {
+    var i = from
+    while (i < text.length && text[i] in '0'..'9') i++
+    return i
 }
