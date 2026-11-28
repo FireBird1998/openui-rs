@@ -684,6 +684,226 @@ mod tests {
         );
     }
 
+    // Stage `outcome`, corrupt only the staged candidate and expect the
+    // delivery audit's message. Dropping the stage leaves the manager as it
+    // was, so its own delivery and cache audits still pass.
+    fn rejects(
+        m: &mut QueryManager,
+        id: &ToolCallId,
+        outcome: &ToolOutcome<'_>,
+        corrupt: impl FnOnce(&mut QueryManager),
+        expected: &str,
+    ) {
+        let mut staged = m.stage_borrowed(id, outcome.clone()).unwrap();
+        corrupt(&mut staged.candidate);
+        assert_eq!(staged.audit_outcome(outcome).unwrap_err(), expected);
+        drop(staged);
+        m.audit_delivery(id, outcome).unwrap();
+        m.audit_cache(std::iter::once(id), true).unwrap();
+    }
+
+    fn query<'a>(c: &'a mut QueryManager, id: &str) -> &'a mut Query {
+        c.queries.get_mut(id).unwrap()
+    }
+
+    fn entry<'a>(c: &'a mut QueryManager, key: &CacheKey) -> &'a mut CacheEntry {
+        c.cache.get_mut(key).unwrap()
+    }
+
+    #[test]
+    fn a_success_that_leaves_a_holder_unsettled_fails_the_success_check() {
+        let (mut m, id) = registered();
+        let value = JsonValue::from(1);
+        let outcome = ToolOutcome::Result(Some(&value));
+        m.audit_delivery(&id, &outcome).unwrap();
+        let other = m.queries["r"].key.clone();
+        let missed = "rule 3: success missed a";
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").ever_fetched = false,
+            missed,
+        );
+        // A previous key still held, alone.
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").previous = Some(other.clone()),
+            missed,
+        );
+        // An error still shown, alone.
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").error = Some(Value::Null),
+            missed,
+        );
+    }
+
+    #[test]
+    fn a_failure_that_leaves_a_holder_unchanged_fails_the_failure_check() {
+        let (mut m, id) = registered();
+        let outcome = ToolOutcome::CallFailed("offline");
+        m.audit_delivery(&id, &outcome).unwrap();
+        let other = m.queries["r"].key.clone();
+        let missed = "rule 3: failure missed a";
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").ever_fetched = true,
+            missed,
+        );
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").previous = Some(other.clone()),
+            missed,
+        );
+        // The shared failure, but recorded under the other holder's id.
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "a").error = c.queries["b"].error.clone(),
+            missed,
+        );
+    }
+
+    #[test]
+    fn a_delivery_that_changes_an_unrelated_query_fails_the_isolation_check() {
+        let (mut m, id) = registered();
+        let value = JsonValue::from(1);
+        let outcome = ToolOutcome::Result(Some(&value));
+        m.audit_delivery(&id, &outcome).unwrap();
+        let shared = m.queries["a"].key.clone();
+        let changed = "rule 3: delivery changed unrelated query r";
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "r").previous = Some(shared.clone()),
+            changed,
+        );
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "r").error = Some(Value::Null),
+            changed,
+        );
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| query(c, "r").withheld = true,
+            changed,
+        );
+    }
+
+    #[test]
+    fn a_success_with_the_wrong_entry_state_fails_the_data_check() {
+        let (mut m, id) = registered();
+        let value = JsonValue::from(1);
+        let outcome = ToolOutcome::Result(Some(&value));
+        m.audit_delivery(&id, &outcome).unwrap();
+        let shared = m.queries["a"].key.clone();
+        let version = m.cache[&shared].result_version;
+        let wrong = format!("rule 3: wrong data delivered to {shared}");
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| entry(c, &shared).failed = true,
+            &wrong,
+        );
+        // The right value, but no new version.
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| entry(c, &shared).result_version = version,
+            &wrong,
+        );
+        // A new version, but another value.
+        rejects(
+            &mut m,
+            &id,
+            &outcome,
+            |c| entry(c, &shared).data = Some(Arc::new(Value::Num(2.0))),
+            &wrong,
+        );
+    }
+
+    #[test]
+    fn a_delivery_that_touches_an_unrelated_entry_fails_the_entry_check() {
+        // Settle the shared key and its reader, so both entries hold data.
+        let (mut m, id) = registered();
+        let one = JsonValue::from(1);
+        let update = m
+            .apply(QueryCommand::Complete {
+                id: &id,
+                outcome: ToolOutcome::Result(Some(&one)),
+            })
+            .unwrap();
+        let [reader] = update.calls.try_into().expect("the reader's call");
+        m.audit_cache(std::iter::once(&reader.id), true).unwrap();
+        settle(&mut m, &reader.id, ToolOutcome::Result(Some(&2.into())));
+        let update = m
+            .apply(QueryCommand::Invalidate {
+                statement_ids: &["a"],
+            })
+            .unwrap();
+        m.audit_output(&update.calls).unwrap();
+        let [refresh] = update.calls.try_into().expect("one shared refetch");
+        m.audit_cache(std::iter::once(&refresh.id), true).unwrap();
+
+        let three = JsonValue::from(3);
+        let outcome = ToolOutcome::Result(Some(&three));
+        let id = &refresh.id;
+        m.audit_delivery(id, &outcome).unwrap();
+        let unrelated = m.queries["r"].key.clone();
+        let data = m.cache[&unrelated].data.clone().unwrap();
+        let unexpected = format!("rule 3: unexpected change to {unrelated}");
+        rejects(
+            &mut m,
+            id,
+            &outcome,
+            |c| entry(c, &unrelated).result_version += 1,
+            &unexpected,
+        );
+        // An equal value in a new allocation.
+        rejects(
+            &mut m,
+            id,
+            &outcome,
+            |c| entry(c, &unrelated).data = Some(Arc::new((*data).clone())),
+            &unexpected,
+        );
+    }
+
+    #[test]
+    fn the_delivery_audit_reports_a_receipt_held_by_another_key() {
+        // Completion follows the receipt's own key and finds no call there,
+        // so it delivers nothing; the identity lookup finds the call at r's
+        // key, whose current holder then shows no success.
+        let (mut m, id) = registered();
+        let shared = m.queries["a"].key.clone();
+        let other = m.queries["r"].key.clone();
+        let call = m.cache.get_mut(&shared).unwrap().pending.take();
+        m.cache.get_mut(&other).unwrap().pending = call;
+        let value = JsonValue::from(1);
+        assert_eq!(
+            m.audit_delivery(&id, &ToolOutcome::Result(Some(&value)))
+                .unwrap_err(),
+            "rule 3: success missed r"
+        );
+    }
+
     #[test]
     fn a_failed_entry_needs_a_receipt_for_a_new_holder_without_a_visible_error() {
         let lib = openui_lang::Library::from_json_schema(&JsonValue::Null);
