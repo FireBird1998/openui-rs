@@ -303,7 +303,7 @@ sys.exit(gate([root]))
                 packages[package] = ("\n".join(tests), event_log(records))
             swift.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n"
                              "if 'build' in sys.argv: sys.exit(0)\n"
-                             "if '-e' in sys.argv: print('present unlocked minimises'); sys.exit(0)\n"
+                             "if '-e' in sys.argv: print('present unlocked minimises shows'); sys.exit(0)\n"
                              f"{FAKE_RUN}\n"
                              f"packages = {packages!r}\n"
                              "inventory, log = packages[sys.argv[sys.argv.index('--package-path') + 1]]\n"
@@ -425,7 +425,7 @@ sys.exit(gate([root]))
         self.assertIn("complete 2/2", result.stdout)
 
     def run_gate(self, events, status=0, inventory=f"{ONE}\n{TWO}\n", package="example",
-                 screen="present", locked=False, minimises=True, probe=None, github=False, output="", stderr="",
+                 screen="present", locked=False, minimises=True, occluded=False, probe=None, github=False, output="", stderr="",
                  discovery_stderr="", read_size=None, hang=False, log=None, also=None, options=(), per_target=None,
                  overrides=None, probe_after=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -435,8 +435,8 @@ sys.exit(gate([root]))
                 log = event_log(events)
             also = {target: event_log(records) for target, records in (also or {}).items()}
             if probe is None:
-                probe = (f"{screen} {'locked' if locked else 'unlocked'} {'minimises' if minimises else 'refuses'}"
-                         if screen else "")
+                probe = (f"{screen} {'locked' if locked else 'unlocked'} {'minimises' if minimises else 'refuses'} "
+                         f"{'occluded' if occluded else 'shows'}" if screen else "")
             # probe_after answers every display probe after the first, as a
             # display that changes during the run does.
             swift.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\nimport time\n"
@@ -544,7 +544,10 @@ sys.exit(gate([root]))
         "reducedMotionArrowClicksMoveOneItemFromWhereTheClipRests()",
     )
     MINIMISE_TESTS = ("aPhotoLoadedWhileItsWindowIsMinimisedDrawsWhenItShows()",)
+    OCCLUSION_TESTS = ("closingTheWindowDuringFullscreenReleasesThePlayer()",)
     NATIVE_TESTS = DISPLAY_TESTS + REDUCED_MOTION_TESTS + MINIMISE_TESTS
+    OCCLUDED = "the test window is occluded, so WebKit gives its page no transient activation"
+    HIDDEN = "WebKit reports the page hidden, so it gives it no transient activation"
     ASLEEP = "display asleep, no frames"
     REFUSED = "AppKit refused to minimise a window in this process (unbundled test host)"
 
@@ -843,6 +846,48 @@ sys.exit(gate([root]))
                 result = self.menu_run(skips, screen="absent", minimises=False, reasons=reasons)
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_an_occluded_probe_window_requires_the_fullscreen_test_to_cancel_naming_what_it_measured(self):
+        name = self.OCCLUSION_TESTS[0]
+        self.assertIn(name, self.FRAME_TESTS)
+        for reason in [self.OCCLUDED, self.HIDDEN]:
+            with self.subTest(reason=reason):
+                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("the window server keeps occluded a probe window", result.stdout)
+        # It must not run instead, and every other test still runs.
+        result = self.menu_run((), occluded=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"missing=['{name}']", result.stderr)
+        result = self.menu_run((), cancels=(name, self.FRAME_TESTS[0]), occluded=True,
+                               reasons={name: self.OCCLUDED, self.FRAME_TESTS[0]: self.OCCLUDED})
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_the_fullscreen_cancel_must_name_an_occlusion_fact(self):
+        name = self.OCCLUSION_TESTS[0]
+        for reason in [self.ASLEEP, "No macOS display is available", self.REFUSED, self.OCCLUDED + "."]:
+            with self.subTest(reason=reason):
+                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True)
+                self.assertEqual(result.returncode, 1, result.stdout)
+        result = self.menu_run((name,), reasons={name: self.OCCLUDED}, occluded=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.menu_run((name,), reasons={name: "the window is in the way"}, occluded=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f'{name} must skip with reason "{self.HIDDEN}" or "{self.OCCLUDED}"', result.stderr)
+
+    def test_a_shown_probe_window_or_github_runs_the_fullscreen_test(self):
+        name = self.OCCLUSION_TESTS[0]
+        for options in [{"occluded": False}, {"occluded": True, "github": True}]:
+            with self.subTest(options=options):
+                self.assertEqual(self.menu_run((), **options).returncode, 0)
+                for reason in [self.OCCLUDED, self.HIDDEN]:
+                    result = self.menu_run((), cancels=(name,), reasons={name: reason}, **options)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_an_asleep_display_with_an_occluded_window_names_the_sleep(self):
+        asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
+        result = self.menu_run(self.FRAME_TESTS, screen="asleep", occluded=True, reasons=asleep)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_the_minimise_tests_must_be_distinguishable_in_discovery(self):
         for names in [self.DISPLAY_TESTS, self.DISPLAY_TESTS + self.MINIMISE_TESTS * 2]:
             with self.subTest(count=len(names)):
@@ -852,7 +897,9 @@ sys.exit(gate([root]))
 
     def test_a_display_probe_without_every_fact_fails_the_gate(self):
         for probe in ["present", "present locked", "asleep unlocked", "present maybe minimises",
-                      "present locked maybe", "locked present minimises", "present locked minimises extra"]:
+                      "present locked maybe", "locked present minimises", "present locked minimises",
+                      "present locked minimises maybe", "present locked shows minimises",
+                      "present locked minimises shows extra"]:
             with self.subTest(probe=probe):
                 result = self.menu_run((), probe=probe)
                 self.assertNotEqual(result.returncode, 0)
@@ -881,7 +928,7 @@ sys.exit(gate([root]))
         self.assertIn("horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)", later)
         for cancels in [later, self.FRAME_TESTS, ()]:
             with self.subTest(cancelled=len(cancels)):
-                result = self.menu_run((), cancels=cancels, screen="present", probe_after="asleep unlocked minimises")
+                result = self.menu_run((), cancels=cancels, screen="present", probe_after="asleep unlocked minimises shows")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("macOS display present; session unlocked", result.stdout)
                 self.assertIn("macOS display asleep after the run", result.stdout)
@@ -891,14 +938,14 @@ sys.exit(gate([root]))
         for skips in [self.FRAME_TESTS, self.FRAME_TESTS[:5], ()]:
             with self.subTest(skipped=len(skips)):
                 result = self.menu_run(skips, reasons=asleep, screen="asleep",
-                                       probe_after="present unlocked minimises")
+                                       probe_after="present unlocked minimises shows")
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_frame_cancels_during_the_run_must_name_the_sleep(self):
         for name in [self.FRAME_TESTS[0], "horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)"]:
             with self.subTest(name=name):
                 result = self.menu_run((), cancels=(name,), reasons={name: "No macOS display is available"},
-                                       screen="present", probe_after="asleep unlocked minimises")
+                                       screen="present", probe_after="asleep unlocked minimises shows")
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f'{name} must skip with reason "{self.ASLEEP}"', result.stderr)
 
@@ -906,7 +953,7 @@ sys.exit(gate([root]))
         for name in [self.MENU_TESTS[0], self.REDUCED_MOTION_TESTS[0], "ordinary()"]:
             with self.subTest(name=name):
                 result = self.menu_run((), cancels=self.FRAME_TESTS[3:] + (name,), screen="present",
-                                       probe_after="asleep unlocked minimises")
+                                       probe_after="asleep unlocked minimises shows")
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"unexpected=['{name}']", result.stderr)
 
@@ -917,7 +964,7 @@ sys.exit(gate([root]))
         self.assertIn("display was present before and after the run", result.stderr)
 
     def test_a_display_that_disappears_during_the_run_is_incomplete(self):
-        result = self.menu_run((), screen="present", probe_after="absent unlocked minimises")
+        result = self.menu_run((), screen="present", probe_after="absent unlocked minimises shows")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("display was present before the run and absent after it", result.stderr)
 
@@ -941,7 +988,7 @@ sys.exit(gate([root]))
                              package=NATIVE_PACKAGE, **options)
 
     def test_a_real_cancel_stream_counts_each_cancel_as_a_named_skip(self):
-        result = self.real_cancel_run(screen="present", probe_after="asleep unlocked minimises")
+        result = self.real_cancel_run(screen="present", probe_after="asleep unlocked minimises shows")
         self.assertEqual(result.returncode, 0, result.stderr)
         # The same stream with the display awake before and after: all three,
         # the parameterized case included, count as sleep skips.
@@ -966,7 +1013,7 @@ sys.exit(gate([root]))
     def test_a_cancel_whose_message_lost_its_reason_fails(self):
         def reword(text):
             return text.split(": \"", 1)[0] if " was cancelled after " in text else text
-        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises"}]:
+        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises shows"}]:
             with self.subTest(options=options):
                 result = self.real_cancel_run(reword, **options)
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -982,7 +1029,7 @@ sys.exit(gate([root]))
         # Test.cancel() with no comment.
         bare = [event("testCancelled", test), event("testEnded", test, f"Test {name} was cancelled after 0.001 seconds.")]
         records = finished(*(t for t in tests if t != test)) + bare
-        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises"},
+        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises shows"},
                         {"screen": "asleep"}]:
             with self.subTest(options=options):
                 result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
@@ -995,7 +1042,7 @@ sys.exit(gate([root]))
         result = self.menu_run((), cancels=(name,), screen="present")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f"display slept during run: ['{name}']", result.stderr)
-        result = self.menu_run((), cancels=(name,), screen="present", probe_after="asleep unlocked minimises")
+        result = self.menu_run((), cancels=(name,), screen="present", probe_after="asleep unlocked minimises shows")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_the_gate_refuses_to_run_with_the_display_seam_set(self):

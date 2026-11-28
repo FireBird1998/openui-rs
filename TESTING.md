@@ -2612,7 +2612,11 @@ AppKit to minimise a small probe window. Without a screen the display tests
 must skip, naming the missing display. With the main display asleep the frame
 tests must skip, naming the sleep. Where AppKit refuses to minimise the probe
 window the minimise tests (in `OpenUIIntelligentUITests`, so in that
-invocation's share of the skips) must skip, naming that. On GitHub Actions no
+invocation's share of the skips) must skip, naming that. Where the window
+server keeps a probe window occluded, YouTube's fullscreen test must cancel
+itself, naming whether it measured its window occluded or its page hidden;
+WebKit gives a hidden page no transient activation, which fullscreen needs.
+On GitHub Actions no
 test may skip, and elsewhere no other test may. The probe also prints whether
 the session's screen is locked, for the log only.
 For OpenUINative the gate runs one `swift test` per test target, each filtered
@@ -4005,7 +4009,14 @@ Swift test gate's frame tests.
   delegate directly.
 - `closingTheWindowDuringFullscreenReleasesThePlayer` enters element
   fullscreen on a click, closes the window, and checks the player is
-  released and no fullscreen window is left.
+  released and no fullscreen window is left. Where the test window stays
+  occluded, or WebKit reports its page hidden, it cancels itself naming
+  which, and the gate requires that only where its own probe window stays
+  occluded. Any other refusal of fullscreen fails it.
+
+Manual check on the real YouTube player (no automated test loads it): play a
+video, enter fullscreen from the player's fullscreen button, close the window,
+and confirm the audio stops.
 
 ### Theme and value rules (#159)
 
