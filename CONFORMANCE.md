@@ -1381,6 +1381,51 @@ Browser table layout sizes every row and track up front. A record with `type: "e
 isn't in the core's element shape prints as `[object Object]`, where
 upstream would try to draw it.
 
+### Intelligent UI Flashcard, Celebration and Timer drawing (#186)
+
+Flashcard, Celebration and Timer follow upstream's components and their
+lib/ wrappers at the pinned commit for what they do. The values below come
+from upstream's styles; the pixels are not compared with a browser.
+
+- **Flashcard** is one button, at least 168 points high and as wide as its
+  column. Both faces stay mounted, one over the other, so the card keeps
+  the size of the larger. The face turned away is hidden from
+  accessibility, as upstream's `aria-hidden` face is, and takes no clicks.
+  A string face is a word in inline Markdown, 21/640 on the front and
+  16/560 on the back; any other face draws its components. The hint
+  (`"Tap to flip"` when empty) sits 10 points above the bottom of the
+  front. The flip turns about the vertical axis through a 900-point
+  perspective in 0.45 s, and at once under Reduce Motion. The faces clip
+  their content to their rounded panel. Upstream's button can hold
+  interactive content that a browser may still let you use; here what a
+  face holds takes no clicks of its own, so any click on the card flips
+  it. The keyboard focus ring is the system's.
+- **Celebration** keeps upstream's rule: a `false` to `true` change of
+  `when`, after a pointer or key press in the app since it appeared, and
+  not while the answer is blocked (streaming); a change made while blocked
+  shows once it settles. The 70 pieces keep upstream's per-piece left
+  edge, colour (chart 1 to 6), delay, duration, drift and spin, and are
+  removed after 2.2 seconds. Upstream portals them to the page body; here
+  they fall in a borderless child window over the window's content that
+  ignores the mouse and closes with it. That window keeps the size the
+  content had when the burst began. Under Reduce Motion nothing shows.
+  Celebration draws nothing in place and takes no space or gap in a Row,
+  Col, Box or Card, and the next sibling's flow spacing follows the
+  component before it. In a Grid, Carousel or Table cell it still takes
+  its cell, where upstream's renders nothing there.
+- **Timer** counts its bound value (or, unbound, its own field named by
+  statement, then label) down by one each second from the start, as
+  `setInterval(…, 1000)`, and stops at 0. Pause and resume start a new
+  interval. Reset restores the value from the first start. Start is
+  disabled at 0, and both buttons while the answer is blocked. The value is
+  read as JavaScript's `Number`, floored and never below 0. A tick that the
+  program refuses (a stale or streaming write) leaves the value for the
+  next tick; upstream's writes are never refused. The time is `h:mm:ss`
+  or `m:ss` at 32/640 with tabular digits, the success colour when done.
+  The buttons are drawn in upstream's small solid and ghost Button looks
+  until the library's own Button (#174) can be shared. When the line is
+  too narrow they wrap under the time.
+
 ### Intelligent UI function values at the JSON boundary
 
 The Swift host sees U+FFFD for each unpaired UTF-16 surrogate and null for

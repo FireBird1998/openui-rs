@@ -8,6 +8,14 @@
   that sends checks the form's fields first. All three are disabled while
   the response is blocked. Variants, sizes, tones, icons and the selected
   tile's badge follow upstream.
+- Swift Intelligent UI draws `Flashcard`, `Celebration` and `Timer` (#186).
+  A Flashcard flips between its faces on a click, in 0.45 s or at once
+  under Reduce Motion, and keeps the size of its larger face. A
+  Celebration bursts 70 pieces of confetti over the window when its
+  condition turns true after a click or key press, and shows nothing under
+  Reduce Motion or while the answer streams. It takes no space in a Row or
+  Col. A Timer counts its bound seconds down once a second with Start,
+  Pause, Resume and Reset, and stops at 0.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

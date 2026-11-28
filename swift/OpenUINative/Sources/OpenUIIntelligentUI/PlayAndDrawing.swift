@@ -4,14 +4,18 @@ import OpenUINative
 
 extension IntelligentUI {
     static let play: [DefinedComponent] = [
-        component("Flashcard", "Card that flips between front and back when tapped. Put several in a Carousel or Grid.", [
+        defineComponent(name: "Flashcard", description: "Card that flips between front and back when tapped. Put several in a Carousel or Grid.", props: [
             .init("front", .slot),
             .init("back", .slot),
             .init("hint", .string, optional: true),
-        ]),
-        component("Celebration", "Bursts confetti when its condition turns true, e.g. Celebration($score == 5) at the end of a quiz.", [
+        ]) { element, path in
+            FlashcardDrawing(element: element, path: path).id(element.programIdentity)
+        },
+        defineComponent(name: "Celebration", description: "Bursts confetti when its condition turns true, e.g. Celebration($score == 5) at the end of a quiz.", props: [
             .init("when", .boolean),
-        ]),
+        ]) { element, _ in
+            CelebrationDrawing(element: element).id(element.programIdentity)
+        },
     ]
 
     /// A shape or G: inside an Svg the drawing paints it; elsewhere it

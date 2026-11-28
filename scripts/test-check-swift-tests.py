@@ -515,6 +515,17 @@ sys.exit(gate([root]))
         "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
     # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
     "mathInlineCopyWritesEverySourceByte()",
+        # PlayDrawingTests: Flashcard, Celebration and Timer in a window (#186).
+        "flashcardFlipsBetweenItsFacesWhenClicked()",
+        "flashcardHintDefaultsToTapToFlip()",
+        "flashcardFacesOfComponentsShareTheLargerSizeAndFlipOnAClickOnTheirText()",
+        "flashcardOverflowCannotBeClickedOutsideTheCard()",
+        "celebrationBurstsSeventyPiecesOverTheWindowWhenItsConditionTurnsTrue()",
+        "withReducedMotionTheCelebrationDoesNotAnimate()",
+        "celebrationNeedsAnActionAChangeToTrueAndASettledAnswer()",
+        "celebrationAlreadyTrueWhenItAppearsDoesNotBurst()",
+        "timerDrawsItsLabelTimeAndButtonsAndCountsDownWhenStarted()",
+        "timerStartIsDisabledAtZeroAndWhileStreaming()",
     )
     DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
     REDUCED_MOTION_TESTS = (
