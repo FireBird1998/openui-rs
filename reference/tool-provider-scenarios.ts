@@ -101,8 +101,14 @@ function describe(value) {
   if (value === null || typeof value !== 'object') return value;
   if (value instanceof Date) return {type: 'Date', value: Number.isNaN(value.getTime()) ? 'Invalid Date' : value.toISOString()};
   if (value instanceof Number) return {type: 'Number', value: String(value.valueOf())};
+  if (value instanceof String) return {type: 'String', value: value.valueOf()};
+  if (value instanceof Boolean) return {type: 'Boolean', value: value.valueOf()};
+  if (value instanceof BigInt) return {type: 'BigInt', value: String(value.valueOf())};
+  if (value instanceof Symbol) return {type: 'Symbol', description: value.valueOf().description};
   if (value instanceof Map) return {type: 'Map', entries: [...value].map(entry => entry.map(describe))};
   if (value instanceof Set) return {type: 'Set', values: [...value].map(describe)};
+  if (value instanceof ArrayBuffer) return {type: 'ArrayBuffer', bytes: [...new Uint8Array(value)]};
+  if (value instanceof DataView) return {type: 'DataView', bytes: [...new Uint8Array(value.buffer, value.byteOffset, value.byteLength)]};
   if (ArrayBuffer.isView(value)) return {type: value.constructor.name, values: [...value as any]};
   if (Array.isArray(value)) return Array.from(value, (_, i) => i in value ? describe(value[i]) : {type: 'hole'});
   const out = {};
@@ -116,6 +122,15 @@ const date = new Date(Date.UTC(2026, 10, 19, 12, 30));
 // Observe each native JS result before projecting the observation to JSON.
 export async function nonJsonTranscript(createHost) {
   const rows = [];
+  const builtIns = [
+    ['ArrayBuffer', () => Uint8Array.of(3, 7).buffer],
+    ['DataView', () => new DataView(Uint8Array.of(3, 7, 9).buffer, 1, 1)],
+    ['boxed BigInt', () => Object(42n)],
+    ['boxed symbol', () => Object(Symbol('s'))],
+    ['boxed finite number', () => new Number(7.5)],
+    ['boxed string', () => new String('openui')],
+    ['boxed boolean', () => new Boolean(false)],
+  ] as const;
   for (const [label, provider] of [
     ['function', { read: () => function result() {} }],
     ['undefined MCP response', { callTool: async () => undefined }],
@@ -150,6 +165,10 @@ export async function nonJsonTranscript(createHost) {
     ['symbol key', { read: () => ({a: 1, [Symbol('k')]: 2}) }],
     ['MCP accepted conversions', { callTool: () => ({structuredContent:
       {a: 1, b: undefined, at: date, list: [undefined, , 3], [Symbol('k')]: 2}}) }],
+    ...builtIns.flatMap(([label, make]) => [
+      [label, {read: make}],
+      [`MCP ${label}`, {callTool: () => ({structuredContent: make()})}],
+    ] as const),
   ]) {
     const host = createHost();
     const bindingErrors = [];

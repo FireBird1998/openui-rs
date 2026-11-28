@@ -1,7 +1,46 @@
-import {expect, test} from 'bun:test';
+import {expect, spyOn, test} from 'bun:test';
 import {runInNewContext} from 'node:vm';
 import {referenceHost} from './tool-provider';
-import {nextToolTurn} from './tool-provider-scenarios';
+import {nextToolTurn, nonJsonTranscript} from './tool-provider-scenarios';
+
+test('tool results match the upstream non-JSON observations', async () => {
+  const expected = await Bun.file(new URL('../conformance/golden/tool-provider-non-json.jsonl', import.meta.url)).text();
+  expect(await nonJsonTranscript(referenceHost)).toBe(expected);
+});
+
+test('after disposal a query still assimilates a thenable and reads its rejection reason', async () => {
+  const result = Promise.withResolvers();
+  const host = referenceHost();
+  const logged = spyOn(console, 'error').mockImplementation(() => {});
+  const touches = [];
+  const reason = Object.defineProperty(new Error(), 'message', {get() { touches.push('message'); return 'late'; }});
+  try {
+    host.provider({read: () => result.promise});
+    expect(host.draw(false).snapshot.__openui_loading).toEqual(['q']);
+    host.dispose();
+    result.resolve({get then() {
+      touches.push('read then');
+      return (_resolve, reject) => { touches.push('call then'); reject(reason); };
+    }});
+    await nextToolTurn();
+    expect(touches).toEqual(['read then', 'call then', 'message']);
+    expect(host.snapshot().__openui_errors[0]?.message).toBe('Query "read" failed: late');
+  } finally {
+    logged.mockRestore();
+    host.dispose();
+  }
+});
+
+test('upstream draws an overflowing MCP number as infinity', async () => {
+  const host = referenceHost('q=Query("read",{})\nroot=Box("Max: "+q)');
+  try {
+    host.provider({callTool: () => JSON.parse('{"structuredContent":1e400}')});
+    host.draw(false);
+    await nextToolTurn();
+    expect(host.snapshot().q).toBe(Infinity);
+    expect(host.draw(false).tree.root?.props.value).toBe('Max: Infinity');
+  } finally { host.dispose(); }
+});
 
 test('query snapshots publish built-ins by identity across prototype changes and realms', async () => {
   const replaced = {};

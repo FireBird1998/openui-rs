@@ -48,7 +48,7 @@ elif ! command -v bun > /dev/null; then
 fi
 if [[ -z "$wasm_missing" ]]; then
   scripts/wasm.sh
-  bun --no-install test crates/openui-wasm/js
+  bun --no-install test crates/openui-wasm/js reference/tool-provider.test.ts
 elif [[ "${OPENUI_REQUIRE_WASM:-}" == 1 ]]; then
   echo "check.sh: $wasm_missing, and OPENUI_REQUIRE_WASM=1 forbids skipping the WebAssembly packages" >&2
   exit 1

@@ -320,7 +320,7 @@ test('withLimits carries the cache cap: a result past it is the query\'s tool-er
   kind(() => s.completeToolCall(second, '{"value":1}'), 'InvalidToolCall');
 });
 
-test('non-JSON values settle as readable tool errors in function-map and MCP results', async () => {
+test('non-JSON values match the driver projection and error observations', async () => {
   const { wasmHost } = await import('../../../examples/next-compare/scripts/compare-tools.mjs');
   const { nonJsonTranscript } = await import('../../../reference/tool-provider-scenarios');
   const expected = await Bun.file(new URL('../../../conformance/divergences/tool-provider-non-json.jsonl', import.meta.url)).text();
