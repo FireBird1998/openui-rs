@@ -48,6 +48,11 @@ android {
             test.inputs.files(hostLib).withPropertyName("hostLib")
             test.systemProperty("jna.library.path", hostLibDir.path)
             test.testLogging { events("passed", "skipped", "failed") }
+            // The recorded upstream fixtures the message and MCP tests read.
+            val conformance = File(repo, "conformance")
+            test.inputs.files(listOf("messages.json", "golden/messages.json", "golden/action-messages.json",
+                "golden/mcp-results.jsonl").map { File(conformance, it) }).withPropertyName("conformance")
+            test.systemProperty("openui.conformanceDir", conformance.path)
             test.doFirst {
                 check(!hostLib.isEmpty) {
                     "no libopenui_ffi.dylib or libopenui_ffi.so in $hostLibDir: run scripts/kotlin-check.sh, " +
