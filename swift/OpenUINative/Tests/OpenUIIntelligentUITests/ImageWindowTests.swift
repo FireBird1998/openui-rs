@@ -565,7 +565,7 @@ extension CollectionDrawingTests {
 
     /// A photo whose load ends while its window is hidden is thrown away, and
     /// requested once more when the window shows again, then drawn.
-    @Test(arguments: ["orderOut", "app-hide"])
+    @Test(.requiresDisplay, arguments: ["orderOut", "app-hide"])
     func aPhotoLoadedWhileItsWindowIsHiddenDrawsWhenItShows(_ how: String) async throws {
         try await photoLoadedWhileHiddenDrawsWhenItShows(how)
     }
@@ -606,7 +606,7 @@ extension CollectionDrawingTests {
     /// An update while hidden (a streamed program update, or tight hide/show
     /// cycles) refreshes the probe, which releases the raster, so showing the
     /// window downloads the photo again, once per show (#250).
-    @Test(arguments: ["orderOut", "app-hide"])
+    @Test(.requiresDisplay, arguments: ["orderOut", "app-hide"])
     func aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_ how: String) async throws {
         let server = try await PhotoLoopback.start()
         defer { server.stop() }
@@ -627,7 +627,7 @@ extension CollectionDrawingTests {
     /// finished loads are thrown away and the two waiters are woken with
     /// nothing; showing the window requests the four again and the two for
     /// the first time, and all six draw.
-    @Test(arguments: ["orderOut", "app-hide"])
+    @Test(.requiresDisplay, arguments: ["orderOut", "app-hide"])
     func loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_ how: String) async throws {
         let server = try await PhotoLoopback.start()
         defer { server.stop() }
@@ -661,7 +661,7 @@ extension CollectionDrawingTests {
     /// The app in the background with another window in front of this one:
     /// the window stays visible, so the load that ends meanwhile draws, and
     /// nothing is requested again.
-    @Test func aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest() async throws {
+    @Test(.requiresDisplay) func aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest() async throws {
         let server = try await PhotoLoopback.start()
         defer { server.stop() }
         let window = try await mountPhotos("root = Text(\"Viewport\")", width: 150, height: 180)

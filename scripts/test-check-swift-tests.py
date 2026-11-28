@@ -475,6 +475,10 @@ sys.exit(gate([root]))
         "allocatingPageLeavesHostResponsiveAndExitsWhenDismissed()",
         "terminatedPageStaysStoppedUntilExplicitReload()",
         "largeDocumentPreparationKeepsHostControlResponsive()",
+        "aPhotoLoadedWhileItsWindowIsHiddenDrawsWhenItShows(_:)",
+        "aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_:)",
+        "loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_:)",
+        "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
     )
     DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
     REDUCED_MOTION_TESTS = (

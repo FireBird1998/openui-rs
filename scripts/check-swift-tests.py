@@ -68,6 +68,11 @@ FRAME_TESTS = (
     "allocatingPageLeavesHostResponsiveAndExitsWhenDismissed()",
     "terminatedPageStaysStoppedUntilExplicitReload()",
     "largeDocumentPreparationKeepsHostControlResponsive()",
+    # ImageWindowTests: hiding, showing and covering a photo's window.
+    "aPhotoLoadedWhileItsWindowIsHiddenDrawsWhenItShows(_:)",
+    "aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_:)",
+    "loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_:)",
+    "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
 )
 DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
 # The reduced halves of the Carousel motion tests. They pin Reduce Motion on

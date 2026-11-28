@@ -348,11 +348,15 @@ extension LayoutDrawingTests {
         let reference = text.font(.system(size: 20)).fontDesign(.default)
             .foregroundStyle(IntelligentTheme.dark.ink.color).intelligentUIMode(.dark)
         NativeTestWatchdog.waitingFor("SwiftUI to lay out and render the offscreen view")
-        let actual = try #require(ImageRenderer(content: view).cgImage)
+        let actual = try LayoutPicture.capture(view)
         NativeTestWatchdog.waitingFor("SwiftUI to render the reference text")
-        let expected = try #require(ImageRenderer(content: reference).cgImage)
-        #expect(actual.width == expected.width)
-        #expect(actual.dataProvider?.data as Data? == expected.dataProvider?.data as Data?)
+        let expected = try LayoutPicture.capture(reference)
+        #expect(actual.pixelsWide == expected.pixelsWide && actual.pixelsHigh == expected.pixelsHigh)
+        #expect(actual.bytesPerRow == expected.bytesPerRow)
+        let bytes = { (image: NSBitmapImageRep) in
+            image.bitmapData.map { Data(bytes: $0, count: image.bytesPerRow * image.pixelsHigh) }
+        }
+        #expect(try #require(bytes(actual)) == (try #require(bytes(expected))))
     }
 }
 
