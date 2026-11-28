@@ -23,6 +23,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
@@ -106,6 +111,104 @@ class BaseComponentsTest {
     private fun state(description: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, description)
 
     @Test
+    fun aTextCalloutWithNoTextIsDrawnEmptyAndOneStillArrivingIsNeverTheFallback() {
+        // Every prop of TextCallout is optional: complete and valid, it is an
+        // empty callout upstream (TextCallout.tsx), not the labelled box.
+        val program = "root = Stack([TextCallout(\"info\"), TextCallout(\"danger\", \"Stopped\"), TextCallout()])"
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        draw(live)
+        var drewArriving = false
+        for (end in 1..program.length) {
+            compose.onMain { live.show(program.substring(0, end), streaming = true) }
+            live.root ?: continue
+            for (name in listOf("Stack", "TextCallout")) compose.onNodeWithText(name).assertDoesNotExist()
+            if (compose.onAllNodes(state("Info")).fetchSemanticsNodes().isNotEmpty()) drewArriving = true
+        }
+        assertTrue("a callout still arriving was drawn as one", drewArriving)
+        compose.onMain { live.show(program, streaming = false) }
+        assertTrue(live.validationErrors.toString(), live.validationErrors.isEmpty())
+        assertFalse(live.root!!.partial)
+        compose.onNodeWithText("TextCallout").assertDoesNotExist()
+        compose.onNode(state("Info")).assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
+        compose.onNode(hasText("Stopped")).assert(state("Danger"))
+    }
+
+    @Test
+    fun aCalloutsVariantIsDrawnAsUpstreamMapsIt() {
+        // error draws as warning; an unknown word or none as info.
+        val live = live("\$v = \"error\"\nroot = Callout(\$v, \"Status\", \"Body\")")
+        draw(live)
+        compose.onNode(hasText("Status")).assert(state("Warning"))
+        for ((word, look) in listOf("glass" to "Info", "neutral" to null, "success" to "Success", "info" to "Info")) {
+            compose.onMain { live.set("\$v", JsonPrimitive(word)) }
+            val node = compose.onNode(hasText("Status"))
+            if (look == null) node.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription)) else node.assert(state(look))
+        }
+    }
+
+    @Test
+    fun aWrappingStackTurnsBetweenIntoStartAndAWrappingCardDoesNot() {
+        val live = live("""
+            root = Stack([s, c])
+            s = Stack([TextContent("s1"), TextContent("s2")], "row", "s", "start", "between", true)
+            c = Card([TextContent("c1"), TextContent("c2")], "card", "row", "s", "start", "between", true)
+        """.trimIndent())
+        draw(live)
+        fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val s1 = bounds("s1")
+        val s2 = bounds("s2")
+        // The stack's second item follows the first, a gap apart.
+        assertTrue("$s1 then $s2", s2.left >= s1.right && s2.left - s1.right < 20.dp)
+        val c1 = bounds("c1")
+        val c2 = bounds("c2")
+        // The card's is pushed to the far side.
+        assertTrue("$c1 then $c2", c2.left - c1.right > 100.dp)
+    }
+
+    @Test
+    fun inARowATagKeepsItsOwnWidthAndCardsShareTheRest() {
+        val live = live("""
+            root = Stack([r, k])
+            r = Stack([Tag("Tagged"), TextContent("Beside")], "row")
+            k = Stack([Card([TextContent("One")]), Tag("Mid"), Card([TextContent("Two")])], "row")
+        """.trimIndent())
+        draw(live)
+        fun bounds(text: String) = compose.onNode(hasText(text)).getUnclippedBoundsInRoot()
+        val row = compose.onRoot().getUnclippedBoundsInRoot()
+        val tag = bounds("Tagged")
+        assertTrue("a compact tag: $tag in $row", tag.width < row.width / 4)
+        val beside = compose.onNodeWithText("Beside", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(beside.left >= tag.right)
+        // Two cards share what the tag leaves, equally.
+        val one = compose.onNodeWithText("One", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val two = compose.onNodeWithText("Two", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val mid = bounds("Mid")
+        assertTrue("$one, $mid, $two", one.right <= mid.left && mid.right <= two.left && mid.width < row.width / 4)
+    }
+
+    /**
+     * The colour of the card's surface IS what is tested here (how far down
+     * it is drawn), so this reads pixels: in a row, which stretches its items
+     * by default as upstream's does, a short card's surface reaches as far
+     * down as the tall card beside it.
+     */
+    @Test
+    fun aRowStretchesAShortCardsSurfaceToTheTallestItem() {
+        val surface = androidx.compose.ui.graphics.Color(0xFF00C853)
+        val live = live("root = Stack([Card([TextContent(\"short\")], \"sunk\"), Card([TextContent(\"tall\"), TextContent(\"tall\"), TextContent(\"tall\"), TextContent(\"end\")], \"sunk\")], \"row\")")
+        draw(live, lightColorScheme(surfaceContainerHighest = surface))
+        val short = compose.onNodeWithText("short", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val end = compose.onNodeWithText("end", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val density = compose.density.density
+        val x = ((short.left + short.right) / 2).value * density
+        // Level with the tall card's last line, well below the short card's text.
+        val y = ((end.top + end.bottom) / 2).value * density
+        assertTrue("well below the short text", y > short.bottom.value * density + 40)
+        assertEquals(surface, pixels[x.toInt(), y.toInt()])
+    }
+
+    @Test
     fun theLayoutComponentsAreDrawnInTheLightTheme() = drawsTheReport(lightColorScheme())
 
     @Test
@@ -135,11 +238,12 @@ class BaseComponentsTest {
         compose.onNodeWithText("Weekly report", useUnmergedTree = true)
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
 
-        // A callout is one item for TalkBack, its status its state; an
-        // error is on the theme's error colours.
+        // A callout is one item for TalkBack, its status its state. Upstream's
+        // Callout draws "error" with its warning look (Callout/index.tsx), so
+        // this does too.
         compose.onNode(hasText("Heads up")).assert(hasText("Check the totals")).assert(state("Warning"))
-        compose.onNode(hasText("Failed")).assert(hasText("Nothing was saved")).assert(state("Error"))
-        assertEquals(colors.onErrorContainer, compose.onNodeWithText("Failed", useUnmergedTree = true).laidOutStyle().color)
+        compose.onNode(hasText("Failed")).assert(hasText("Nothing was saved")).assert(state("Warning"))
+        assertEquals(colors.onSurface, compose.onNodeWithText("Failed", useUnmergedTree = true).laidOutStyle().color)
         assertEquals(colors.onSurface, compose.onNodeWithText("Heads up", useUnmergedTree = true).laidOutStyle().color)
         compose.onNode(hasText("New")).assert(state("Success"))
         compose.onNode(hasText("Plain")).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
