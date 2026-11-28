@@ -73,16 +73,14 @@ fn markers_preserve_ast_json_and_transform_writes_use_current_state() {
 fn evaluated_json(v: &Value) -> String {
     let mut props = JsObject::new();
     props.define("value", v.clone());
-    let result = ParseResult {
-        root: Some(Element {
-            type_name: "F".into(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        }),
-        ..Default::default()
-    };
+    let mut result = ParseResult::default();
+    result.root = Some(Element {
+        type_name: "F".into(),
+        props,
+        partial: false,
+        has_dynamic_props: false,
+        statement_id: None,
+    });
     let s = result.to_json();
     let start = s.find(r#""value":"#).unwrap() + 8;
     let end = s.rfind(r#"},"partial":"#).unwrap();

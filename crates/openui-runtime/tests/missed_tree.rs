@@ -462,16 +462,14 @@ fn array_mapped_props_do_not_copy_a_temporary_property_map() {
         );
         let mut props = JsObject::new();
         props.define("a", Value::Obj(Arc::new(call)));
-        let p = ParseResult {
-            root: Some(Element {
-                type_name: "Box".into(),
-                props,
-                partial: false,
-                has_dynamic_props: true,
-                statement_id: None,
-            }),
-            ..Default::default()
-        };
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
+            type_name: "Box".into(),
+            props,
+            partial: false,
+            has_dynamic_props: true,
+            statement_id: None,
+        });
         let store = Store::new();
         let start = test_alloc::allocation_calls();
         let tree = evaluate_tree(TreeInput::new(&p), &store);
@@ -491,16 +489,14 @@ fn shaped_element_diagnostics_retain_their_statement_id() {
     let functions = reuse::functions(&schema);
     let mut props = JsObject::new();
     props.define("a",value(r#"{"type":"element","typeName":"Other","props":{"bad":{"k":"Comp","name":"Throw","args":[]}},"partial":false,"hasDynamicProps":true,"statementId":"shaped-id"}"#));
-    let p = ParseResult {
-        root: Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }),
-        ..Default::default()
-    };
+    let mut p = ParseResult::default();
+    p.root = Some(Element {
+        type_name: "Box".into(),
+        props,
+        partial: false,
+        has_dynamic_props: true,
+        statement_id: None,
+    });
     let tree = evaluate_tree(TreeInput::new(&p).with_functions(&functions), &Store::new());
     assert!(!tree.size_limited && !tree.depth_limited);
     assert_eq!(tree.errors.len(), 1);
@@ -598,16 +594,14 @@ fn deferred_set_syntax_keeps_positional_and_mapped_bodies_independent() {
     };
     let mut props = JsObject::new();
     props.define("a", Value::Ast(Arc::new(each)));
-    let p = ParseResult {
-        root: Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }),
-        ..Default::default()
-    };
+    let mut p = ParseResult::default();
+    p.root = Some(Element {
+        type_name: "Box".into(),
+        props,
+        partial: false,
+        has_dynamic_props: true,
+        statement_id: None,
+    });
     let tree = evaluate_tree(TreeInput::new(&p), &Store::new());
     assert!(
         !tree.size_limited && !tree.depth_limited && tree.errors.is_empty(),

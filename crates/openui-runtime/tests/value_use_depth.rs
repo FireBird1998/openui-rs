@@ -20,15 +20,16 @@ fn shaped(mut p: ParseResult) -> ParseResult {
 fn shaped_value(value: Value) -> Value {
     let mut props = openui_runtime::JsObject::new();
     props.define("a", value);
-    let p = shaped(ParseResult {
-        root: Some(openui_lang::Element {
+    let p = shaped({
+        let mut p = ParseResult::default();
+        p.root = Some(openui_lang::Element {
             type_name: "Box".into(),
             props,
             partial: false,
             has_dynamic_props: true,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     });
     p.root.as_ref().unwrap().props.get("a").unwrap().clone()
 }

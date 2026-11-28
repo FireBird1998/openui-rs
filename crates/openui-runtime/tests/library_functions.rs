@@ -28,15 +28,16 @@ fn parsed_root(value: &JsonValue) -> ParseResult {
     let Some(Value::Obj(props)) = o.get("props") else {
         panic!("props")
     };
-    ParseResult {
-        root: Some(Element {
+    {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: "Box".into(),
             props: props.as_ref().clone(),
             partial: false,
             has_dynamic_props: true,
             statement_id: None,
-        }),
-        ..Default::default()
+        });
+        p
     }
 }
 #[test]

@@ -248,7 +248,12 @@ pub struct MutationStatement {
 }
 
 /// What parsing returns.
+///
+/// Not exhaustive: outside this crate, start from [`ParseResult::default`]
+/// (or a parse) and set fields, and match with `..`, so a new field is not a
+/// breaking change.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ParseResult {
     /// The element tree, from the entry statement; `None` when it isn't a component.
     pub root: Option<Element>,
@@ -259,6 +264,14 @@ pub struct ParseResult {
     pub meta: Meta,
     /// `$name` → initial value, including `$name`s used but never declared (null).
     pub state_declarations: JsObject<Value>,
+    /// `$name`s declared with a default that came out `undefined`, which JSON
+    /// (and so [`ParseResult::state_declarations`]) leaves out. The reference's
+    /// `stateDeclarations` keeps each as a key holding `undefined`, so a store
+    /// initialized from it clears a pristine value. In program order, each
+    /// with the number of `state_declarations` entries declared before it.
+    /// [`ParseResult::state_entries`] reads both in the reference's order.
+    /// Not part of the JSON.
+    pub undefined_state_declarations: Vec<(usize, String)>,
     /// `Query(...)` statements, in program order.
     pub query_statements: Vec<QueryStatement>,
     /// `Mutation(...)` statements, in program order.
@@ -281,7 +294,49 @@ pub struct ParseResult {
     pub size_limited: bool,
 }
 
+/// Every state declaration of a [`ParseResult`], as the reference's
+/// `stateDeclarations` lists them: see [`ParseResult::state_entries`].
+#[derive(Clone, Debug)]
+pub struct StateEntries<'a> {
+    result: &'a ParseResult,
+    defined: usize,
+    undefined: usize,
+}
+
+impl<'a> Iterator for StateEntries<'a> {
+    type Item = (&'a str, Option<&'a Value>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let undefined = self
+            .result
+            .undefined_state_declarations
+            .get(self.undefined)
+            .filter(|(before, _)| *before <= self.defined);
+        if let Some((_, name)) = undefined {
+            self.undefined += 1;
+            return Some((name.as_str(), None));
+        }
+        let (name, value) = self.result.state_declarations.get_index(self.defined)?;
+        self.defined += 1;
+        Some((name.as_str(), Some(value)))
+    }
+}
+
 impl ParseResult {
+    /// Every state declaration in the reference's `stateDeclarations` order,
+    /// what a store initializes from: each defined one with its value, and
+    /// each that came out `undefined`
+    /// ([`ParseResult::undefined_state_declarations`]) with `None`. Names are
+    /// `$name`s, never array indexes, so insertion order is property order.
+    /// Allocates nothing.
+    pub fn state_entries(&self) -> StateEntries<'_> {
+        StateEntries {
+            result: self,
+            defined: 0,
+            undefined: 0,
+        }
+    }
+
     /// No root, nothing found.
     pub(crate) fn empty(incomplete: bool) -> ParseResult {
         ParseResult {

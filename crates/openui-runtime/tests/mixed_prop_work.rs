@@ -83,15 +83,16 @@ fn root_bytes(root: &Option<openui_runtime::Value>) -> usize {
     use openui_lang::{Element, JsObject, ParseResult};
     let mut props = JsObject::new();
     props.define("v", root.clone().unwrap_or(openui_runtime::Value::Null));
-    let json = ParseResult {
-        root: Some(Element {
+    let json = {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: "".into(),
             props,
             partial: false,
             has_dynamic_props: false,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     }
     .to_json();
     let start = json.find("\"v\":").unwrap() + 4;

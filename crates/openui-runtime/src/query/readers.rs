@@ -263,31 +263,30 @@ impl QueryManager {
                 &mut work,
             )?;
             let program = input.shared_result.cloned().unwrap_or_else(|| {
-                Arc::new(ParseResult {
-                    // Only stale readers need their expressions again. Preserve
-                    // positions and completeness without retaining unrelated ASTs.
-                    query_statements: input
-                        .result
-                        .query_statements
-                        .iter()
-                        .map(|s| {
-                            let reader = (s.complete
-                                && s.wait_for.as_ref().is_some_and(|reads| !reads.is_empty()))
-                            .then_some(s);
-                            QueryStatement {
-                                statement_id: s.statement_id.clone(),
-                                complete: s.complete,
-                                tool: reader.and_then(|s| s.tool.clone()),
-                                args: reader.and_then(|s| s.args.clone()),
-                                defaults: reader.and_then(|s| s.defaults.clone()),
-                                deps: reader.and_then(|s| s.deps.clone()),
-                                wait_for: reader.and_then(|s| s.wait_for.clone()),
-                                refresh: reader.and_then(|s| s.refresh.clone()),
-                            }
-                        })
-                        .collect(),
-                    ..ParseResult::default()
-                })
+                let mut program = ParseResult::default();
+                // Only stale readers need their expressions again. Preserve
+                // positions and completeness without retaining unrelated ASTs.
+                program.query_statements = input
+                    .result
+                    .query_statements
+                    .iter()
+                    .map(|s| {
+                        let reader = (s.complete
+                            && s.wait_for.as_ref().is_some_and(|reads| !reads.is_empty()))
+                        .then_some(s);
+                        QueryStatement {
+                            statement_id: s.statement_id.clone(),
+                            complete: s.complete,
+                            tool: reader.and_then(|s| s.tool.clone()),
+                            args: reader.and_then(|s| s.args.clone()),
+                            defaults: reader.and_then(|s| s.defaults.clone()),
+                            deps: reader.and_then(|s| s.deps.clone()),
+                            wait_for: reader.and_then(|s| s.wait_for.clone()),
+                            refresh: reader.and_then(|s| s.refresh.clone()),
+                        }
+                    })
+                    .collect();
+                Arc::new(program)
             });
             self.readers = Some(ReaderPlan {
                 program,

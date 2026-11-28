@@ -282,16 +282,14 @@ impl TreeResult {
 pub(crate) fn value_json(value: &Value) -> String {
     let mut props = JsObject::new();
     props.define("v", value.clone());
-    let result = ParseResult {
-        root: Some(Element {
-            type_name: String::new(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        }),
-        ..ParseResult::default()
-    };
+    let mut result = ParseResult::default();
+    result.root = Some(Element {
+        type_name: String::new(),
+        props,
+        partial: false,
+        has_dynamic_props: false,
+        statement_id: None,
+    });
     let json = result.to_json();
     let prefix = "{\"root\":{\"type\":\"element\",\"typeName\":\"\",\"props\":{\"v\":";
     let suffix = "},\"partial\":false,\"hasDynamicProps\":false},\"meta\":";

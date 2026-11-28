@@ -478,7 +478,7 @@ pub(crate) fn build_result(
 
     // Fixed for this program by `Limits::for_program`, whatever the length.
     let work = limits.work_for(0);
-    let (state_declarations, query_statements, mutation_statements) =
+    let (state_declarations, undefined_state_declarations, query_statements, mutation_statements) =
         extract_statements(ctx.table, &mut ctx, partial.as_ref(), work, reuse);
 
     // `no-root`, which streaming consumers read only once the stream ends.
@@ -543,6 +543,7 @@ pub(crate) fn build_result(
             errors: flatten_errors(&frame.errors),
         },
         state_declarations,
+        undefined_state_declarations,
         query_statements,
         mutation_statements,
         depth_limited: frame.limited,
@@ -574,16 +575,18 @@ fn names_size(names: &[String]) -> usize {
     r#","waitFor":[]"#.len() + names.iter().map(|n| json_string_len(n) + 3).sum::<usize>()
 }
 
-/// State initial values (materialized), plus queries and mutations as written.
-/// Any `$name` used anywhere but never declared is declared as null, except
-/// one still growing at the end of a stream, in the statements it ends.
+/// State initial values (materialized), those that came out `undefined` (see
+/// [`ParseResult::undefined_state_declarations`]), plus queries and mutations
+/// as written. Any `$name` used anywhere but never declared is declared as
+/// null, except one still growing at the end of a stream, in the statements
+/// it ends.
 fn extract_statements(
     table: &Table,
     ctx: &mut Ctx,
     partial: Option<&PartialRef>,
     work: usize,
     reuse: Option<&mut Reuse>,
-) -> (JsObject<Value>, Vec<QueryStatement>, Vec<MutationStatement>) {
+) -> Statements {
     let mut state = JsObject::new();
     let mut queries = Vec::new();
     let mut mutations = Vec::new();
@@ -670,6 +673,7 @@ fn extract_statements(
     // written after them has the room they left.
     ctx.size = ctx.size - expressions_size + evaluated.built;
     let (mut state, undefined) = (evaluated.state, evaluated.undefined);
+    let undefined_names: HashSet<&str> = undefined.iter().map(|(_, n)| n.as_str()).collect();
     // A query waits for the queries it reads; ones that read each other can
     // never start.
     query_cycles(&queries, |found| {
@@ -698,7 +702,7 @@ fn extract_statements(
             if partial.is_some_and(|p| p.name == name && p.slots.contains(&slot)) {
                 continue;
             }
-            if !state.has(name) && !undefined.contains(name) {
+            if !state.has(name) && !undefined_names.contains(name.as_str()) {
                 if !ctx.grow(STATE_WRAPPER + json_string_len(name) + "null".len()) {
                     break 'declare;
                 }
@@ -706,5 +710,13 @@ fn extract_statements(
             }
         }
     }
-    (state, queries, mutations)
+    (state, undefined, queries, mutations)
 }
+
+/// What [`extract_statements`] finds.
+type Statements = (
+    JsObject<Value>,
+    Vec<(usize, String)>,
+    Vec<QueryStatement>,
+    Vec<MutationStatement>,
+);

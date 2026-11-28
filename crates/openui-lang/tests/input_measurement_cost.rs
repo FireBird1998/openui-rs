@@ -38,10 +38,8 @@ fn shared() -> ParseResult {
             mapped_props: Some(props),
         },
     ]));
-    let mut p = ParseResult {
-        root_expression: Some(Arc::new(root)),
-        ..ParseResult::default()
-    };
+    let mut p = ParseResult::default();
+    p.root_expression = Some(Arc::new(root));
     let value = Value::Ast(leaf);
     p.state_declarations.define("$a", value.clone());
     p.state_declarations.define("$b", value);

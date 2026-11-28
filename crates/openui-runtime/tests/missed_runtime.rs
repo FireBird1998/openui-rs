@@ -17,15 +17,16 @@ fn object(fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 fn root(v: Value) -> ParseResult {
     let mut props = JsObject::new();
     props.define("a", v);
-    ParseResult {
-        root: Some(Element {
+    {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: "Box".into(),
             props,
             partial: false,
             has_dynamic_props: true,
             statement_id: None,
-        }),
-        ..Default::default()
+        });
+        p
     }
 }
 fn limits(dim: &str, n: usize) -> Limits {

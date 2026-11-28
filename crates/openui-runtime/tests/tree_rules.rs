@@ -233,12 +233,13 @@ fn chain_tree(depth: usize, expressions: usize) -> ParseResult {
             statement_id: None,
         }));
     }
-    ParseResult {
-        root: match &v {
+    {
+        let mut p = ParseResult::default();
+        p.root = match &v {
             Value::Element(e) => Some((**e).clone()),
             _ => None,
-        },
-        ..ParseResult::default()
+        };
+        p
     }
 }
 #[test]
@@ -446,16 +447,14 @@ fn error_bytes_are_bounded_before_formatting_many_large_diagnostics() {
     for i in 0..256 {
         props.define(format!("p{i}"), Value::Ast(expression.clone()));
     }
-    let p = ParseResult {
-        root: Some(Element {
-            type_name: "T".repeat(32_000),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }),
-        ..ParseResult::default()
-    };
+    let mut p = ParseResult::default();
+    p.root = Some(Element {
+        type_name: "T".repeat(32_000),
+        props,
+        partial: false,
+        has_dynamic_props: true,
+        statement_id: None,
+    });
     let mut bad = JsObject::new();
     bad.define("toString", Value::Null);
     let mut s = Store::new();

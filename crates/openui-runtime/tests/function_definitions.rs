@@ -41,16 +41,14 @@ fn definition_fields_match_the_reference() {
         let Some(Value::Obj(props)) = root.get("props") else {
             panic!("props")
         };
-        let p = ParseResult {
-            root: Some(Element {
-                type_name: "Box".into(),
-                props: props.as_ref().clone(),
-                partial: false,
-                has_dynamic_props: true,
-                statement_id: None,
-            }),
-            ..Default::default()
-        };
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
+            type_name: "Box".into(),
+            props: props.as_ref().clone(),
+            partial: false,
+            has_dynamic_props: true,
+            statement_id: None,
+        });
         let r = evaluate_tree(TreeInput::new(&p).with_functions(&functions), &Store::new());
         assert!(!r.size_limited && !r.depth_limited, "{}", c["name"]);
         let want = openui_lang::stringify_json(&c["expected"]);

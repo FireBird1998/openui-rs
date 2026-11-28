@@ -150,6 +150,28 @@ impl Store {
         projected: Option<&JsObject<Value>>,
         read: impl FnOnce(&Store) -> Result<T, E>,
     ) -> Result<(InitializationResult, InitializationResult, T), E> {
+        self.initialize_entries_transaction(
+            || defaults.iter().map(|(k, v)| (k.as_str(), Some(v))),
+            persisted,
+            projected,
+            read,
+        )
+    }
+    /// [`Store::initialize_transaction`] with declarations given as entries,
+    /// read once per batch: `None` is a declaration whose default is
+    /// `undefined`, as [`openui_lang::ParseResult::state_entries`] lists
+    /// them. Like the reference's `initialize`, such a declaration clears a
+    /// pristine value and keeps a user-set or persisted one.
+    pub fn initialize_entries_transaction<'a, I, T, E>(
+        &mut self,
+        defaults: impl Fn() -> I,
+        persisted: &'a JsObject<Value>,
+        projected: Option<&'a JsObject<Value>>,
+        read: impl FnOnce(&Store) -> Result<T, E>,
+    ) -> Result<(InitializationResult, InitializationResult, T), E>
+    where
+        I: IntoIterator<Item = (&'a str, Option<&'a Value>)>,
+    {
         let mut candidate = Self {
             action_session: self.action_session.clone(),
             actions: self.actions.clone(),
@@ -165,13 +187,13 @@ impl Store {
         let projection = projected
             .map(|values| {
                 candidate.initialize(
-                    defaults.iter().map(|(k, v)| (k.as_str(), Some(v))),
+                    defaults(),
                     values.iter().map(|(k, v)| (k.as_str(), Some(v))),
                 )
             })
             .unwrap_or_default();
         let initialization = candidate.initialize(
-            defaults.iter().map(|(k, v)| (k.as_str(), Some(v))),
+            defaults(),
             persisted.iter().map(|(k, v)| (k.as_str(), Some(v))),
         );
         let output = read(&candidate)?;

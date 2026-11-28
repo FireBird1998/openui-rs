@@ -102,15 +102,16 @@ pub fn shaped(mut p: ParseResult) -> ParseResult {
 fn shaped_value(value: Value) -> Value {
     let mut props = JsObject::new();
     props.define("a", value);
-    let p = shaped(ParseResult {
-        root: Some(Element {
+    let p = shaped({
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: "Box".into(),
             props,
             partial: false,
             has_dynamic_props: true,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     });
     p.root.unwrap().props.get("a").unwrap().clone()
 }

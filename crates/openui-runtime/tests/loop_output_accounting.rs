@@ -30,16 +30,14 @@ fn expr(source: &str) -> Value {
 fn shaped_value(value: &Value) -> Value {
     let mut props = JsObject::new();
     props.define("a", value.clone());
-    let p = ParseResult {
-        root: Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }),
-        ..ParseResult::default()
-    };
+    let mut p = ParseResult::default();
+    p.root = Some(Element {
+        type_name: "Box".into(),
+        props,
+        partial: false,
+        has_dynamic_props: true,
+        statement_id: None,
+    });
     Value::from_json(&parse_json(&p.to_json()).unwrap()["root"]["props"]["a"])
 }
 fn minimum(p: &ParseResult, s: &Store, work: bool) -> usize {

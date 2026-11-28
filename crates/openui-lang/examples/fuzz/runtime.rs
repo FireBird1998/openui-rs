@@ -344,10 +344,7 @@ fn replay(c: &Value, root: &Path) -> Result<Value> {
         }
         let values: Vec<_> = object(&persistence).map(|(k, v)| (k, runtime(v))).collect();
         let initialized = store.initialize(
-            result
-                .state_declarations
-                .iter()
-                .map(|(k, v)| (k.as_str(), Some(v))),
+            result.state_entries(),
             values.iter().map(|(k, v)| (k.as_str(), Some(v))),
         );
         if !initialized.refused.is_empty() {
@@ -505,13 +502,7 @@ fn replay(c: &Value, root: &Path) -> Result<Value> {
                 "program" => {
                     result = parse(text(get(op, "program")), &library, None);
                     if !store
-                        .initialize(
-                            result
-                                .state_declarations
-                                .iter()
-                                .map(|(k, v)| (k.as_str(), Some(v))),
-                            [],
-                        )
+                        .initialize(result.state_entries(), [])
                         .refused
                         .is_empty()
                     {

@@ -35,16 +35,14 @@ fn steps(v: &Value) -> &[Value] {
 fn json(v: &Value) -> String {
     let mut props = JsObject::new();
     props.define("v", v.clone());
-    let p = ParseResult {
-        root: Some(openui_lang::Element {
-            type_name: "".into(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        }),
-        ..Default::default()
-    };
+    let mut p = ParseResult::default();
+    p.root = Some(openui_lang::Element {
+        type_name: "".into(),
+        props,
+        partial: false,
+        has_dynamic_props: false,
+        statement_id: None,
+    });
     let s = p.to_json();
     let s = s
         .strip_prefix("{\"root\":{\"type\":\"element\",\"typeName\":\"\",\"props\":{\"v\":")

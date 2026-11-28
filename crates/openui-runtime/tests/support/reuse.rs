@@ -116,15 +116,16 @@ pub fn supplied(width: usize) -> (Store, JsObject<Value>) {
         let value = if data {
             let mut props = JsObject::new();
             props.define("a", value);
-            let p = shaped(ParseResult {
-                root: Some(openui_lang::Element {
+            let p = shaped({
+                let mut p = ParseResult::default();
+                p.root = Some(openui_lang::Element {
                     type_name: "Box".into(),
                     props,
                     partial: false,
                     has_dynamic_props: true,
                     statement_id: None,
-                }),
-                ..ParseResult::default()
+                });
+                p
             });
             p.root.unwrap().props.get("a").unwrap().clone()
         } else {

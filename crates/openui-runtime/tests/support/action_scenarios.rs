@@ -160,7 +160,6 @@ fn corpus_action_scenarios_match_the_renderer() {
                 &library,
                 &mut store,
                 persistence,
-                &source,
                 case,
                 &bindings,
                 &schema,

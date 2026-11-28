@@ -49,13 +49,7 @@ pub(super) fn validate(c: &Value) -> Result<()> {
 fn initialize(result: &ParseResult) -> Result<Store> {
     let mut store = Store::new();
     if !store
-        .initialize(
-            result
-                .state_declarations
-                .iter()
-                .map(|(k, v)| (k.as_str(), Some(v))),
-            [],
-        )
+        .initialize(result.state_entries(), [])
         .refused
         .is_empty()
     {

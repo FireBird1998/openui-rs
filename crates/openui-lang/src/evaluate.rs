@@ -534,9 +534,10 @@ fn number_cost(n: f64) -> usize {
 /// A parse's state defaults, evaluated.
 pub(crate) struct Evaluated {
     pub state: JsObject<Value>,
-    /// Those that came out `undefined`: left out of the result, as JSON
-    /// leaves them, but declared all the same.
-    pub undefined: HashSet<String>,
+    /// Those that came out `undefined`: left out of `state`, as JSON leaves
+    /// them, but declared all the same. In program order, each with the
+    /// number of `state` entries declared before it.
+    pub undefined: Vec<(usize, String)>,
     /// One ran out of room or work, or went too deep, and is null.
     pub size_limited: bool,
     pub depth_limited: bool,
@@ -562,7 +563,7 @@ pub(crate) fn state_defaults(
 ) -> Evaluated {
     let mut out = Evaluated {
         state: JsObject::new(),
-        undefined: HashSet::new(),
+        undefined: Vec::new(),
         size_limited: false,
         depth_limited: false,
         built: 0,
@@ -808,9 +809,7 @@ fn evaluate_default(
             out.built += took.room;
             match ran.value {
                 Some(v) => out.state.set(id.clone(), v),
-                None => {
-                    out.undefined.insert(id.clone());
-                }
+                None => out.undefined.push((out.state.len(), id.clone())),
             }
             declared.evaluated.define(id.clone(), ran.js);
         }
@@ -991,9 +990,7 @@ impl Record {
         };
         match &gave.value {
             Some(v) => out.state.set(id.to_owned(), v.clone()),
-            None => {
-                out.undefined.insert(id.to_owned());
-            }
+            None => out.undefined.push((out.state.len(), id.to_owned())),
         }
         declared.evaluated.define(id.to_owned(), gave.js.clone());
     }
@@ -1158,9 +1155,32 @@ struct Aliases {
 
 impl crate::ParseResult {
     /// Whether the parsed inputs to query and mutation registration match.
-    /// State initialization uses every declaration, in order. Expressions
-    /// already contain the ordinary statements they reference. The walk is
-    /// bounded by the expanded declarations in the admitted parse results.
+    /// The defined state declarations are compared with their values, in
+    /// order. Expressions already contain the ordinary statements they
+    /// reference. The walk is bounded by the expanded declarations in the
+    /// admitted parse results.
+    ///
+    /// Declarations that came out `undefined`
+    /// ([`ParseResult::undefined_state_declarations`]) are not compared, so
+    /// two results that differ only in those count as the same program here.
+    /// The reason is what they can change. A statement reads state by name,
+    /// and an undefined declaration only gives its name the value
+    /// `undefined`. The parser declares every `$name` used anywhere and
+    /// neither defined nor undefined as null in `state_declarations`. So when
+    /// the defined declarations match, a name a statement reads is undefined
+    /// in both results or in neither. The two cases where that null is not
+    /// written are a parse cut short (`size_limited`, compared above) and a
+    /// name still growing at the end of a stream, inside the statement it
+    /// ends (compared with the statements). The undefined declarations that
+    /// can differ are then ones no statement reads, and registration does not
+    /// depend on them.
+    ///
+    /// Clearing those names is not decided here. Installing a program
+    /// initializes the store from [`ParseResult::state_entries`], which lists
+    /// them, whatever this returns.
+    ///
+    /// [`ParseResult::undefined_state_declarations`]: crate::ParseResult::undefined_state_declarations
+    /// [`ParseResult::state_entries`]: crate::ParseResult::state_entries
     pub fn same_registration_inputs(&self, other: &Self) -> bool {
         let mut pairs = Aliases {
             registration: true,

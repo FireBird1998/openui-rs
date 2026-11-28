@@ -34,13 +34,7 @@ fn parse_program(
 ) -> ParseResult {
     let program = parse_with_limits(source, library, None, limits);
     // A refused default is part of the input; the program still runs.
-    let _ = store.initialize(
-        program
-            .state_declarations
-            .iter()
-            .map(|(name, value)| (name.as_str(), Some(value))),
-        [],
-    );
+    let _ = store.initialize(program.state_entries(), []);
     crate::checks::check(source.len(), limits, &program);
     program
 }

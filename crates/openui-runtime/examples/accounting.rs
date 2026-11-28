@@ -54,12 +54,7 @@ fn main() {
             }
         }
         let mut store = Store::new();
-        let _ = store.initialize(
-            p.state_declarations
-                .iter()
-                .map(|(k, v)| (k.as_str(), Some(v))),
-            None,
-        );
+        let _ = store.initialize(p.state_entries(), None);
         if persisted {
             let golden = load(dir.join(format!("golden/runtime/{name}.oneshot.json")));
             if let Some(saved) = golden["saved"].as_object() {

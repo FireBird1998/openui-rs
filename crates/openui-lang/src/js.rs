@@ -504,6 +504,11 @@ impl<V> JsObject<V> {
         self.entries.iter()
     }
 
+    /// The entry at `index` in insertion order.
+    pub(crate) fn get_index(&self, index: usize) -> Option<(&String, &V)> {
+        self.entries.get_index(index)
+    }
+
     /// Values in JavaScript property order.
     pub fn values(&self) -> impl Iterator<Item = &V> {
         self.iter().map(|(_, v)| v)

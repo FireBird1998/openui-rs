@@ -62,12 +62,7 @@ fn main() {
                 root.props = fields;
             }
             let mut store = Store::new();
-            let initialized = store.initialize(
-                p.state_declarations
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), Some(v))),
-                [],
-            );
+            let initialized = store.initialize(p.state_entries(), []);
             assert!(initialized.refused.is_empty());
             let result = evaluate_tree_with_limits(TreeInput::new(&p), &store, Limits::DEFAULT);
             println!(

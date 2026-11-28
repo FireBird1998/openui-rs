@@ -77,15 +77,16 @@ fn load(p: &Path) -> Value {
 fn json(v: &Value) -> String {
     let mut props = JsObject::new();
     props.define("v", v.clone());
-    let p = ParseResult {
-        root: Some(Element {
+    let p = {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: String::new(),
             props,
             partial: false,
             has_dynamic_props: false,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     }
     .to_json();
     let s = p
@@ -109,15 +110,11 @@ fn observe(
     library: &Library,
     store: &mut Store,
     saved: &Value,
-    source: &str,
     case_input: &Value,
     bindings: &BindingProps,
     schema: &openui_lang::JsonValue,
 ) -> String {
-    observe_retained(
-        result, library, store, saved, source, case_input, bindings, schema,
-    )
-    .0
+    observe_retained(result, library, store, saved, case_input, bindings, schema).0
 }
 #[allow(clippy::too_many_arguments)]
 fn observe_retained(
@@ -125,45 +122,15 @@ fn observe_retained(
     library: &Library,
     store: &mut Store,
     saved: &Value,
-    source: &str,
     case_input: &Value,
     bindings: &BindingProps,
     schema: &openui_lang::JsonValue,
 ) -> (String, Option<Value>) {
     let p = entries(saved);
-    // JSON omits top-level undefined declarations. Preserve their *presence*
-    // for initialize using public statement stages, without changing the core.
-    let (closed, _) = openui_lang::auto_close(&openui_lang::preprocess(source));
-    let statements = if source.contains('$') {
-        openui_lang::split(&openui_lang::tokenize(&closed))
-    } else {
-        Vec::new()
-    };
-    let runtime_names: BTreeSet<_> = result
-        .query_statements
-        .iter()
-        .map(|q| q.statement_id.as_str())
-        .chain(
-            result
-                .mutation_statements
-                .iter()
-                .map(|m| m.statement_id.as_str()),
-        )
-        .collect();
-    let mut defaults = JsObject::new();
-    for statement in &statements {
-        if statement.id.starts_with('$') && !runtime_names.contains(statement.id.as_str()) {
-            defaults.define(
-                statement.id.clone(),
-                result.state_declarations.get(&statement.id),
-            );
-        }
-    }
-    for (k, v) in result.state_declarations.iter() {
-        defaults.define(k.clone(), Some(v));
-    }
+    // Every declaration, those that came out `undefined` included, as the
+    // reference's `stateDeclarations` lists them and the session uses (#270).
     let initialized = store.initialize(
-        defaults.iter().map(|(k, v)| (k.as_str(), *v)),
+        result.state_entries(),
         p.iter().map(|(k, v)| (k.as_str(), Some(*v))).chain(
             entries(get(case_input, "stateValues"))
                 .iter()
@@ -560,7 +527,6 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                 &library,
                 &mut Store::new(),
                 persistence,
-                &input,
                 c,
                 &bindings,
                 &schema,
@@ -628,7 +594,6 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                     &library,
                     &mut store,
                     persistence,
-                    &input,
                     c,
                     &bindings,
                     &schema,
@@ -857,7 +822,6 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                     *c = if *c == 'Z' { 'Y' } else { 'Z' };
                 }
                 let mut pos = 0;
-                let mut source = String::new();
                 let fixed_sizes;
                 let sizes: &[Value] = if matches!(get(plan, "sizes"), Value::Arr(_)) {
                     arr(get(plan, "sizes"))
@@ -921,15 +885,13 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                                     .iter()
                                     .take(n)
                                     .collect();
-                                source = s;
-                                parser.set(&source)
+                                parser.set(&s)
                             }
                         }
                     } else if let Some(n) = sizes.get(step) {
                         let n = number(n);
                         let s: String = cps.iter().skip(pos).take(n).collect();
                         pos += n;
-                        source.push_str(&s);
                         parser.push(&s)
                     } else {
                         parser.finish()
@@ -947,7 +909,6 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                         &library,
                         &mut store,
                         persistence,
-                        &source,
                         c,
                         &bindings,
                         &schema,

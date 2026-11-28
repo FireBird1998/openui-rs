@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Replacing a session's program now clears a state variable whose declaration
+  became `undefined` (`$pick = $items[5]` past the end), as upstream's
+  `store.initialize` does (#270). Until now the shared session core kept the
+  value from the earlier program, and the WebAssembly and Kotlin bindings
+  drew it mid-stream and once settled. Swift uses the same core, but this
+  was not run on Swift. This affected `replaceProgram`,
+  `replaceProgramWithResponse`, `setResponse` and `initialize`. A user-set
+  or persisted value is still kept, and the cleared variable stays pristine.
+  There has been no tagged
+  release; this changes the behaviour of main up to 6d68706. For Rust,
+  `ParseResult` gains `undefined_state_declarations` and `state_entries()`,
+  and `Store` gains `initialize_entries_transaction`.
+- **Breaking (Rust API):** `ParseResult` has a new public field,
+  `undefined_state_declarations` (#270), and is now `#[non_exhaustive]`.
+  Code outside `openui-lang` that builds a `ParseResult` with a struct
+  literal, `..ParseResult::default()` included, or matches it without `..`,
+  no longer compiles. Start from `ParseResult::default()` (or a parse) and
+  set fields instead. Later fields will not break callers again. Code that
+  reads `state_declarations` to initialize a store should read
+  `state_entries()`, which also lists the declarations that came out
+  `undefined`.
 - Swift Intelligent UI draws pie and donut charts (#180). The stacked legend
   moves beside the plot at 400 points and toggles categories. Hover shows
   values or percentages, and the donut draws a coloured band over its track.

@@ -1058,8 +1058,10 @@ impl SessionCore {
         )?;
         let registered = self.registered.for_install(&self.program, &program.inner);
         let (projection, initialization, ((tree, json, snapshot, version), update)) =
-            self.store.initialize_transaction(
-                &program.inner.state_declarations,
+            // Every declaration, those that came out `undefined` included, as
+            // the reference's `store.initialize` receives them (#270).
+            self.store.initialize_entries_transaction(
+                || program.inner.state_entries(),
                 &persisted,
                 projected.as_ref(),
                 |store| {
@@ -1197,10 +1199,7 @@ impl SessionCore {
                 .transpose()?
                 .unwrap_or_default();
             let result = s.store.initialize(
-                s.program
-                    .state_declarations
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), Some(v))),
+                s.program.state_entries(),
                 persisted.iter().map(|(k, v)| (k.as_str(), Some(v))),
             );
             Ok(InitializationOutput {

@@ -477,8 +477,8 @@ pub use response_bundle::{
 #[doc(hidden)]
 pub use response_bundle::{response_bundle_json_utf16, response_draw_json_utf16};
 pub use result::{
-    Element, Meta, MutationStatement, ParseResult, QueryStatement, Severity, ValidationError,
-    ValidationErrorCode, Value,
+    Element, Meta, MutationStatement, ParseResult, QueryStatement, Severity, StateEntries,
+    ValidationError, ValidationErrorCode, Value,
 };
 pub use serialize::{SerializeError, json_to_openui, json_to_openui_with_limits};
 pub use statements::{IdKind, RawStatement, auto_close, split};

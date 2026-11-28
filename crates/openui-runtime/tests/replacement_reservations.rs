@@ -24,15 +24,16 @@ fn element(width: usize) -> Value {
 fn bytes(value: &Value) -> usize {
     let mut props = JsObject::new();
     props.define("v", value.clone());
-    let json = ParseResult {
-        root: Some(Element {
+    let json = {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: "".into(),
             props,
             partial: false,
             has_dynamic_props: false,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     }
     .to_json();
     let start = json.find("\"v\":").unwrap() + 4;

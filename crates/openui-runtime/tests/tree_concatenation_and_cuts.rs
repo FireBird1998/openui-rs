@@ -36,15 +36,16 @@ fn text(v: &Value) -> &str {
 fn json(v: &Value) -> String {
     let mut props = JsObject::new();
     props.define("v", v.clone());
-    let p = ParseResult {
-        root: Some(Element {
+    let p = {
+        let mut p = ParseResult::default();
+        p.root = Some(Element {
             type_name: String::new(),
             props,
             partial: false,
             has_dynamic_props: false,
             statement_id: None,
-        }),
-        ..ParseResult::default()
+        });
+        p
     }
     .to_json();
     let s = p
