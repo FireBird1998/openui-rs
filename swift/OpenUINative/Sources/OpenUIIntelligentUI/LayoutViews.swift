@@ -58,6 +58,10 @@ extension Element {
         props.first { $0.name == name }?.value
     }
 
+    /// Upstream's Celebration portals its confetti and renders nothing in
+    /// place, so CSS sibling and child selectors never see it.
+    var rendersNothingInPlace: Bool { typeName == "Celebration" }
+
     // renderDeep flattens fragments. CSS collects adjacent DOM text nodes in
     // one anonymous flex item. Element sibling selectors skip those text nodes.
     var layoutChildren: [LayoutChild] {
@@ -89,7 +93,9 @@ extension Element {
                 if child.typeName == "Chart", ChartRows.hasNoRowsOrCategory(child) { continue }
                 flushText()
                 children.append(LayoutChild(id: path, content: .element(child), previous: previous))
-                previous = child
+                // A Celebration renders nothing in place, so the next
+                // sibling's flow spacing follows the one before it.
+                if !child.rendersNothingInPlace { previous = child }
             case let .scalar(primitive):
                 if text.isEmpty { textPath = path }
                 switch primitive {
@@ -232,6 +238,7 @@ private struct LayoutPanel: View {
     private func item(_ child: Element, previous: Element?) -> FlexItem {
         var item = FlexItem()
         item.nonwrappingCarousel = child.typeName == "Carousel"
+        item.outOfFlow = child.rendersNothingInPlace
         item.margin = margin(after: previous, before: child)
         if child.typeName == "Badge" { item.selfAlignment = element.typeName == "Row" ? .center : .start }
         if element.row && child.typeName == "Button" { item.selfAlignment = .center }
@@ -264,7 +271,8 @@ private struct LayoutPanel: View {
             } else if case .number? = child.prop("width")?.ruleScalar {
                 item.fixed = true
             }
-            let elements = child.layoutChildren.compactMap(\.element)
+            // :only-child, where a Celebration is absent from the DOM.
+            let elements = child.layoutChildren.compactMap(\.element).filter { !$0.rendersNothingInPlace }
             item.photoBox = elements.count == 1 && elements.first?.typeName == "Image"
         }
         return item
@@ -273,7 +281,7 @@ private struct LayoutPanel: View {
     var body: some View {
         let e = element
         let children = e.layoutChildren
-        let second = children.lazy.filter { $0.element != nil }.dropFirst().first?.id
+        let second = children.lazy.filter { $0.element.map { !$0.rendersNothingInPlace } ?? false }.dropFirst().first?.id
         let media = e.row && children.contains { $0.element?.typeName == "Image" }
         let align = media ? FlexAlign.start : e.prop("align")?.ruleScalar?.string.flatMap(FlexAlign.init)
             ?? (e.row ? .center : .stretch)
