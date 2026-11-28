@@ -76,6 +76,29 @@ FRAME_TESTS = (
     "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
     # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
     "mathInlineCopyWritesEverySourceByte()",
+    # YouTubePlayerTests: the mounted player against its loopback fixture.
+    "onlyTheBuiltEmbedAddressLoadsWithNoReferrerOrSharedCookie()",
+    "navigationFramesAndPopupsOutsideTheEmbedAreRefusedAndClickedLinksGoToTheBrowser()",
+    "aRedirectedEmbedIsRefusedBeforeItsTargetIsRequested()",
+    "theVideoLoadsOnlyOnceItsBoxComesIntoView()",
+    "aStreamedVideoWaitsForItsFullStatement()",
+    "aPlayingVideoKeepsItsPageWhenItsWindowHidesAndShows(_:)",
+    "closingTheWindowStopsTheVideoAndReopeningLoadsItAfresh()",
+    "removingTheVideoClosesItsPage()",
+    "onlyClicksInsideTheVideoReachIt()",
+    "aCrossOriginRedirectIsRefusedAndTheOtherOriginGetsNoRequest()",
+    "aRedirectPastTheRequestPolicyIsRefusedByTheResponsePolicy()",
+    "aServiceWorkerDoesNotOutliveItsClosedWindow()",
+    "aSourcelessFrameNavigatedByScriptIsRefused()",
+    "newWindowLinksWithOtherSchemesOpenNothing()",
+    "anEmbedServedAsADownloadIsRefusedAndNothingIsWritten()",
+    "aBasicChallengeShowsNoSheetAndIsNotRetriedWithCredentials()",
+    "javaScriptPanelsAndTheFilePickerOpenNothing()",
+    "aScriptClickOnANewWindowLinkIsNotHandedOff()",
+    "closingTheWindowDuringFullscreenReleasesThePlayer()",
+    "oneRealClickHandsOffAtMostOnce()",
+    "anEndedPageIsReopenedOnceWhileItsWindowShows()",
+    "anEndedPageInAHiddenWindowIsNotReopened()",
 )
 DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
 # The reduced halves of the Carousel motion tests. They pin Reduce Motion on
