@@ -79,6 +79,9 @@ dependencies {
     // so its parts don't mix 1.8 and 1.9.
     implementation("androidx.compose.foundation:foundation:1.9.0")
     implementation("androidx.compose.ui:ui:1.9.0")
+    // LocalLifecycleOwner, for pausing queries with the screen (QueryLifecycle.kt):
+    // the version Compose UI 1.9.0 already brings.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     // UniFFI's Kotlin bindings call the core through JNA; its .aar carries

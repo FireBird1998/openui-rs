@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -26,17 +27,33 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * Performs one tool call for a live program's queries and mutations: the
  * evaluated tool name and arguments in, the tool's result out. [arguments]
- * is null when the program gave none (undefined). Throw a
- * [ToolProviderException] to choose the failure; any other exception is a
- * failed call with the exception's message. The function is called in the
- * coroutine scope given to [attachToolProvider], once per call, and many
- * calls can be in flight at once: like any suspending function it should not
- * block its thread. Nothing times it out: a call that never returns leaves
- * its query loading. An app that wants a timeout applies it here (ADR 0013).
+ * is null when the program gave none (undefined).
+ *
+ * What it throws becomes the call's failure. A [ToolProviderException]
+ * chooses the failure's code. Any other exception, and a
+ * [StackOverflowError], is a failed call (`tool-error`) with its message, or
+ * its class's name when it has none, as the JavaScript driver makes a
+ * `RangeError` one. A [CancellationException] while the driver did not
+ * cancel the call (a `withTimeout` inside the provider, say) is a failed
+ * call, "cancelled by provider". An [OutOfMemoryError] or any other
+ * [VirtualMachineError] ends the call as failed first, so nothing stays
+ * loading, and is then rethrown in the scope, where it reaches the scope's
+ * exception handler.
+ *
+ * The function is called in the coroutine scope given to
+ * [attachToolProvider], once per call, and many calls can be in flight at
+ * once: like any suspending function it should not block its thread. A
+ * provider may call the live program's suspending functions; one that
+ * blocks its thread on such a call (`runBlocking { live.set(…) }`) waits for
+ * ever, because the call it waits for needs a turn the provider's own
+ * delivery is queued behind. Nothing times a call out: one that never
+ * returns leaves its query loading. An app that wants a timeout applies it
+ * here (ADR 0013), and the call then ends as "cancelled by provider".
  */
 public fun interface ToolProvider {
     public suspend fun call(toolName: String, arguments: JsonElement?): JsonElement
@@ -47,18 +64,23 @@ public fun interface ToolProvider {
  * them. Each becomes the query's (or mutation's) error with upstream's code.
  */
 public sealed class ToolProviderException(message: String) : Exception(message) {
-    /**
-     * No tool has this name. Code `tool-not-found`; the available names, in
-     * order, become the error's hint.
-     */
-    public class ToolNotFound(public val availableTools: List<String>) :
-        ToolProviderException("tool not found; available: " + availableTools.joinToString())
+    /** No tool has this name. Code `tool-not-found`. */
+    public class ToolNotFound(
+        /** The names of the tools there are, in order: the error's hint ("Available tools: …"). */
+        public val availableTools: List<String>,
+    ) : ToolProviderException("tool not found; available: " + availableTools.joinToString())
 
     /** The tool ran and reported an error, as an MCP tool's `isError` response does. Code `mcp-error`. */
-    public class ToolReported(public val text: String) : ToolProviderException(text)
+    public class ToolReported(
+        /** The tool's error text: the error's message is upstream's "Query "<tool>" returned an error: <text>". */
+        public val text: String,
+    ) : ToolProviderException(text)
 
     /** The call itself failed. Code `tool-error`; this is also what any other exception becomes. */
-    public class Failed(public val text: String) : ToolProviderException(text)
+    public class Failed(
+        /** Why: the error's message is upstream's "Query "<tool>" failed: <text>". */
+        public val text: String,
+    ) : ToolProviderException(text)
 }
 
 /**
@@ -87,10 +109,13 @@ public class QueryIssue internal constructor(
     public val source: String,
     /** `tool-not-found`, `mcp-error` or `tool-error`. */
     public val code: String,
+    /** The error's text, as upstream words it, the tool's name and reason in it. */
     public val message: String,
+    /** The id of the statement (the query or mutation) that failed; null when the core names none. */
     public val statementId: String?,
     /** The tool name as the program gave it (not always a string). */
     public val toolName: JsonElement?,
+    /** More help where the core has it: for `tool-not-found`, the tools there are. */
     public val hint: String?,
     /** The error as the core gave it. */
     public val json: JsonObject,
@@ -136,14 +161,26 @@ public class ActionOutcome internal constructor(
  * from [timeSource]: a test passes a scope whose dispatcher it controls and
  * a time source that agrees with it. The core raises any shorter interval
  * to [minimumRefreshInterval], a whole number of milliseconds from 1 ms to
- * about 24 days.
+ * about 24 days (2,147,483,647 ms, the core's range); 1 s by default, the
+ * core's own default. Anything else is refused with
+ * [OpenUIException.Kind.InvalidArgument] before anything is done.
  *
  * Nothing times a call out. Calls in flight are cancelled, and their
  * outcomes ignored, when the live program is disposed, when queries pause
  * and on [detachToolProvider]. Errors with no caller to throw to (an
  * outcome the core refused to take, a timer's) reach [onError]. Refused with
- * [OpenUIException.Kind.RefusedWrite] while a provider is attached, and with
- * [OpenUIException.Kind.Disposed] after disposal.
+ * [OpenUIException.Kind.RefusedWrite] while a provider is attached, with
+ * [OpenUIException.Kind.InvalidArgument] for a [scope] that is already
+ * cancelled, and with [OpenUIException.Kind.Disposed] after disposal; a
+ * refused attach leaves nothing in [scope].
+ *
+ * The driver lives in [scope]. When [scope] is cancelled later, its calls
+ * end with it and the provider is detached, as [detachToolProvider] does:
+ * the queries are drawn as without one, and [onError] hears it once
+ * ([OpenUIException.Kind.InvalidArgument]). A scope that never ends (one
+ * with no job, such as `GlobalScope`) keeps the refresh timer running, and
+ * the live program reachable from it, until [LiveProgram.dispose] or
+ * [detachToolProvider].
  */
 public suspend fun LiveProgram.attachToolProvider(
     scope: CoroutineScope,
@@ -153,14 +190,16 @@ public suspend fun LiveProgram.attachToolProvider(
     onError: (OpenUIException) -> Unit = {},
     provider: ToolProvider,
 ) {
-    val minimum = minimumRefreshInterval.inWholeMilliseconds
-    require(minimum >= 0 && minimum.milliseconds == minimumRefreshInterval) {
-        "the minimum refresh interval must be a whole number of milliseconds"
+    val minimum = minimumRefreshMillis(minimumRefreshInterval)
+    if (scope.coroutineContext[Job]?.isActive == false) {
+        throw OpenUIException(OpenUIException.Kind.InvalidArgument, "the tool provider's coroutine scope is cancelled, so nothing was done")
     }
     turn { current ->
         if (driver != null) throw OpenUIException(OpenUIException.Kind.RefusedWrite, "a tool provider is already attached")
-        val attached = QueryDriver(this, scope, work, timeSource, provider, onAction, onError)
+        val attached = QueryDriver(this, work, timeSource, provider, onAction, onError)
         session.attachToolProviderAt(attached.now().toULong(), minimum.toULong())
+        // Only now that the core took it does the driver join the app's scope.
+        attached.start(scope)
         driver = attached
         try {
             val paused = queryPause.wanted
@@ -196,6 +235,18 @@ public suspend fun LiveProgram.detachToolProvider() {
     }
 }
 
+/** [interval] in whole milliseconds, if it is in the core's range (1 ms to `i32::MAX` ms); otherwise the refusal. */
+internal fun minimumRefreshMillis(interval: Duration): Long {
+    val ms = interval.inWholeMilliseconds
+    if (ms < 1 || ms > Int.MAX_VALUE || ms.milliseconds != interval) {
+        throw OpenUIException(
+            OpenUIException.Kind.InvalidArgument,
+            "the minimum refresh interval must be a whole number of milliseconds from 1 ms to ${Int.MAX_VALUE} ms, so nothing was done",
+        )
+    }
+    return ms
+}
+
 /** Whether a tool provider is attached. */
 public val LiveProgram.hasToolProvider: Boolean get() = driver != null
 
@@ -215,7 +266,8 @@ public suspend fun LiveProgram.retryFailedQueries() {
 /**
  * Whether queries are paused, by [pauseQueries] or because every
  * `ElementView(live)` drawing this program has left the screen (left
- * composition, or its lifecycle is stopped). While paused no refresh fires,
+ * composition, or its lifecycle is stopped other than for a configuration
+ * change such as a rotation). While paused no refresh fires,
  * calls in flight are cancelled and results already loaded stay. Compose
  * state, read on the owning thread.
  */
@@ -228,7 +280,7 @@ public val LiveProgram.queriesPaused: Boolean get() = queryPause.paused
  * `onAction` with a [OpenUIException.Kind.QueriesPaused] failure.
  */
 public suspend fun LiveProgram.pauseQueries() {
-    applyQueryPause(queryPause.setByApp(true))
+    applyQueryPause(QueryPause.Change.App(true))
 }
 
 /**
@@ -236,18 +288,18 @@ public suspend fun LiveProgram.pauseQueries() {
  * program is off screen; they fetch what they still need and refresh.
  */
 public suspend fun LiveProgram.resumeQueries() {
-    applyQueryPause(queryPause.setByApp(false))
+    applyQueryPause(QueryPause.Change.App(false))
 }
 
 /**
- * Pauses or resumes the queries as [wanted] says: what the app and the
- * drawings wanted when the change was made. One call; changes are applied in
- * the order they were made, each as it was, so a drawing that leaves and
- * comes back (a rotation) always pauses and then resumes, however soon it
- * comes back.
+ * Applies one change to why queries are paused, in a turn, and pauses or
+ * resumes them to match: paused while the app paused them or the drawings
+ * are away. Each change sets only its own part, so a drawing's change never
+ * undoes the app's, and changes are applied in the order they were made.
  */
-internal suspend fun LiveProgram.applyQueryPause(wanted: Boolean) {
+internal suspend fun LiveProgram.applyQueryPause(change: QueryPause.Change) {
     turn { current ->
+        val wanted = queryPause.apply(change)
         val attached = driver
         if (attached == null || attached.paused == wanted) {
             Turn(null, Unit).also { it.then { queryPause.paused = wanted } }
@@ -261,50 +313,75 @@ internal suspend fun LiveProgram.applyQueryPause(wanted: Boolean) {
 /**
  * The drawings' share in pausing: a drawing that comes on screen or leaves
  * it. Queries pause when the last drawing leaves, and resume when one comes
- * back, unless the app paused them. Called on the owning thread.
+ * back, unless the app paused them. A drawing that leaves only because its
+ * activity is changing configuration (a rotation, dark mode, a new locale or
+ * font scale) and is drawn again at once has not left the screen: with
+ * [changingConfiguration] it is counted out without pausing anything.
+ * Called on the owning thread.
  */
-internal fun LiveProgram.drawingVisible(visible: Boolean) {
-    if (!queryPause.drawing(visible)) return
-    val wanted = queryPause.wanted
+internal fun LiveProgram.drawingVisible(visible: Boolean, changingConfiguration: Boolean = false) {
+    val away = queryPause.drawing(visible, changingConfiguration) ?: return
+    val change = QueryPause.Change.Drawings(away)
     val attached = driver
     if (attached == null) {
-        queryPause.paused = wanted
+        queryPause.paused = queryPause.apply(change)
         return
     }
-    attached.launch { applyQueryPause(wanted) }
+    attached.launch { applyQueryPause(change) }
 }
 
 /**
- * Why queries are paused: the app said so, or every drawing is off screen.
- * The counts change on the owning thread; a turn reads [wanted] on the worker.
+ * Why queries are paused: the app paused them, or every drawing is off
+ * screen. Paused is the one or the other. The drawings are counted on the
+ * owning thread; each change to either part is applied in a turn, in the
+ * order the changes were made, and sets only its own part.
  */
 internal class QueryPause {
-    private var byApp = false
+    sealed interface Change {
+        /** The app paused (true) or resumed. */
+        class App(val paused: Boolean) : Change
+
+        /** The last drawing left the screen (true), or one came back. */
+        class Drawings(val away: Boolean) : Change
+    }
+
+    // The drawings as counted on the owning thread.
     private var visible = 0
-    private var hiddenByDrawings = false
+    private var away = false
+
+    // The two parts as applied.
+    private var appPaused = false
+    private var drawingsAway = false
 
     /** Whether queries are paused now, as last applied: Compose state. */
     var paused: Boolean by mutableStateOf(false)
 
-    val wanted: Boolean @Synchronized get() = byApp || hiddenByDrawings
+    val wanted: Boolean @Synchronized get() = appPaused || drawingsAway
 
-    /** The app paused or resumed; what is wanted now. */
-    @Synchronized fun setByApp(value: Boolean): Boolean {
-        byApp = value
+    /** Sets the part [change] is about; what is wanted now. */
+    @Synchronized fun apply(change: Change): Boolean {
+        when (change) {
+            is Change.App -> appPaused = change.paused
+            is Change.Drawings -> drawingsAway = change.away
+        }
         return wanted
     }
 
-    /** A drawing came on screen or left it; true when that changes [wanted]'s drawing part. */
-    @Synchronized fun drawing(isVisible: Boolean): Boolean {
+    /**
+     * A drawing came on screen or left it; the drawings' new part when that
+     * changes it (true: every drawing is away), else null. A drawing that
+     * leaves for a configuration change is counted out and changes nothing.
+     */
+    @Synchronized fun drawing(isVisible: Boolean, changingConfiguration: Boolean): Boolean? {
         if (isVisible) {
             visible += 1
-            if (!hiddenByDrawings) return false
-            hiddenByDrawings = false
-            return true
+            if (!away) return null
+            away = false
+            return false
         }
         visible = maxOf(0, visible - 1)
-        if (visible > 0 || hiddenByDrawings) return false
-        hiddenByDrawings = true
+        if (visible > 0 || away || changingConfiguration) return null
+        away = true
         return true
     }
 }
@@ -377,21 +454,67 @@ internal fun <T> LiveProgram.queryTurn(current: LiveProgram.Display, operation: 
  * the session wants, reports each outcome, arms one timer for the deadline
  * the session reports and tells the session the time when it fires. Every
  * use of the session is a turn of the live program (ADR 0020). Its calls and
- * timer are coroutines under one job of its own in the app's scope, so
- * stopping cancels all of them at once and leaves nothing behind.
+ * timer are coroutines under one job of its own in the app's scope, made
+ * only once the core has taken the provider ([start]), so stopping cancels
+ * all of them at once and leaves nothing behind, and a refused attach
+ * leaves nothing in the app's scope. A call's handle is closed when the
+ * call's own coroutine ends, so no handle is ever used after it is closed.
  */
 internal class QueryDriver(
     private val live: LiveProgram,
-    scope: CoroutineScope,
     private val work: CoroutineDispatcher,
     timeSource: TimeSource.WithComparableMarks,
     private val provider: ToolProvider,
     private val onAction: (ActionOutcome) -> Unit,
     private val onError: (OpenUIException) -> Unit,
 ) {
-    private val job = SupervisorJob(scope.coroutineContext[Job])
-    private val scope = CoroutineScope(scope.coroutineContext + job)
+    private var job: Job? = null
+    private lateinit var scope: CoroutineScope
     private val origin = timeSource.markNow()
+
+    /**
+     * Joins the app's [appScope], once the core took the provider. When that
+     * scope is cancelled later (not by [stop]), the provider is detached in a
+     * turn of its own on the scope's dispatcher, and [onError] hears it.
+     */
+    fun start(appScope: CoroutineScope) {
+        val own = SupervisorJob(appScope.coroutineContext[Job])
+        job = own
+        scope = CoroutineScope(appScope.coroutineContext + own)
+        val dispatcher = appScope.coroutineContext[ContinuationInterceptor]
+        // Hears the scope's cancellation at once, even while a call that
+        // ignores it is still running (the job itself ends only after it).
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!synchronized(this@QueryDriver) { stopped }) {
+                    // The scope is gone; its dispatcher still runs the detach.
+                    CoroutineScope(dispatcher ?: work).launch { scopeEnded() }
+                }
+            }
+        }
+    }
+
+    /** The app's scope ended: detach, as [detachToolProvider] does, and say so. */
+    private suspend fun scopeEnded() {
+        try {
+            live.turn { current ->
+                if (live.driver !== this) return@turn Turn(null, Unit)
+                live.session.detachToolProvider()
+                stop()
+                live.driver = null
+                Turn(if (current.program != null) live.evaluated(current) else null, Unit).also { turn ->
+                    turn.afterwards {
+                        onError(OpenUIException(OpenUIException.Kind.InvalidArgument,
+                            "the tool provider's coroutine scope was cancelled, so the provider was detached"))
+                    }
+                }
+            }
+        } catch (_: OpenUIException) {
+            // Disposed meanwhile: nothing is left to detach.
+        }
+    }
 
     /** A call the session wants: its handle, and what it asks for, read on the worker. */
     private class Pending(val handle: WantedToolCall, val name: String, val arguments: String?)
@@ -417,6 +540,7 @@ internal class QueryDriver(
 
     /** Runs [block] in the driver's own scope, reporting what it throws. */
     fun launch(block: suspend () -> Unit) {
+        if (job == null) return
         scope.launch { reporting(block) }
     }
 
@@ -449,22 +573,23 @@ internal class QueryDriver(
             stopped = true
             retireAll()
         }
-        job.cancel()
+        job?.cancel()
     }
 
-    /** Cancels the calls in flight and the timer; their outcomes and wakes are ignored. */
+    /**
+     * Cancels the calls in flight and the timer; their outcomes and wakes are
+     * ignored. Each call's handle is closed when its coroutine ends, which
+     * may be after a delivery already in its turn: never under it.
+     */
     private fun retireAll() {
         val retired = synchronized(this) {
-            val retired = calls.toList()
+            val retired = calls.values.toList()
             calls.clear()
             timer?.job?.cancel()
             timer = null
             retired
         }
-        for ((call, running) in retired) {
-            running.cancel()
-            call.handle.close()
-        }
+        retired.forEach { it.cancel() }
     }
 
     /**
@@ -542,6 +667,7 @@ internal class QueryDriver(
             for (call in wanted) {
                 val running = scope.launch(start = CoroutineStart.LAZY) { perform(call) }
                 calls[call] = running
+                running.invokeOnCompletion { call.handle.close() }
                 running.start()
             }
             arm(deadline)
@@ -550,8 +676,10 @@ internal class QueryDriver(
 
     /** Runs the provider for [call] and delivers its outcome, unless the call was retired meanwhile. */
     private suspend fun perform(call: Pending) {
-        val outcome = outcome(call)
+        val (outcome, fatal) = outcome(call)
         reporting { live.turn { current -> delivered(current, call, outcome) } }
+        // Ended as failed first, so nothing stays loading; then the VM's error goes on.
+        fatal?.let { throw it }
     }
 
     /** Runs [block], reporting a refusal to [onError]; a disposed live program just ends it. */
@@ -586,8 +714,6 @@ internal class QueryDriver(
             }
         } catch (error: OpenUIException) {
             errors += error
-        } finally {
-            call.handle.close()
         }
         return synced(current, null, errors = errors)
     }
@@ -632,13 +758,15 @@ internal class QueryDriver(
      * Runs the provider and turns what it returns or throws into the
      * session's outcome JSON. The arguments are read and the outcome written
      * on the worker, never on the calling thread; the provider runs in the
-     * driver's scope. A retired call's cancellation ends this.
+     * driver's scope. A retired call's cancellation ends this. The second
+     * part is a virtual machine error to rethrow once the call has ended as
+     * failed (ToolProvider's KDoc).
      */
-    private suspend fun outcome(call: Pending): String {
+    private suspend fun outcome(call: Pending): Pair<String, Throwable?> {
         val arguments = try {
             withContext(work) { call.arguments?.let { readJson(it, "the tool call's arguments") } }
         } catch (error: OpenUIException) {
-            return withContext(work) { failed(error.message.orEmpty()) }
+            return withContext(work) { failed(error.message.orEmpty()) } to null
         }
         val value = try {
             provider.call(call.name, arguments)
@@ -646,15 +774,21 @@ internal class QueryDriver(
             // Cancelled by the driver: end here. A provider can also cancel
             // its own work, which is a failed call.
             currentCoroutineContext().ensureActive()
-            return withContext(work) { failed("cancelled by provider") }
+            return withContext(work) { failed("cancelled by provider") } to null
         } catch (error: ToolProviderException) {
-            return withContext(work) { reported(error) }
+            return withContext(work) { reported(error) } to null
+        } catch (error: StackOverflowError) {
+            return withContext(work) { failed(describe(error)) } to null
         } catch (error: VirtualMachineError) {
-            throw error
+            return withContext(work) { failed(describe(error)) } to error
         } catch (error: Throwable) {
-            return withContext(work) { failed(describe(error)) }
+            return withContext(work) { failed(describe(error)) } to null
         }
-        return withContext(work) { valueOutcome(value) }
+        return try {
+            withContext(work) { valueOutcome(value) } to null
+        } catch (error: VirtualMachineError) {
+            withContext(work) { failed(describe(error)) } to error
+        }
     }
 
     private fun actionOutcome(output: ActionOutput): ActionOutcome {
@@ -688,6 +822,8 @@ internal fun valueOutcome(value: JsonElement): String =
         "{\"value\":" + coreJson(value) + "}"
     } catch (error: OpenUIException) {
         if (error.kind == OpenUIException.Kind.LimitExceeded) overLimitResult() else failed(error.message.orEmpty())
+    } catch (error: StackOverflowError) {
+        failed(describe(error))
     } catch (error: VirtualMachineError) {
         throw error
     } catch (error: Throwable) {

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -61,6 +62,19 @@ private val main = AndroidUiDispatcher.Main
 private fun ComposeTestRule.onMain(call: suspend () -> Unit) {
     runBlocking { CoroutineScope(main).launch { call() }.join() }
     waitForIdle()
+}
+
+/** Runs a shell command on the device, as the instrumentation. */
+private fun shell(command: String) {
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).close()
+}
+
+/**
+ * Clicks the root's `action` prop with the live program's own `run`, so
+ * the driver takes the mutation's call in the run's query turn.
+ */
+private suspend fun LiveProgram.click() {
+    run("action", root!!, "go")
 }
 
 /** Waits until the calls made before it, the lifecycle's included, have had their turn. */
@@ -139,22 +153,81 @@ class ToolProviderScreenTest {
         screen.onNodeWithText("Got late").assertDoesNotExist()
     }
 
+    /**
+     * A rotation (the activity recreated for a configuration change) is not
+     * leaving the screen (ruled on the review of #81): the query's call in
+     * flight goes on, nothing is cancelled or made again, and its answer is
+     * drawn by the new activity.
+     */
     @Test
-    fun recreatingTheActivityPausesAndResumesAndTheProviderStaysAttached() {
+    fun recreatingTheActivityCancelsAndReissuesNothing() {
         val live = attached()
         val first = tools.waiting.single()
+        val before = screen.activity
 
         screen.activityRule.scenario.recreate()
         screen.waitForIdle()
         screen.settle(live)
-        assertTrue("the old drawing's stop paused the queries", first.cancelled)
-        assertFalse("the new drawing resumed them", live.queriesPaused)
+        assertTrue("the activity was recreated", before !== screen.activity)
+        assertFalse("nothing paused", live.queriesPaused)
+        assertFalse("the call in flight goes on", first.cancelled)
+        assertEquals("nothing made again", 1, tools.made.size)
         assertTrue(live.hasToolProvider)
-        screen.eventually("the call made again") { tools.waiting.size == 1 }
-        tools.waiting.single().answer.complete(JsonPrimitive("after rotation"))
+        first.answer.complete(JsonPrimitive("after rotation"))
         screen.eventually("the result") { live.queries.loading.isEmpty() }
         screen.waitForIdle()
         screen.onNodeWithText("Got after rotation").assertIsDisplayed()
+    }
+
+    /** A mutation in flight across a rotation runs its whole plan once, with no QueriesPaused. */
+    @Test
+    fun aMutationInFlightAcrossARotationRunsItsWholePlanOnce() {
+        val live = screen.activity.model.live
+        val outcomes = Collections.synchronizedList(mutableListOf<ActionOutcome>())
+        screen.onMain {
+            live.show("\$n = 0\nm = Mutation(\"save\")\nroot = Button(\"Go\", Action([@Run(m), @Set(\$n, 1), @ToAssistant(\"done\")]))")
+            live.attachToolProvider(scope, onAction = { outcomes += it }, provider = tools)
+            live.click()
+        }
+        screen.eventually("the mutation's call") { tools.waiting.size == 1 }
+        val save = tools.waiting.single()
+
+        screen.activityRule.scenario.recreate()
+        screen.waitForIdle()
+        screen.settle(live)
+        assertFalse("the mutation goes on", save.cancelled)
+        assertTrue("no QueriesPaused", outcomes.isEmpty())
+        save.answer.complete(JsonPrimitive(true))
+        screen.eventually("the rest of the plan") { outcomes.isNotEmpty() }
+        screen.settle(live)
+        assertEquals(JsonPrimitive(1), live.value("\$n"))
+        val outcome = outcomes.single()
+        assertEquals(null, outcome.failure)
+        assertEquals(listOf("continue_conversation"), outcome.events.map { (it["type"] as JsonPrimitive).content })
+        assertEquals(1, tools.made.size)
+    }
+
+    /** Dark mode recreates the activity for a configuration change too: nothing pauses. */
+    @Test
+    fun switchingToDarkModeCancelsAndReissuesNothing() {
+        val live = attached()
+        val first = tools.waiting.single()
+        val before = screen.activity
+        try {
+            shell("cmd uimode night yes")
+            screen.eventually("the activity recreated for dark mode") {
+                screen.waitForIdle()
+                before !== screen.activity
+            }
+            screen.waitForIdle()
+            screen.settle(live)
+            assertFalse(live.queriesPaused)
+            assertFalse(first.cancelled)
+            assertEquals(1, tools.made.size)
+        } finally {
+            shell("cmd uimode night no")
+            screen.waitForIdle()
+        }
     }
 
     @Test

@@ -63,6 +63,9 @@ class TestQueue : CoroutineDispatcher(), Delay {
 
     fun runOne(): Boolean = tasks.poll()?.run() != null
 
+    /** Tasks waiting to run. */
+    val pending: Int get() = tasks.size
+
     /** Moves the clock forward by [ms], waking each `delay` at its own time; [run] runs what each wake starts. */
     fun advanceBy(ms: Long, run: () -> Unit) {
         val target = now + ms
@@ -120,7 +123,7 @@ class FakeTools(private val ignoresCancellation: Boolean = false) : ToolProvider
  */
 class DriverWorld(schema: String = SCHEMA) {
     val main = TestQueue()
-    private val work = TestQueue()
+    val work = TestQueue()
     val scopeJob = SupervisorJob()
     val scope = CoroutineScope(main + scopeJob)
     val live = LiveProgram(Library(ComponentLibrary(schema), null, emptyList()), null, null, emptyList(), work)
@@ -130,6 +133,12 @@ class DriverWorld(schema: String = SCHEMA) {
     /** Runs main and the worker until neither has anything to do. */
     fun idle() {
         while (main.runOne() || work.runOne()) Unit
+    }
+
+    /** Runs main alone until the worker has a task waiting; false if main ran dry first. */
+    fun runMainUntilWorkWaits(): Boolean {
+        while (work.pending == 0) if (!main.runOne()) return false
+        return true
     }
 
     /** Starts [call] on main and runs everything until idle; what it threw, if anything. */
