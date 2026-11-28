@@ -214,4 +214,45 @@ class LoneSurrogateTest {
         )
         assertKind(OpenUIException.Kind.InvalidJson) { extractMcpToolResult("{\"structuredContent\":\"a${nul}b\"}") }
     }
+
+    /**
+     * A real scalar in U+10F800 to U+10FFFF is the core's stand-in for a
+     * lone surrogate, so at every message entry point it comes back as that
+     * lone surrogate, and in an attribute it is refused as one is. This is
+     * the documented cross-binding behaviour: CONFORMANCE.md, "Message
+     * format", the paragraphs on the core's reserved U+10F800–U+10FFFF
+     * scalars. U+10F7FF, just below the range, is kept.
+     */
+    @Test
+    fun aReservedScalarComesBackAsItsLoneSurrogate() = runBlocking<Unit> {
+        val cases = listOf(0x10F800 to "\uD800", 0x10FBFF to "\uDBFF", 0x10FC00 to "\uDC00", 0x10FFFF to "\uDFFF")
+        for ((scalar, unit) in cases) {
+            val text = "a" + String(Character.toChars(scalar)) + "b"
+            val lone = "a${unit}b"
+            val escaped = "a\\u" + "%04x".format(unit[0].code) + "b"
+            val name = "U+%X".format(scalar)
+            assertEquals(name, "]]>openui:content\n$lone", buildMessage(text))
+            // A string context is written verbatim; a JSON one by the core, which escapes the lone unit.
+            assertEquals(name, "]]>openui:content\nc\n]]>openui:context\n$lone", buildMessage("c", context = JsonPrimitive(text)))
+            assertEquals(name, "]]>openui:content\nc\n]]>openui:context\n[\"$escaped\"]", buildMessage("c", context = JsonArray(listOf(JsonPrimitive(text)))))
+            assertEquals(name, "]]>openui:content\nc\n]]>openui:context\n{\"$escaped\":1}", buildMessage("c", context = JsonObject(mapOf(text to JsonPrimitive(1)))))
+            assertEquals(name, "]]>openui:content\n$lone\n]]>openui:context\n[\"User clicked: $escaped\"]", buildActionUserMessage(text))
+            assertEquals(name, "]]>openui:content\nL\n]]>openui:context\n[\"User clicked: L\",{},\"$escaped\"]", buildActionUserMessage("L", context = JsonPrimitive(text)))
+            assertEquals(name, lone, parseMessage(text).content)
+            assertEquals(name, JsonArray(listOf(JsonPrimitive(lone))), parseMessage("]]>openui:context\n[\"$text\"]").context)
+            assertEquals(name, McpToolOutcome.Value(JsonPrimitive(lone)), extractMcpToolResult("{\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}"))
+            assertEquals(name, McpToolOutcome.Value(JsonPrimitive(lone)), extractMcpToolResult("{\"structuredContent\":\"$text\"}"))
+            for (attributes in listOf(listOf(text to "v"), listOf("k" to text))) {
+                val error = assertKind(OpenUIException.Kind.InvalidAttribute) { buildMessage("c", attributes = attributes) }
+                assertEquals(name, "cannot URI-encode message attribute containing a lone surrogate or reserved scalar", error.message)
+            }
+        }
+        val below = "a" + String(Character.toChars(0x10F7FF)) + "b"
+        assertEquals("]]>openui:content\n$below", buildMessage(below))
+        assertEquals("]]>openui:content\nc\n]]>openui:context\n[\"$below\"]", buildMessage("c", context = JsonArray(listOf(JsonPrimitive(below)))))
+        assertEquals("]]>openui:content\nL\n]]>openui:context\n[\"User clicked: L\",{},\"$below\"]", buildActionUserMessage("L", context = JsonPrimitive(below)))
+        assertEquals("]]>openui:content?a%F4%8F%9F%BFb=v\nc", buildMessage("c", attributes = listOf(below to "v")))
+        assertEquals(below, parseMessage(below).content)
+        assertEquals(McpToolOutcome.Value(JsonPrimitive(below)), extractMcpToolResult("{\"structuredContent\":\"$below\"}"))
+    }
 }

@@ -69,7 +69,10 @@ public sealed interface McpToolOutcome {
  * [OpenUIException.Kind.LimitExceeded], and so is a list of more attribute
  * pairs than can fit in a message, before anything is built, as
  * OpenUINative refuses it. More pairs than can fit in a message are refused
- * even when keys repeat.
+ * even when keys repeat. A list whose `size` says more than that is refused
+ * before it is read, even if it would yield fewer pairs, so an iterator
+ * that would throw is never reached; one whose `size` says less is read
+ * only until a pair past the bound.
  */
 public suspend fun buildMessage(
     content: String,

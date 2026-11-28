@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -155,6 +156,28 @@ class MessageTest {
         )
     }
 
+    @Test
+    fun aFalsyFormStateWithAContextIsKept() = runBlocking<Unit> {
+        // `formState ?? {}`: with a context every falsy form state but null
+        // is kept, written as the core writes it (a zero as 0, NaN as null),
+        // and null becomes {}; without one each is left out.
+        val start = "]]>openui:content\nL\n]]>openui:context\n[\"User clicked: L\""
+        val kept = listOf(
+            JsonPrimitive(0) to "0",
+            JsonUnquotedLiteral("-0") to "0",
+            JsonUnquotedLiteral("0.0") to "0",
+            JsonUnquotedLiteral("0e0") to "0",
+            JsonPrimitive("") to "\"\"",
+            JsonPrimitive(Double.NaN) to "null",
+            JsonPrimitive(false) to "false",
+            JsonNull to "{}",
+        )
+        for ((formState, written) in kept) {
+            assertEquals("$formState", "$start,$written,1]", buildActionUserMessage("L", formState = formState, context = JsonPrimitive(1)))
+            assertEquals("$formState", "$start]", buildActionUserMessage("L", formState = formState))
+        }
+    }
+
     // Non-finite numbers, as upstream writes them. lang-core's buildMessage
     // (reference/lang-core/src/message.ts, lines 129-130) writes a context
     // that isn't null or undefined with JSON.stringify, which writes NaN and
@@ -178,6 +201,20 @@ class MessageTest {
             "]]>openui:content\nb\n]]>openui:context\n{\"x\":null,\"y\":[1,null]}",
             buildMessage("b", context = JsonObject(mapOf("x" to infinity, "y" to JsonArray(listOf(JsonPrimitive(1), minusInfinity))))),
         )
+    }
+
+    @Test
+    fun aForgedNonFiniteContextBecomesNullByTheBoundaryRule() = runBlocking<Unit> {
+        // kotlinx keeps only a value's text, so an unquoted literal reading
+        // NaN, Infinity or -Infinity can't be told from a real one: it is
+        // written null, as JSON.stringify writes the number (JsonText.kt).
+        for (text in listOf("NaN", "Infinity", "-Infinity")) {
+            val forged = JsonUnquotedLiteral(text)
+            assertEquals(text, "]]>openui:content\nb\n]]>openui:context\nnull", buildMessage("b", context = forged))
+            assertEquals(text, "]]>openui:content\nb\n]]>openui:context\n[null]", buildMessage("b", context = JsonArray(listOf(forged))))
+            assertEquals(text, "]]>openui:content\nb\n]]>openui:context\n{\"x\":null}", buildMessage("b", context = JsonObject(mapOf("x" to forged))))
+            assertEquals(text, "]]>openui:content\nL\n]]>openui:context\n[\"User clicked: L\",{},null]", buildActionUserMessage("L", context = forged))
+        }
     }
 
     @Test
