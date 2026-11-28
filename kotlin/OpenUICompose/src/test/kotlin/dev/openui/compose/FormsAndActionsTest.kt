@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -259,20 +260,34 @@ class FormsAndActionsTest {
         refuses(OpenUIException.Kind.InvalidHandle) { live.run("label", live.at("/children/1"), message = "x") }
     }
 
+    /** A click or run while blocked returns an ordinary result that ran nothing, and changes nothing. */
+    private suspend fun assertIgnored(live: LiveProgram, call: suspend () -> ActionResult, events: List<HostEvent>) {
+        val state = live.state
+        val version = live.version
+        val root = live.root
+        val before = events.size
+        val result = call()
+        assertTrue("no events", result.events.isEmpty())
+        assertNull("no failure", result.failure)
+        assertTrue("no field errors", result.fieldErrors.isEmpty())
+        assertEquals("nothing reached onHostEvent", before, events.size)
+        assertSame("the store is as it was", state, live.state)
+        assertEquals("the version is as it was", version, live.version)
+        assertSame("the display is as it was", root, live.root)
+    }
+
     @Test
-    fun interactionsAreRefusedWhileTheDrawingIsBlocked() {
+    fun aClickOrRunWhileBlockedDoesNothingAndAnEntryIsRefused() {
         val events = mutableListOf<HostEvent>()
-        val program = "\$n = 0\nroot = Stack([Input(\"name\", \$n), Button(\"Go\", @Set(\$n, 1)), Gauge(1, null, Action([@Run(m)]))])\nm = Mutation(\"save\")"
+        val program = "\$n = 0\nroot = Stack([Input(\"name\", \$n), Button(\"Go\", Action([@Set(\$n, 1), @ToAssistant(\"went\")])), Gauge(1, null, Action([@Run(m)]))])\nm = Mutation(\"save\")"
         using(events, program) { live ->
             live.run("onTap", live.at("/children/2"), message = "")
             val waiting = events.single()
             live.show(program + "\n", streaming = true)
-            assertTrue(live.isBlocked)
-            val input = live.at("/children/0")
-            val button = live.at("/children/1")
-            refuses(OpenUIException.Kind.Streaming) { live.click(button) }
-            refuses(OpenUIException.Kind.Streaming) { live.run("action", button, message = "Go") }
-            refuses(OpenUIException.Kind.Streaming) { live.enter(str("x"), input) }
+            assertTrue("streaming blocks", live.isBlocked)
+            assertIgnored(live, { live.click(live.at("/children/1")) }, events)
+            assertIgnored(live, { live.run("action", live.at("/children/1"), message = "Go") }, events)
+            refuses(OpenUIException.Kind.Streaming) { live.enter(str("x"), live.at("/children/0")) }
             assertEquals("nothing ran", num(0), live.value("\$n"))
             // The app's own writes and a resume still work.
             live.set("\$n", num(4))
@@ -281,22 +296,19 @@ class FormsAndActionsTest {
             assertEquals(num(4), live.value("\$n"))
             assertEquals(str("f"), live.field(null, "free"))
 
-            // A settled response bundle whose scripts section is invalid blocks too.
+            // A settled response bundle whose scripts section is invalid blocks too, with an error.
             live.show("]]>openui:content\n$program\n]]>openui:scripts {\"count\":1}\n[", streaming = false)
             assertTrue("an invalid scripts section blocks", live.isBlocked)
             assertNotNull(live.parserError)
-            val error = try {
-                live.click(live.at("/children/1"))
-                null
-            } catch (e: OpenUIException) {
-                e
-            }
-            assertTrue("refused: ${error?.kind} ${error?.message}", error?.kind == OpenUIException.Kind.Blocked || error?.kind == OpenUIException.Kind.Streaming)
-            println("a blocked bundle refuses a click: ${error?.kind} ${error?.message}")
+            assertIgnored(live, { live.click(live.at("/children/1")) }, events)
+            assertIgnored(live, { live.run("action", live.at("/children/1"), message = "Go") }, events)
+            refuses(OpenUIException.Kind.Blocked) { live.enter(str("x"), live.at("/children/0")) }
+
             live.show(program, streaming = false)
             assertFalse(live.isBlocked)
             live.click(live.at("/children/1"))
             assertEquals(num(1), live.value("\$n"))
+            assertEquals("went", events.last().humanFriendlyMessage)
         }
     }
 

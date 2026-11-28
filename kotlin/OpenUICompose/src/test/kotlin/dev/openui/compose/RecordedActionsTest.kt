@@ -329,12 +329,11 @@ class RecordedActionsTest {
      * included: upstream's renderer walked a response bundle streaming,
      * settled, incomplete and retried, a bare program and a message, and
      * clicked after each. A click on a settled drawing sends what upstream's
-     * sent. A click while the drawing is blocked runs nothing: the core
-     * ignores it for a blocked bundle, as upstream does, and a live program
-     * refuses it (Blocked or Streaming), as OpenUINative's does, since
-     * upstream's controls are disabled then. The one recorded click that
-     * differs is the harness's on a bare program still streaming: it called
-     * the action handler directly, past the control upstream draws disabled.
+     * sent. A click while the drawing is blocked runs nothing and returns
+     * normally, as upstream's `triggerAction` ignores it. The one recorded
+     * click that differs is the harness's on a bare program still streaming:
+     * it called the action handler directly, past the control upstream
+     * draws disabled, and recorded its event; a live program ignores it.
      */
     @Test
     fun aClickWhileBlockedRunsNothingAndASettledOneSendsWhatUpstreamsSent() = runBlocking {
@@ -354,19 +353,13 @@ class RecordedActionsTest {
                 clicks++
                 events.clear()
                 val blocked = live.isBlocked
-                val refused = try {
-                    live.run("action", live.root!!, message = "")
-                    null
-                } catch (error: OpenUIException) {
-                    error.kind
-                }
+                val result = live.run("action", live.root!!, message = "")
                 val recorded = row["events"].list()
                 if (blocked) {
-                    assertTrue("step ${i + 1}: refused while blocked, not $refused", refused == OpenUIException.Kind.Blocked || refused == OpenUIException.Kind.Streaming)
+                    assertTrue("step ${i + 1}: nothing ran while blocked", result.events.isEmpty() && result.failure == null)
                     assertTrue(events.isEmpty())
                     if (recorded.isNotEmpty()) differing += i + 1
                 } else {
-                    assertEquals("step ${i + 1}", null, refused)
                     assertEquals("step ${i + 1}", stringify(JsonArray(recorded)), stringify(JsonArray(events.map { it.json })))
                     if (recorded.isNotEmpty()) sent++
                 }

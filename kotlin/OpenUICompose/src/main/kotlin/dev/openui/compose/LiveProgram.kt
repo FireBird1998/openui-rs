@@ -241,7 +241,8 @@ public class LiveProgram internal constructor(
      * response bundle that is incomplete or has an invalid scripts section.
      * The core's `blocked` from the evaluation on screen (ADR 0016); upstream
      * hands it to its components as `isStreaming`, and they draw disabled
-     * while it is true. [write] refuses meanwhile.
+     * while it is true. Meanwhile [write] and [enter] refuse, and [run] and
+     * [click] do nothing and return normally, as upstream ignores the click.
      */
     public val isBlocked: Boolean get() = display.blocked
 
@@ -496,13 +497,15 @@ public class LiveProgram internal constructor(
      * place, in a form of the same name (a click that came before the
      * redraw). Otherwise this throws [OpenUIException.Kind.Stale] and nothing
      * happens, so a click runs exactly the action that was on screen.
-     * Refused while the response [isBlocked], as upstream's buttons are
-     * disabled then; a prop holding something that isn't an action is
+     * While the response [isBlocked] (streaming, or a bundle that hasn't
+     * settled) it does nothing and returns a result with no events and no
+     * failure, as upstream's `triggerAction` ignores the click; read
+     * [isBlocked] to know. A prop holding something that isn't an action is
      * refused with [OpenUIException.Kind.InvalidHandle]. A [message] is sent
      * as given, every UTF-16 unit of it. It checks no form; [click] does.
      */
     public suspend fun run(prop: String, element: Element, message: String, form: String? = null): ActionResult = call { current ->
-        refuseWhileBlocked(current)
+        if (current.blocked) return@call Turn(null, ActionResult())
         val drawn = currentElement(current, element, form) ?: throw stale()
         ran(current, drawn, prop, message, form)
     }
@@ -516,7 +519,9 @@ public class LiveProgram internal constructor(
      * one, runs nothing and gives each such field's error, in upstream's
      * words ([ActionResult.fieldErrors]). Otherwise it runs the button's
      * `action` with its label as the message (see [run], whose refusals it
-     * shares). A Button whose label isn't text is refused with
+     * shares). While the response [isBlocked] it does nothing, checks
+     * nothing and returns a result with no events and no failure, as [run]
+     * does. A Button whose label isn't text is refused with
      * [OpenUIException.Kind.InvalidArgument].
      *
      * The fields checked are the form's Input, TextArea, Select, RadioGroup,
@@ -545,7 +550,7 @@ public class LiveProgram internal constructor(
      */
     public suspend fun click(button: Element, form: String? = null): ActionResult {
         val fields = call { current ->
-            refuseWhileBlocked(current)
+            if (current.blocked) return@call Turn(null, null)
             val drawn = currentElement(current, button, form) ?: throw stale()
             label(drawn)
             val checked = if (isPrimary(drawn) && checksForm(drawn.prop("action"))) {
@@ -553,8 +558,8 @@ public class LiveProgram internal constructor(
             } else {
                 emptyList()
             }
-            Turn(null, checked)
-        }
+            Turn<List<FieldCheck>?>(null, checked)
+        } ?: return ActionResult()
         if (fields.isNotEmpty()) {
             val errors = coroutineScope {
                 val check = async {
@@ -574,7 +579,7 @@ public class LiveProgram internal constructor(
             if (errors.isNotEmpty()) return ActionResult(fieldErrors = errors)
         }
         return call { current ->
-            refuseWhileBlocked(current)
+            if (current.blocked) return@call Turn(null, ActionResult())
             val drawn = currentElement(current, button, form) ?: throw stale()
             ran(current, drawn, "action", label(drawn), form)
         }
