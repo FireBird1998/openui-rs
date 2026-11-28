@@ -785,6 +785,7 @@ and [the plain-data form](docs/library-definition.md).
 | react-ui column-oriented tables and label/value pie charts | OpenUINative draws both shapes and the bench shapes. 18 of 152 recorded react-ui programs draw throughout their evaluated trees. | [Swift replay](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift), [component coverage](swift/OpenUINative/README.md) |
 | `@openuidev/intelligent-ui-library` 0.0.2: its components, groups, functions and prompt options | The `OpenUIIntelligentUI` Swift target declares the same 52 components, 59 functions and prompt options; `Chart`'s `radar` and `radial` are the only additions. All nine layout components, the nine text components listed below, HtmlView and Chart's bar, line, area and scatter types draw natively. Components awaiting native drawing show named placeholders. `@MixColor`, the 19 list functions and the nine number functions replay their recorded Bun calls through their Swift implementations. The eight date functions replay all their recorded pairs. The ten data functions replay all 287 recorded pairs. | [Upstream's schema, spec, prompt options and prompt](conformance/real-libraries/intelligent-ui.json), [Swift comparison](swift/OpenUINative/Tests/OpenUIIntelligentUITests/WhatTheModelSeesTests.swift), [upstream's function results](conformance/golden/intelligent-ui-functions.json), [Swift replay](swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift) |
 | Intelligent UI Chart (#179) | Bar, line, area and scatter draw natively. Category and series defaults use the first row. Bars group and areas overlap unless stacked. All four draw axes and grid in a 296-point drawing area by default and put the legend below it. With an explicit height the legend fits inside the container. Live updates disable animation. Pie, donut, radar and radial still draw the Chart placeholder. | [Drawing tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDrawingTests.swift), [data tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartDataTests.swift), [click tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/ChartInteractionTests.swift) |
+| Intelligent UI Svg (#182) | `Svg` and its nine shapes draw natively with upstream's attribute checks: finite numbers, clamped opacity, the `d`, `points`, `viewBox` and `transform` rules and the Color guard. A refused attribute is ignored, and path data whose last command is cut off draws nothing. A shape outside an `Svg` draws in a 160-point drawing on the 0 to 100 grid. | [Attribute tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/SvgAttributeTests.swift), [drawing tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/SvgDrawingTests.swift) |
 | Intelligent UI pie and donut charts (#180) | Both now draw with Swift Charts, using every row's category and the first series value. Descending slices and legend rows share the six theme colours in order. The stacked legend moves beside the plot at 400 points, always shows shares, and toggles by category. The tooltip shows a value or a share according to `format`. | [Drawing](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDrawingTests.swift), [values](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartDataTests.swift), [clicks](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PolarChartInteractionTests.swift) |
 | Intelligent UI basic layout (Col, Row, Box, Card, Divider, Spacer) | Native SwiftUI views draw article spacing, flex sizing and wrapping, responsive Cards, borders, clipping, plain colour fills and readable ink on raw hex/RGB backgrounds. | [Swift layout and paint tests](swift/OpenUINative/Tests/OpenUIIntelligentUITests/LayoutDrawingTests.swift), [contrast rules](swift/OpenUINative/Tests/OpenUIIntelligentUITests/OnColorTests.swift) |
 | Intelligent UI Grid, Carousel and Popover | Grid uses equal tracks and responsive minimum widths. Each child occupies one cell in source order. Carousel uses item-aligned horizontal scrolling, item-width and gap rules, and edge-dependent Previous and Next buttons. Popover rewrites interactive trigger children and presents anchored content. | [Grid geometry](swift/OpenUINative/Tests/OpenUIIntelligentUITests/GridDrawingTests.swift), [Carousel paging](swift/OpenUINative/Tests/OpenUIIntelligentUITests/CarouselDrawingTests.swift), [Popover presentation](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PopoverDrawingTests.swift) |
@@ -1242,6 +1243,46 @@ produces no layout child. Signed values contribute to the visible total that
 formats shares, and only positive values contribute wedge area. Each
 displayed share is rounded independently to one decimal place.
 
+### Intelligent UI Svg drawing (#182)
+
+SwiftUI's Canvas draws the shapes. The viewBox is scaled to fit and centred,
+and shapes draw in the ink colour, with round caps and joins. Upstream's
+checks run first. A value they pass is then read as a browser reads it:
+
+- Path data draws up to its first error. Data that does not start with a
+  moveto draws nothing.
+- A points list keeps its pairs up to the first error and drops an odd
+  last coordinate.
+- A viewBox with a negative size, or with numbers a browser cannot read,
+  is ignored. Shapes then draw unscaled, and an auto height is 150 points.
+  A zero-sized viewBox draws nothing.
+- A transform with a number a browser cannot read, such as `0x10` or
+  `rotate(30,)`, is dropped.
+- A CSS colour that names no colour fills black, SVG's initial fill, and
+  gives no stroke. `none` paints nothing.
+- Numbers in path data and points are separated by SVG's ASCII spaces and
+  at most one comma, never one right after a command letter.
+- A number in path data, points, a viewBox or a transform needs a digit
+  after a dot (`5.` fails). An `e` or `E` must start an exponent with
+  digits: `5e` fails the number, so nothing past it draws. An `e` at the
+  very end, or before `m` or `x`, ends the number before it instead, and
+  the `e` is then the error. This follows Chrome and Safari; Firefox
+  reads `5e` as 5 and fails at the `e`.
+
+Some differences from the web remain:
+
+- A shape past the viewBox shows across the width the drawing is offered.
+  Above and below the drawing's box it is clipped, where a browser paints
+  over the neighbouring components.
+- Page components given to an `Svg` follow the drawing with no gap, where
+  upstream gives them the parent's gap.
+- `SvgText` uses the system font at weights 440, 560 and 640, on one line,
+  left to right. Runs of white space become one space and the ends are
+  trimmed. A negative size draws at 12, where a browser uses the page's
+  size, and sizes above 4,096 draw at 4,096.
+- A `G` nested in a `G` (the parser keeps one, though the schema has none)
+  draws up to 32 levels deep. Deeper groups draw nothing.
+- `em` lengths use the 16-point page size. A percentage height is auto.
 ### Intelligent UI Table drawing (#178)
 
 Table follows upstream's rules for what it draws. Rows that are not lists

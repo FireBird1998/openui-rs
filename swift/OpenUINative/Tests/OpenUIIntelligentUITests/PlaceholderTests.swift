@@ -1,5 +1,6 @@
 // A program using every one of the 52 components parses against the
 // library with no error, and both native views and placeholders draw their children.
+// An Svg paints its shapes itself, so each shape also appears on its own.
 @testable import OpenUIIntelligentUI
 @testable import OpenUINative
 import SwiftUI
@@ -24,7 +25,8 @@ inputs = Form([Input($name, "Name", "text", "Your name", {required: true}), Inpu
 rows = [{month: "Jan", sales: 3, cost: 2}, {month: "Feb", sales: 5, cost: 4}]
 media = Col([Image("http://127.0.0.1:1/picture.png", "A photo", 1.5, "lg", "cover"), Icon("map-pin", "md", "info"), Table(["Name", "Qty"], [["Apples", 3], ["Pears", Badge("none")]]), Chart("bar", rows, "month", ["sales", "cost"], "number", true, 200), Chart("radar", rows, "month", ["sales", "cost"]), Chart("radial", rows, "month", ["sales"]), YouTube("dQw4w9WgXcQ", "A video")])
 play = Row([Flashcard("Front", [Text("Back")], "Tap"), Celebration($done)])
-drawing = Col([Svg([Circle(10, 10, 5, "chart1", "ink", 1, 0.5), Ellipse(30, 10, 8, 4), Rect(0, 20, 20, 10, "surface", "ink", 1, 1, 2), Line(0, 0, 40, 40, "info", 2, 1), Path("M0 0 L10 10", "none"), Polyline("0,0 10,5 20,0"), Polygon("0,0 10,5 20,0"), SvgText("Hi", 5, 50, 12, "ink", "middle", "medium"), G([Circle(50, 50, 3)], "rotate(30 50 50)", 0.5)], "0 0 100 100", "Shapes", 200, "auto"), HtmlView("<p>Hi</p>", 200, "Page")])
+drawing = Col([Svg([Circle(10, 10, 5, "chart1", "ink", 1, 0.5), Ellipse(30, 10, 8, 4), Rect(0, 20, 20, 10, "surface", "ink", 1, 1, 2), Line(0, 0, 40, 40, "info", 2, 1), Path("M0 0 L10 10", "none"), Polyline("0,0 10,5 20,0"), Polygon("0,0 10,5 20,0"), SvgText("Hi", 5, 50, 12, "ink", "middle", "medium"), G([Circle(50, 50, 3)], "rotate(30 50 50)", 0.5)], "0 0 100 100", "Shapes", 200, "auto"), HtmlView("<p>Hi</p>", 200, "Page"), standalone])
+standalone = Row([Circle(50, 50, 5), Ellipse(50, 50, 8, 4), Rect(0, 0, 20, 10), Line(0, 0, 40, 40), Path("M0 0 L10 10"), Polyline("0,0 10,5 20,0"), Polygon("0,0 10,5 20,0"), SvgText("Hi", 5, 50), G([Circle(50, 50, 3)])])
 """#
 
 @Suite(NativeTestWatchdog()) @MainActor struct PlaceholderTests {

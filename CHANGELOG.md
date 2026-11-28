@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
+  `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
+  Every attribute goes through upstream's checks, and anything they refuse
+  is ignored. Path data that is cut off mid-stream or malformed draws
+  nothing. A shape outside an `Svg` draws in its own 160-point drawing.
+  The Icon path reader now also reads exponents (`1e2`).
 - Swift Intelligent UI draws `Table` (#178). Cells hold text, numbers or
   components. Number and amount columns align right by upstream's rule,
   and wide tables scroll sideways. Only the rows in view are mounted.
