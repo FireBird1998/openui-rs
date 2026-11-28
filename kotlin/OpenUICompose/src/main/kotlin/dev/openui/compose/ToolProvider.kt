@@ -228,8 +228,7 @@ public val LiveProgram.queriesPaused: Boolean get() = queryPause.paused
  * `onAction` with a [OpenUIException.Kind.QueriesPaused] failure.
  */
 public suspend fun LiveProgram.pauseQueries() {
-    queryPause.setByApp(true)
-    applyQueryPause()
+    applyQueryPause(queryPause.setByApp(true))
 }
 
 /**
@@ -237,14 +236,18 @@ public suspend fun LiveProgram.pauseQueries() {
  * program is off screen; they fetch what they still need and refresh.
  */
 public suspend fun LiveProgram.resumeQueries() {
-    queryPause.setByApp(false)
-    applyQueryPause()
+    applyQueryPause(queryPause.setByApp(false))
 }
 
-/** Pauses or resumes the queries to match what the app and the drawings want; one call. */
-internal suspend fun LiveProgram.applyQueryPause() {
+/**
+ * Pauses or resumes the queries as [wanted] says: what the app and the
+ * drawings wanted when the change was made. One call; changes are applied in
+ * the order they were made, each as it was, so a drawing that leaves and
+ * comes back (a rotation) always pauses and then resumes, however soon it
+ * comes back.
+ */
+internal suspend fun LiveProgram.applyQueryPause(wanted: Boolean) {
     turn { current ->
-        val wanted = queryPause.wanted
         val attached = driver
         if (attached == null || attached.paused == wanted) {
             Turn(null, Unit).also { it.then { queryPause.paused = wanted } }
@@ -262,12 +265,13 @@ internal suspend fun LiveProgram.applyQueryPause() {
  */
 internal fun LiveProgram.drawingVisible(visible: Boolean) {
     if (!queryPause.drawing(visible)) return
+    val wanted = queryPause.wanted
     val attached = driver
     if (attached == null) {
-        queryPause.paused = queryPause.wanted
+        queryPause.paused = wanted
         return
     }
-    attached.launch { applyQueryPause() }
+    attached.launch { applyQueryPause(wanted) }
 }
 
 /**
@@ -284,8 +288,10 @@ internal class QueryPause {
 
     val wanted: Boolean @Synchronized get() = byApp || hiddenByDrawings
 
-    @Synchronized fun setByApp(value: Boolean) {
+    /** The app paused or resumed; what is wanted now. */
+    @Synchronized fun setByApp(value: Boolean): Boolean {
         byApp = value
+        return wanted
     }
 
     /** A drawing came on screen or left it; true when that changes [wanted]'s drawing part. */
