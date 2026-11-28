@@ -3635,7 +3635,9 @@ extends past a narrow Grid cell responds only inside the block. Double-clicks
 send a single click first, as a user's do, because AppKit drops a lone second
 click in a window that isn't key; CI's test windows never become key.
 
-`codeCopyWritesToTheSystemPasteboard` uses the system pasteboard.
+`codeCopyWritesToTheSystemPasteboard` uses the system pasteboard, so it
+runs only on GitHub Actions or with `OPENUI_PASTEBOARD_TEST=1` and returns
+elsewhere: a local run must never touch a developer's clipboard.
 `codeHorizontalSwipeScrollsOnlyTheBody` applies the swipe's horizontal
 deltas to the body scroll view's clip and checks that the header stays in
 place. This exercises the viewport movement without starting AppKit's native
