@@ -226,5 +226,5 @@ public fun createLibrary(
         root?.let { put("root", it) }
         id?.let { put("id", it) }
     }
-    return Library(core { ComponentLibrary.fromDefinition(jsonText(definition)) }, root, components, functions)
+    return Library(core { ComponentLibrary.fromDefinition(coreJson(definition)) }, root, components, functions)
 }

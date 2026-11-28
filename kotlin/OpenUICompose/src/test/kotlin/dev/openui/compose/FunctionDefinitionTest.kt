@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -46,6 +47,18 @@ class FunctionDefinitionTest {
         }
 
     private fun failed(reason: String) = "Evaluating prop \"value\" on Box failed: $reason"
+
+    /**
+     * Runs [call] and waits for it at most two minutes, a cap far past any
+     * real run, so a call that would wait for ever fails the test instead of
+     * hanging the suite. It measures no time: only finishing or not counts.
+     */
+    private fun bounded(what: String, call: suspend () -> Unit) = runBlocking {
+        val run = CoroutineScope(Dispatchers.Default).async { call() }
+        if (withTimeoutOrNull(120_000) { run.await(); true } == null) {
+            fail("$what never finished: a call back waited behind the call running it")
+        }
+    }
 
     @Test
     fun declarationsAppearInThePromptSpecWithTheCoresSignatures() {
@@ -223,6 +236,39 @@ class FunctionDefinitionTest {
         }
     }
 
+    @Test
+    fun aValueThatFailsWhileItIsWrittenGivesNullAndItsOwnReason() {
+        fun brokenList(error: Throwable) = JsonArray(object : AbstractList<JsonElement>() {
+            override val size = 2
+            override fun get(index: Int): JsonElement = if (index == 1) throw error else JsonPrimitive(1)
+        })
+        val functions = listOf(
+            defineFunction("ListError", "", emptyList()) { brokenList(AssertionError("list broke")) },
+            defineFunction("ListException", "", emptyList()) { brokenList(IllegalStateException("list failed")) },
+            defineFunction("NumberError", "", emptyList()) { JsonPrimitive(Broken(StackOverflowError("number broke"))) },
+            defineFunction("NumberException", "", emptyList()) { JsonPrimitive(Broken(IllegalArgumentException("number failed"))) },
+        )
+        using(live(*functions.toTypedArray())) { live ->
+            for ((name, reason) in listOf("ListError" to "list broke", "ListException" to "list failed",
+                "NumberError" to "number broke", "NumberException" to "number failed")) {
+                live.show("root = Box(@$name())")
+                assertEquals(name, JsonNull, live.value)
+                assertEquals(name, listOf(failed("@$name threw: $reason")), live.messages)
+            }
+        }
+    }
+
+    /** A number whose text can't be read. */
+    private class Broken(private val error: Throwable) : Number() {
+        override fun toString(): String = throw error
+        override fun toByte(): Byte = 0
+        override fun toShort(): Short = 0
+        override fun toInt(): Int = 0
+        override fun toLong(): Long = 0
+        override fun toFloat(): Float = 0f
+        override fun toDouble(): Double = 0.0
+    }
+
     private class Sneaky(private val text: String) : Number() {
         override fun toString(): String = text
         override fun toByte(): Byte = 0
@@ -303,16 +349,18 @@ class FunctionDefinitionTest {
         }
         val uncaught = defineFunction("Uncaught", "", emptyList()) { runBlocking { live.show("root = Box(1)") }; JsonNull }
         live = live(back, uncaught)
-        using(live) {
-            live.show("root = Box(@Back())")
+        try {
+            bounded("a show whose function sets state") { live.show("root = Box(@Back())") }
             assertEquals(JsonPrimitive("refused"), live.value)
             assertEquals(listOf("Worker: session already in use"), refusals)
-            live.show("root = Box(@Uncaught())")
+            bounded("a show whose function shows a program") { live.show("root = Box(@Uncaught())") }
             assertEquals(JsonNull, live.value)
             assertEquals(listOf(failed("@Uncaught threw: session already in use")), live.messages)
             // The live program goes on.
-            live.set("\$y", JsonPrimitive(2))
+            bounded("a set after them") { live.set("\$y", JsonPrimitive(2)) }
             assertEquals(JsonPrimitive(2), live.value("\$y"))
+        } finally {
+            live.dispose()
         }
     }
 
@@ -337,7 +385,7 @@ class FunctionDefinitionTest {
         a = live(inA)
         b = live(inB)
         try {
-            runBlocking { a.show("root = Box(@InA())") }
+            bounded("A's show") { a.show("root = Box(@InA())") }
             assertEquals("A's function ran B, whose function was refused a call back into A",
                 JsonPrimitive("refused"), a.value)
             assertEquals(listOf("Worker: session already in use"), refusals)

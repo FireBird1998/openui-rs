@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -73,7 +74,7 @@ private fun recipe(recipe: JsonObject): FunctionImplementation {
 private fun JsonElement?.nullish(): JsonElement? = if (this == null || this == JsonNull) null else this
 
 /** JavaScript's `Number(value)`; null is `undefined`. */
-private fun jsNumber(value: JsonElement?): Double = when (value) {
+internal fun jsNumber(value: JsonElement?): Double = when (value) {
     null -> Double.NaN
     JsonNull -> 0.0
     is JsonPrimitive -> when {
@@ -87,9 +88,20 @@ private fun jsNumber(value: JsonElement?): Double = when (value) {
 
 private val decimal = Regex("[+-]?(\\d+\\.?\\d*([eE][+-]?\\d+)?|\\.\\d+([eE][+-]?\\d+)?)")
 
+/**
+ * JavaScript's StrWhiteSpaceChar: WhiteSpace (tab, vertical tab, form feed,
+ * the BOM and every Zs space) and LineTerminator. Kotlin's `trim` also takes
+ * U+001C to U+001F and the other Unicode whitespace, which JavaScript doesn't.
+ */
+private fun isJsSpace(c: Char): Boolean = when (c.code) {
+    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF -> true
+    in 0x2000..0x200A -> true
+    else -> false
+}
+
 /** JavaScript's StringToNumber. */
 private fun stringToNumber(text: String): Double {
-    val s = text.trim()
+    val s = text.trim(::isJsSpace)
     return when {
         s.isEmpty() -> 0.0
         s == "Infinity" || s == "+Infinity" -> Double.POSITIVE_INFINITY
@@ -102,11 +114,22 @@ private fun stringToNumber(text: String): Double {
     }
 }
 
-private fun radix(digits: String, base: Int): Double =
-    digits.toBigIntegerOrNull(base)?.takeIf { it.signum() >= 0 }?.toDouble() ?: Double.NaN
+/** Digits of [base] in ASCII only, as JavaScript reads them; Kotlin's parser takes any Unicode digit. */
+private fun radix(digits: String, base: Int): Double {
+    val ascii = digits.all { c ->
+        val d = when (c.code) {
+            in 0x30..0x39 -> c.code - 0x30
+            in 0x41..0x5A -> c.code - 0x41 + 10
+            in 0x61..0x7A -> c.code - 0x61 + 10
+            else -> base
+        }
+        d < base
+    }
+    return if (ascii) java.math.BigInteger(digits, base).toDouble() else Double.NaN
+}
 
 /** JavaScript's `String(value)`; null is `undefined`. */
-private fun jsString(value: JsonElement?): String = when (value) {
+internal fun jsString(value: JsonElement?): String = when (value) {
     null -> "undefined"
     JsonNull -> "null"
     is JsonPrimitive -> when {
@@ -118,13 +141,22 @@ private fun jsString(value: JsonElement?): String = when (value) {
     is JsonObject -> "[object Object]"
 }
 
-/** JavaScript's Number::toString: the shortest digits, in its layout. */
-private fun jsNumberText(n: Double): String {
+/**
+ * JavaScript's Number::toString: the fewest significant digits that read
+ * back as the same double (the nearest such decimal), in JavaScript's
+ * layout. Java's `Double.toString` keeps at least two digits for some
+ * values (`4.9E-324` where JavaScript writes `5e-324`), so the digits are
+ * found here: the exact value rounded to 1, 2, … 17 digits until one
+ * round-trips.
+ */
+internal fun jsNumberText(n: Double): String {
     if (n.isNaN()) return "NaN"
     if (n.isInfinite()) return if (n > 0) "Infinity" else "-Infinity"
     if (n == 0.0) return "0"
     val sign = if (n < 0) "-" else ""
-    val shortest = BigDecimal(java.lang.Double.toString(Math.abs(n))).stripTrailingZeros()
+    val exact = BigDecimal(Math.abs(n))
+    val shortest = (1..17).asSequence().map { exact.round(MathContext(it, RoundingMode.HALF_EVEN)) }
+        .first { it.toDouble() == Math.abs(n) }.stripTrailingZeros()
     val digits = shortest.unscaledValue().toString()
     val k = digits.length
     val e = k - shortest.scale() // the value is 0.digits × 10^e

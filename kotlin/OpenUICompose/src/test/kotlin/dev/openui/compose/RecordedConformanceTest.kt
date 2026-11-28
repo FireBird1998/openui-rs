@@ -157,7 +157,7 @@ class RecordedConformanceTest {
         report("streams", mismatches, streams)
     }
 
-    /** Cases whose binding writes read a query's defaults that call a library function. */
+    /** Cases whose binding writes read a query's defaults that call a library function, whose call is cached. */
     private val queryDefaultsKept = setOf("runtime/function-binding-query")
 
     @Test
@@ -204,18 +204,20 @@ class RecordedConformanceTest {
                         }
                         val expectedError = expected["writeError"]?.obj()?.get("message").text()
                         val observed = live.observation()
-                        // The live program's session keeps a query's evaluated
-                        // defaults across the write and the draw after it, where
-                        // upstream's harness evaluates them afresh for each (as
-                        // the Rust corpus test does, with a new input per write):
-                        // so here only the count of the functions' calls differs.
+                        // The live program's session reuses the cached call while
+                        // its arguments are unchanged (ADR 0009's argument caching),
+                        // across the write and the draw after it, where upstream's
+                        // harness evaluates afresh for each (as the Rust corpus test
+                        // does, with a new input per write): so here only the count
+                        // of the functions' calls differs.
                         val keptDefaults = case.name in queryDefaultsKept
                         if (keptDefaults) {
                             // Upstream's harness: two calls of Identity for each write
                             // (the query's defaults, then the marker's expression) and one
                             // for the draw (the defaults again): three. Here the first
                             // write of a live program makes three too, and each later one
-                            // two, the session having kept the defaults' value.
+                            // two: the session reuses the cached call while its arguments
+                            // are unchanged (ADR 0009's argument caching).
                             assertEquals("${case.name}: upstream's calls", listOf(2, 1), listOf(step.obj()["writeCallCounts"],
                                 expected["callCounts"]).map { (it.obj()["Identity"] as JsonPrimitive).content.toInt() })
                             keptCalls += "$scenario ${i + 1}: ${observed["callCounts"].obj()["Identity"]}"
