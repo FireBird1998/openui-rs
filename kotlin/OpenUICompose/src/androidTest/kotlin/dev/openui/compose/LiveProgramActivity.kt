@@ -13,6 +13,8 @@ import androidx.lifecycle.ViewModelProvider
 class LiveViewModel : ViewModel() {
     val live = LiveProgram(createLibrary(listOf(
         defineComponent("TextContent", "A paragraph of text.", listOf(PropDefinition("text", PropType.string))),
+        // An element with an action, for ToolProviderScreenTest's mutation.
+        defineComponent("Button", "A button.", listOf(PropDefinition("label", PropType.string), PropDefinition("action", PropType.any))),
     )))
 
     var cleared = false
