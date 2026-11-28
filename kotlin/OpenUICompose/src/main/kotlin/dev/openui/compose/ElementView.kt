@@ -87,6 +87,14 @@ public class ElementDrawing(
      * Wraps every element that is drawn, by the app's component, a defined
      * composable or a base component; [content] draws it. Not called for the
      * fallback. Null draws each as it is.
+     *
+     * Every layout node a wrapper adds is added at every level of a nested
+     * tree, and Compose lays a tree out on the main thread's stack, so a
+     * heavier wrapper lowers the depth an app can draw. Measured on the
+     * arm64 API 36 emulator: with no wrapper, 256 nested Cards, Stacks or the
+     * two in turn draw (300 Cards and 400 Stacks run out of stack); with a
+     * wrapper adding one `Box` per level, 127 Cards draw, also inside a
+     * Scaffold and a LazyColumn, and 150 run out. The core admits 128 levels.
      */
     public val wrapper: (@Composable (element: Element, content: @Composable () -> Unit) -> Unit)? = null,
     /**
