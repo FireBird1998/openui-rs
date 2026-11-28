@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,9 +40,10 @@ class FieldsChangedDuringCheckTest {
     @After
     fun tearDown() = live.dispose()
 
-    /** Shows the form, holds every check at the seam, and starts a click. */
-    private fun clickHeld(): Deferred<ActionResult> {
-        runBlocking { live.show(program) }
+    /** Shows [shown], holds every check at the seam, and starts a click of its button. */
+    private fun clickHeld(shown: String = program, before: () -> Unit = {}): Deferred<ActionResult> {
+        runBlocking { live.show(shown) }
+        before()
         live.beforeCheck = {
             checked++
             val release = CompletableDeferred<Unit>()
@@ -136,5 +138,75 @@ class FieldsChangedDuringCheckTest {
         assertTrue(result(click).fieldErrors.isEmpty())
         assertEquals(1, events.size)
         assertEquals(1, checked)
+    }
+
+    private fun form(fields: String) = """
+        root = Form("f", [$fields], Buttons([Button("Go", @ToAssistant("go"))]))
+    """.trimIndent()
+
+    @Test
+    fun aRuleArgumentFromStateChangedDuringTheCheckIsCheckedAgain() {
+        // The field's value stays "Ada"; only its rules change, so only comparing rules catches it.
+        val click = clickHeld("\$m = 0\n" + form("Input(\"name\", \"Ada\", {minLength: \$m})"))
+        val first = nextCheck()
+        runBlocking { live.set("\$m", num(10)) }
+        first.complete(Unit)
+        (anotherCheck(click) ?: throw AssertionError("the changed rule was not checked again")).complete(Unit)
+        assertEquals(mapOf("name" to "Must be at least 10 characters"), result(click).fieldErrors)
+        assertTrue("nothing was sent", events.isEmpty())
+        assertEquals(2, checked)
+    }
+
+    @Test
+    fun aFieldWhoseRuleIsSwitchedOnDuringTheCheckIsCheckedAgain() {
+        // At the click only `code` has rules; `name` joins the checked fields when $req turns true.
+        val click = clickHeld("\$req = false\n" + form("Input(\"code\", \"x\", {pattern: \"^x\$\"}), Input(\"name\", \"\", {required: \$req})"))
+        val first = nextCheck()
+        runBlocking { live.set("\$req", JsonPrimitive(true)) }
+        first.complete(Unit)
+        (anotherCheck(click) ?: throw AssertionError("the added field was not checked")).complete(Unit)
+        assertEquals(mapOf("name" to "This field is required"), result(click).fieldErrors)
+        assertTrue("nothing was sent", events.isEmpty())
+        assertEquals(2, checked)
+    }
+
+    @Test
+    fun aTabSelectionChangedDuringTheCheckIsCheckedAgain() {
+        val tabs = "Tabs([TabItem(\"a\", \"A\", [Input(\"x\", \"filled\", {required: true})]), TabItem(\"b\", \"B\", [Input(\"y\", null, {required: true})])])"
+        // Tab a is on screen at the click; during the check the drawing records none, so tab b's y joins the check.
+        val click = clickHeld(form(tabs)) { live.selectTab(live.at("/fields/0"), 0) }
+        val first = nextCheck()
+        live.selectTab(live.at("/fields/0"), null)
+        first.complete(Unit)
+        (anotherCheck(click) ?: throw AssertionError("the newly checked tab was not checked")).complete(Unit)
+        assertEquals(mapOf("y" to "This field is required"), result(click).fieldErrors)
+        assertTrue("nothing was sent", events.isEmpty())
+        assertEquals(2, checked)
+    }
+
+    /**
+     * Upstream's behaviour for a plan that waits for the app and then sends
+     * (#268): it checks the form once, at the click, and reads the form's
+     * state when the later step runs, after the awaited mutation, without
+     * checking it again. reference/renderer-actions.ts:
+     * `if (!await queryManager.fireMutation(step.statementId, evaluatedArgs)) return;`
+     * then, for the ToAssistant step, `formState: getFormPayload(formName),`.
+     * A field emptied while the plan waits is sent as it is then.
+     */
+    @Test
+    fun aPlanResumedAfterAMutationSendsTheFormAsItIsThenWithoutCheckingAgain() {
+        live.beforeCheck = { checked++ }
+        runBlocking {
+            live.show("m = Mutation(\"save\")\n" + """
+                root = Form("f", [Input("name", "Ada", {required: true})], Buttons([Button("Go", Action([@Run(m), @ToAssistant("go")]))]))
+            """.trimIndent())
+            val clicked = live.click(live.at("/buttons/buttons/0"), form = "f")
+            assertTrue("the plan waits for the mutation", clicked.awaitsResume)
+            live.setField("f", "name", str(""))
+            live.resume(events.single(), succeeded = true)
+        }
+        assertEquals(listOf("run", "continue_conversation"), events.map { it.type })
+        assertEquals("the form as it is when the step runs", "{\"f\":{\"name\":{\"value\":\"\"}}}", stringify(events.last().formState!!))
+        assertEquals("checked once, at the click", 1, checked)
     }
 }
