@@ -8,11 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
@@ -75,6 +77,17 @@ private fun shell(command: String) {
  */
 private suspend fun LiveProgram.click() {
     run("action", root!!, "go")
+}
+
+/**
+ * Waits (bounded, without waiting for idle) until the activity that
+ * replaced [old] after a configuration change the system started is
+ * resumed: the scenario then reports the new activity.
+ */
+private fun AndroidComposeTestRule<ActivityScenarioRule<LiveProgramActivity>, LiveProgramActivity>.recreatedFrom(old: LiveProgramActivity, why: String) {
+    eventually("the activity recreated for $why and resumed") {
+        activityRule.scenario.state == Lifecycle.State.RESUMED && activity !== old
+    }
 }
 
 /** Waits until the calls made before it, the lifecycle's included, have had their turn. */
@@ -207,7 +220,19 @@ class ToolProviderScreenTest {
         assertEquals(1, tools.made.size)
     }
 
-    /** Dark mode recreates the activity for a configuration change too: nothing pauses. */
+    /**
+     * Dark mode recreates the activity for a configuration change too
+     * (`isChangingConfigurations`): nothing pauses, and the call in flight
+     * goes on.
+     *
+     * `cmd uimode night` returns before the system recreates the activity,
+     * so the test waits (bounded) for the new activity to be resumed before
+     * it lets the Compose rule wait for idle. Waiting for idle while the old
+     * activity's window is being removed can hang for good: the rule posts a
+     * frame callback to a Compose root it still has registered, and a view
+     * whose window is gone keeps that callback queued and never runs it, so
+     * the rule's loop never ends (the first gate hung there, in `finally`).
+     */
     @Test
     fun switchingToDarkModeCancelsAndReissuesNothing() {
         val live = attached()
@@ -215,19 +240,22 @@ class ToolProviderScreenTest {
         val before = screen.activity
         try {
             shell("cmd uimode night yes")
-            screen.eventually("the activity recreated for dark mode") {
-                screen.waitForIdle()
-                before !== screen.activity
-            }
-            screen.waitForIdle()
+            screen.recreatedFrom(before, "dark mode")
             screen.settle(live)
-            assertFalse(live.queriesPaused)
-            assertFalse(first.cancelled)
-            assertEquals(1, tools.made.size)
+            assertFalse("nothing paused", live.queriesPaused)
+            assertFalse("the call in flight goes on", first.cancelled)
+            assertEquals("nothing made again", 1, tools.made.size)
         } finally {
+            val dark = screen.activity
             shell("cmd uimode night no")
-            screen.waitForIdle()
+            screen.recreatedFrom(dark, "light mode")
         }
+        screen.settle(live)
+        assertFalse(first.cancelled)
+        first.answer.complete(JsonPrimitive("after dark mode"))
+        screen.eventually("the result") { live.queries.loading.isEmpty() }
+        screen.waitForIdle()
+        screen.onNodeWithText("Got after dark mode").assertIsDisplayed()
     }
 
     @Test
