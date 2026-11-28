@@ -119,13 +119,13 @@ component or another declaration already has is refused by `createLibrary`
 with `InvalidJson` and upstream's message. Running a declared action hands
 the app a host event (#261).
 
-A lone surrogate anywhere in a Kotlin definition (a component, prop,
-function, action or parameter name, a description, a default) crosses to
-the core escaped, as every other caller value does, and the core accepts it
-and keeps the lone unit, for every kind alike. An implemented function
-whose name holds one can't be registered, since the binding can't send that
-name: `LiveProgram` refuses with `InvalidJson` "expected a declared library
-function name".
+A component, prop, function, action or parameter name holding a lone
+surrogate (half of a UTF-16 pair on its own) is refused by `createLibrary`
+with `InvalidArgument` before anything is made, every kind alike, as a live
+program's root and binding names are; a name with whole pairs is a name
+like any other. A lone surrogate in a description, a default or other text
+crosses to the core escaped, as every other caller value does, and the core
+keeps the lone unit.
 
 ## Define functions and actions in Swift
 

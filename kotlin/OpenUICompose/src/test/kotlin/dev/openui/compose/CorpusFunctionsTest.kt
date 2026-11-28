@@ -27,12 +27,15 @@ class CorpusFunctionsTest {
         }
     }
 
+    /** Number text comes from the core's writer, as the library's own does (#261). */
     @Test
     fun stringOfANumberIsJavaScriptsNumberToString() {
         for ((n, want) in listOf(
             5e-324 to "5e-324", 1.7976931348623157e308 to "1.7976931348623157e+308", 1e21 to "1e+21",
             1e20 to "100000000000000000000", 123.456 to "123.456", 1e-7 to "1e-7", 0.000001 to "0.000001",
             -0.0 to "0", 0.1 + 0.2 to "0.30000000000000004", -1.5 to "-1.5", 2.5e-8 to "2.5e-8", 100.0 to "100",
+            2e23 to "2e+23", 4.9406564584124654e-324 to "5e-324", -1e-7 to "-1e-7", Double.NaN to "NaN",
+            Double.NEGATIVE_INFINITY to "-Infinity",
         )) {
             assertEquals(want, jsNumberText(n))
         }

@@ -20,6 +20,8 @@ public typealias FunctionImplementation = (arguments: JsonObject) -> JsonElement
 /** A function declared for a library: its name, its declaration, and the Kotlin code that runs it, if any. */
 public class DefinedFunction internal constructor(
     public val name: String,
+    /** Its parameters' names, in order, for [createLibrary] to check. */
+    internal val paramNames: List<String>,
     internal val implementation: FunctionImplementation?,
     internal val json: JsonObject,
 )
@@ -74,7 +76,7 @@ public fun defineFunction(
     returns: PropType? = null,
     implementation: FunctionImplementation? = null,
 ): DefinedFunction =
-    DefinedFunction(name, implementation, buildJsonObject {
+    DefinedFunction(name, params.map { it.name }, implementation, buildJsonObject {
         put("name", name)
         put("description", description)
         put("params", JsonArray(params.map { it.json }))
@@ -84,6 +86,8 @@ public fun defineFunction(
 /** An action declared for a library: its name and its declaration. */
 public class DefinedAction internal constructor(
     public val name: String,
+    /** Its parameters' names, in order, for [createLibrary] to check. */
+    internal val paramNames: List<String>,
     internal val json: JsonObject,
 )
 
@@ -95,7 +99,7 @@ public class DefinedAction internal constructor(
  * with its checked parameters (#261).
  */
 public fun defineAction(name: String, description: String, params: List<FieldDefinition>): DefinedAction =
-    DefinedAction(name, buildJsonObject {
+    DefinedAction(name, params.map { it.name }, buildJsonObject {
         put("name", name)
         put("description", description)
         put("params", JsonArray(params.map { it.json }))
@@ -139,7 +143,9 @@ internal class FunctionCalls {
     fun register(library: Library, session: RuntimeSession) {
         for (function in library.functions) {
             val implementation = function.implementation ?: continue
-            session.registerFunction(responseText(function.name, streaming = false), HostFunction(implementation, this))
+            // createLibrary refused a name holding a lone surrogate, so the
+            // binding can send every name as it is.
+            session.registerFunction(function.name, HostFunction(implementation, this))
         }
     }
 
