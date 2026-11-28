@@ -34,12 +34,19 @@ public class PropType private constructor(internal val json: JsonObject) {
         /** Any value: `z.any()`. */
         public val any: PropType = PropType("any")
 
+        /** Any value, as upstream's `z.unknown()` declares it; the prompt shows it as `any`. */
+        public val unknown: PropType = PropType("unknown")
+
         /** One of these words: `z.enum(values)`. */
         public fun words(values: List<String>): PropType =
             PropType("enum", mapOf("values" to JsonArray(values.map(::JsonPrimitive))))
 
-        /** A list of `items`: `z.array(items)`. */
-        public fun array(items: PropType): PropType = PropType("array", mapOf("items" to items.json))
+        /**
+         * A list of `items`: `z.array(items)`; with [minItems], at least that
+         * many: `z.array(items).min(minItems)`.
+         */
+        public fun array(items: PropType, minItems: Int? = null): PropType =
+            PropType("array", mapOf("items" to items.json) + (minItems?.let { mapOf("minItems" to JsonPrimitive(it)) } ?: emptyMap()))
 
         /** Any one of `options`, tried in order: `z.union(options)`. */
         public fun union(options: List<PropType>): PropType =
@@ -74,16 +81,25 @@ public class PropType private constructor(internal val json: JsonObject) {
     }
 }
 
-/** A field of an inline object ([PropType.objectOf]), in declaration order. */
+/**
+ * A field of an inline object ([PropType.objectOf]), or a parameter of a
+ * function or action ([defineFunction], [defineAction]), in declaration order.
+ */
 public class FieldDefinition(
     public val name: String,
     public val type: PropType,
     public val optional: Boolean = false,
+    /**
+     * The value it takes when left out: zod's `.default(value)`. Null is
+     * none; `JsonNull` is a default of `null`.
+     */
+    public val default: JsonElement? = null,
 ) {
     internal val json: JsonObject = buildJsonObject {
         put("name", name)
         put("type", type.json)
         if (optional) put("optional", true)
+        default?.let { put("default", it) }
     }
 }
 
@@ -94,12 +110,15 @@ public class PropDefinition(
     public val optional: Boolean = false,
     /** The prop takes a `$variable` and writes it back: upstream's `$binding<type>`. */
     public val binding: Boolean = false,
+    /** The value it takes when left out: zod's `.default(value)`. Null is none; `JsonNull` is a default of `null`. */
+    public val default: JsonElement? = null,
 ) {
     internal val json: JsonObject = buildJsonObject {
         put("name", name)
         put("type", type.json)
         if (optional) put("optional", true)
         if (binding) put("binding", true)
+        default?.let { put("default", it) }
     }
 }
 
@@ -150,6 +169,8 @@ public class Library internal constructor(
     /** The root component the library declared; with no `root` statement, a program's entry is its first call of it. */
     internal val root: String?,
     components: List<DefinedComponent>,
+    /** The functions declared for the library; a live program registers those with an implementation. */
+    internal val functions: List<DefinedFunction> = emptyList(),
 ) {
     /** What draws each component, by name. As in the core's library, the last declaration of a name wins. */
     internal val drawings: Map<String, (@Composable (Element) -> Unit)?> = components.associate { it.name to it.content }
@@ -177,23 +198,33 @@ internal val LocalLibrary = staticCompositionLocalOf<Library?> { null }
  * the core turns the definition into the library's JSON Schema and prompt
  * spec. `groups` order the components in the prompt; `root` is the
  * library's root component, which the prompt names and which a program
- * with no `root` statement starts from.
+ * with no `root` statement starts from. `functions` and `actions` are the
+ * library's own ([defineFunction], [defineAction]), in the order the prompt
+ * lists them; an empty list declares none. `id` is copied into the prompt
+ * spec, as upstream's `createLibrary({id})` copies it.
  *
  * The core refuses a definition it can't use, with an [OpenUIException]
  * carrying its kind and message: [OpenUIException.Kind.InvalidJson] naming
- * what is wrong (a `root` that isn't one of the components, say, in
- * upstream's words), or [OpenUIException.Kind.LimitExceeded] for a
- * definition longer than the core's host input limit.
+ * what is wrong (a `root` that isn't one of the components, or a function
+ * or action whose name is taken by a built-in, a component or another
+ * declaration, in upstream's words), or [OpenUIException.Kind.LimitExceeded]
+ * for a definition longer than the core's host input limit.
  */
 public fun createLibrary(
     components: List<DefinedComponent>,
     groups: List<ComponentGroup>? = null,
     root: String? = null,
+    functions: List<DefinedFunction> = emptyList(),
+    actions: List<DefinedAction> = emptyList(),
+    id: String? = null,
 ): Library {
     val definition = buildJsonObject {
         put("components", JsonArray(components.map { it.json }))
         groups?.let { put("componentGroups", JsonArray(it.map { group -> group.json })) }
+        if (functions.isNotEmpty()) put("functions", JsonArray(functions.map { it.json }))
+        if (actions.isNotEmpty()) put("actions", JsonArray(actions.map { it.json }))
         root?.let { put("root", it) }
+        id?.let { put("id", it) }
     }
-    return Library(core { ComponentLibrary.fromDefinition(jsonText(definition)) }, root, components)
+    return Library(core { ComponentLibrary.fromDefinition(jsonText(definition)) }, root, components, functions)
 }

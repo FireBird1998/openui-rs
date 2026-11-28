@@ -79,12 +79,15 @@ public class LiveProgram internal constructor(
         bindings: List<BindingProp> = emptyList(),
     ) : this(library, root, promptSpec, bindings, Dispatchers.Default)
 
+    private val functions = FunctionCalls()
+
     private val session: RuntimeSession = core {
         val session = RuntimeSession(library.inner, promptSpec?.let { responseText(it, streaming = false) })
         try {
             for (binding in bindings) {
                 session.markBinding(responseText(binding.component, false), responseText(binding.prop, false))
             }
+            functions.register(library, session)
         } catch (error: Throwable) {
             session.dispose()
             throw error
@@ -352,6 +355,7 @@ public class LiveProgram internal constructor(
      * part is not cancelled halfway, and what it did is published (#268).
      */
     private suspend fun perform(operation: (Display) -> Display?) {
+        val callers = functions.admit()
         calls.withLock {
             // From here on the call is not cancelled: the result of a
             // withContext returning into a cancelled coroutine is dropped,
@@ -363,7 +367,7 @@ public class LiveProgram internal constructor(
                 val current = display
                 val next = withContext(work) {
                     try {
-                        core { operation(current) }
+                        functions.during(callers) { core { operation(current) } }
                     } finally {
                         if (lifetime.leave()) release()
                     }

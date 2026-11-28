@@ -51,7 +51,8 @@ What runs where:
 | Waiting for the turn, publishing the display | the calling dispatcher (main) |
 | Parsing, reading the response, replacing the program, writing state or a marker, evaluating, the snapshot and version | the worker dispatcher, waiting on the session's Rust worker |
 | Decoding the tree, the snapshot, the parse result's diagnostics and the response bundle | the worker dispatcher |
-| Creating the session and marking binding props | the constructor's thread (two short calls, no evaluation) |
+| Creating the session, marking binding props and registering library functions | the constructor's thread (short calls, no evaluation) |
+| A library function's Kotlin implementation, when the core calls it while evaluating (#269) | the session's callback thread (ADR 0009), while the call waits on the worker dispatcher; a call back into the same live program from there is refused, not queued |
 | Releasing the session | the thread that disposes when idle, else the worker dispatcher at the end of the call in progress |
 
 `ThreadingTest` proves it with dispatchers the test controls: the main

@@ -157,12 +157,17 @@ class RecordedConformanceTest {
         report("streams", mismatches, streams)
     }
 
+    /** Cases whose binding writes read a query's defaults that call a library function. */
+    private val queryDefaultsKept = setOf("runtime/function-binding-query")
+
     @Test
     fun aBindingWriteDrawsWhatUpstreamDrew() = runBlocking {
         val mismatches = mutableListOf<String>()
         var writes = 0
         var cases = 0
         var passedOver = 0
+        var countsPassedOver = 0
+        val keptCalls = mutableListOf<String>()
         for (case in runnable) {
             val recorded = golden(case, "writes") ?: continue
             val saved = golden(case, "oneshot")!!["saved"].obj()
@@ -171,6 +176,7 @@ class RecordedConformanceTest {
                 val live = case.live()
                 try {
                     live.show(case.program, persisted = persisted(case, scenario, saved))
+                    live.observation() // counts each write's function calls from here
                     val initial = live.root
                     for ((i, step) in recorded[scenario]!!.jsonArray.withIndex()) {
                         val path = step.obj()["path"].list().map { it.text()!! }
@@ -197,8 +203,35 @@ class RecordedConformanceTest {
                             writeError = "${error.kind}: ${error.message}"
                         }
                         val expectedError = expected["writeError"]?.obj()?.get("message").text()
-                        val actual = stringify(live.observation())
-                        val wanted = stringify(JsonObject(expected - "writeError"))
+                        val observed = live.observation()
+                        // The live program's session keeps a query's evaluated
+                        // defaults across the write and the draw after it, where
+                        // upstream's harness evaluates them afresh for each (as
+                        // the Rust corpus test does, with a new input per write):
+                        // so here only the count of the functions' calls differs.
+                        val keptDefaults = case.name in queryDefaultsKept
+                        if (keptDefaults) {
+                            // Upstream's harness: two calls of Identity for each write
+                            // (the query's defaults, then the marker's expression) and one
+                            // for the draw (the defaults again): three. Here the first
+                            // write of a live program makes three too, and each later one
+                            // two, the session having kept the defaults' value.
+                            assertEquals("${case.name}: upstream's calls", listOf(2, 1), listOf(step.obj()["writeCallCounts"],
+                                expected["callCounts"]).map { (it.obj()["Identity"] as JsonPrimitive).content.toInt() })
+                            keptCalls += "$scenario ${i + 1}: ${observed["callCounts"].obj()["Identity"]}"
+                            countsPassedOver++
+                        }
+                        val actual = stringify(if (keptDefaults) JsonObject(observed - "callCounts") else observed)
+                        // A write here evaluates the tree in the same call, so the
+                        // functions' calls are the write's (upstream's writeCallCounts)
+                        // and the draw's together.
+                        val wanted = stringify(JsonObject((expected - "writeError").let { o -> if (keptDefaults) o - "callCounts" else o }.let { o ->
+                            val writeCounts = step.obj()["writeCallCounts"].obj()
+                            if ("callCounts" !in o) o else o + ("callCounts" to JsonObject(o["callCounts"].obj().mapValues { (k, v) ->
+                                JsonPrimitive((v as JsonPrimitive).content.toInt() +
+                                    ((writeCounts[k] as? JsonPrimitive)?.content?.toInt() ?: 0))
+                            }))
+                        }))
                         if (actual != wanted || (writeError == null) != (expectedError == null) ||
                             (expectedError != null && writeError?.endsWith(expectedError) != true)
                         ) {
@@ -214,6 +247,9 @@ class RecordedConformanceTest {
         }
         println("binding writes: $writes writes in $cases cases checked against upstream; $passedOver to objects not exactly a marker passed over")
         assertTrue("the writes ran", writes > 500)
+        assertEquals("the calls of each write whose counts are passed over",
+            listOf("defaults", "persisted").flatMap { sc -> (1..9).map { "$sc $it: ${if (it == 1) 3 else 2}" } }, keptCalls)
+        assertEquals("writes whose call counts are passed over", 18, countsPassedOver)
         report("binding writes", mismatches, writes)
     }
 

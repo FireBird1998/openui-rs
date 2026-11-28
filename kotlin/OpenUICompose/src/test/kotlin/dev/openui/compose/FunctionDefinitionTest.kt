@@ -1,0 +1,349 @@
+package dev.openui.compose
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Library functions and actions defined in Kotlin, at the live program seam:
+ * the core built for this machine calls each Kotlin implementation while it
+ * evaluates, through the session's host-function path (ADR 0009). OpenUINative's
+ * FunctionDefinitionTests, said in Kotlin, and the JSON boundary for what a
+ * function is given and returns.
+ */
+class FunctionDefinitionTest {
+    private val box = defineComponent("Box", "", listOf(PropDefinition("value", PropType.any)))
+
+    private fun live(vararg functions: DefinedFunction): LiveProgram =
+        LiveProgram(createLibrary(listOf(box), functions = functions.toList()))
+
+    private val LiveProgram.value: JsonElement? get() = root?.prop("value")?.toJson()
+    private val LiveProgram.messages: List<String> get() = errors.map { it.message }
+
+    private fun <T> using(live: LiveProgram, body: suspend (LiveProgram) -> T): T =
+        try {
+            runBlocking { body(live) }
+        } finally {
+            live.dispose()
+        }
+
+    private fun failed(reason: String) = "Evaluating prop \"value\" on Box failed: $reason"
+
+    @Test
+    fun declarationsAppearInThePromptSpecWithTheCoresSignatures() {
+        val label = defineFunction("Label", "Format a label.", listOf(
+            FieldDefinition("value", PropType.number), FieldDefinition("prefix", PropType.string, optional = true),
+        ), returns = PropType.string)
+        val copy = defineAction("Copy", "Copy text.", listOf(
+            FieldDefinition("text", PropType.string), FieldDefinition("count", PropType.number, optional = true),
+        ))
+        val control = defineComponent("Control", "", listOf(PropDefinition("onTap", PropType.action(copy.name))))
+        val library = createLibrary(listOf(box, control), functions = listOf(label), actions = listOf(copy))
+        val spec = Json.parseToJsonElement(library.promptSpec).jsonObject
+        val function = spec.getValue("functions").jsonObject.getValue("Label").jsonObject
+        assertEquals(JsonPrimitive("Label(value: number, prefix?: string) → string"), function["signature"])
+        assertEquals(JsonPrimitive("Format a label."), function["description"])
+        val action = spec.getValue("actions").jsonObject.getValue("Copy").jsonObject
+        assertEquals(JsonPrimitive("Copy(text: string, count?: number)"), action["signature"])
+        assertEquals(JsonPrimitive("Copy text."), action["description"])
+        assertEquals(JsonPrimitive("Control(onTap: @Copy)"),
+            spec.getValue("components").jsonObject.getValue("Control").jsonObject["signature"])
+    }
+
+    @Test
+    fun aNameTakenAlreadyIsRefusedWithUpstreamsWords() {
+        fun refused(kind: String, name: String, functions: List<String>, actions: List<String>) {
+            try {
+                createLibrary(listOf(box), functions = functions.map { defineFunction(it, "", emptyList()) },
+                    actions = actions.map { defineAction(it, "", emptyList()) })
+                fail("$kind $name was accepted")
+            } catch (error: OpenUIException) {
+                assertEquals(OpenUIException.Kind.InvalidJson, error.kind)
+                assertEquals("[createLibrary] $kind \"$name\" collides with a built-in, component, function, or action " +
+                    "of the same name. Rename it.", error.message)
+            }
+        }
+        for (name in listOf("Sum", "Query", "Box")) {
+            refused("Function", name, listOf(name), emptyList())
+            refused("Action", name, emptyList(), listOf(name))
+        }
+        refused("Function", "Clash", listOf("Clash", "Clash"), emptyList())
+        refused("Action", "Clash", listOf("Clash"), listOf("Clash"))
+    }
+
+    @Test
+    fun positionalArgumentsReachTheKotlinImplementationByName() = using(live(
+        defineFunction("Pair", "", listOf(FieldDefinition("z", PropType.string), FieldDefinition("a", PropType.string),
+            FieldDefinition("unused", PropType.number, optional = true))) { args -> args },
+    )) { live ->
+        live.show("root = Box(@Pair(\"first\", \"last\"))")
+        assertEquals(Json.parseToJsonElement("{\"z\":\"first\",\"a\":\"last\"}"), live.value)
+        assertTrue(live.errors.isEmpty())
+    }
+
+    @Test
+    fun theFunctionIsKotlinCodeCalledByTheCoreAsItEvaluates() {
+        // What it returns comes from Kotlin state the core can't know: a
+        // count of its calls, one per evaluation that reads it.
+        val calls = AtomicInteger()
+        val label = defineFunction("Label", "Number a label.", listOf(
+            FieldDefinition("prefix", PropType.string), FieldDefinition("n", PropType.number),
+        ), returns = PropType.string) { args ->
+            JsonPrimitive("${(args["prefix"] as JsonPrimitive).content} ${(args["n"] as JsonPrimitive).content}#${calls.incrementAndGet()}")
+        }
+        using(live(label)) { live ->
+            live.show("\$n = 3\nroot = Box(@Label(\"Day\", \$n))")
+            assertEquals(JsonPrimitive("Day 3#1"), live.value)
+            live.set("\$n", JsonPrimitive(4))
+            assertEquals(JsonPrimitive("Day 4#2"), live.value)
+            assertEquals(2, calls.get())
+        }
+    }
+
+    @Test
+    fun aRejectedArgumentOrReturnAndAThrownErrorGiveNullAndTheReason() = using(live(
+        defineFunction("Check", "", listOf(FieldDefinition("n", PropType.number)), returns = PropType.string) { args ->
+            when (args["n"]) {
+                JsonPrimitive(1) -> JsonPrimitive(false)
+                JsonPrimitive(2) -> throw IllegalStateException("rejected")
+                JsonPrimitive(4) -> throw IllegalStateException("half \uD800 a pair")
+                JsonPrimitive(5) -> throw StackOverflowError()
+                else -> throw UnsupportedOperationException()
+            }
+        },
+    )) { live ->
+        for ((value, reason) in listOf(
+            "\"bad\"" to "@Check: field \"/n\" expects number but got string",
+            "1" to "@Check: field \"/returns\" expects string but got boolean",
+            "2" to "@Check threw: rejected",
+            "3" to "@Check threw: java.lang.UnsupportedOperationException",
+            "4" to "@Check threw: half \uFFFD a pair",
+            "5" to "@Check threw: java.lang.StackOverflowError",
+        )) {
+            live.show("\$n = $value\nroot = Box(@Check(\$n))")
+            assertEquals(value, JsonNull, live.value)
+            assertEquals(value, listOf(failed(reason)), live.messages)
+        }
+    }
+
+    @Test
+    fun aDeclarationWithoutAnImplementationGivesNull() = using(live(defineFunction("Pending", "", emptyList()))) { live ->
+        live.show("root = Box(@Pending())")
+        assertEquals(JsonNull, live.value)
+        assertTrue(live.errors.isEmpty())
+    }
+
+    @Test
+    fun theSessionCountsOnlyImplementedFunctionsTowardsItsRegistrationLimit() {
+        val functions = (1..256).map { n -> defineFunction("F$n", "", emptyList()) { JsonPrimitive(n) } }
+        using(live(*(functions + defineFunction("Pending", "", emptyList())).toTypedArray())) { live ->
+            live.show("root = Box(@F256())")
+            assertEquals(JsonPrimitive(256), live.value)
+        }
+        try {
+            live(*(functions + defineFunction("Extra", "", emptyList()) { JsonNull }).toTypedArray()).dispose()
+            fail("257 implementations were registered")
+        } catch (error: OpenUIException) {
+            assertEquals(OpenUIException.Kind.LimitExceeded, error.kind)
+            assertEquals("function registration limit", error.message)
+        }
+    }
+
+    // What crosses the JSON boundary, each way.
+
+    @Test
+    fun theArgumentsArriveAsTheCoresJsonLoneSurrogatesAndNumbersAsTheyAre() {
+        var given: JsonObject? = null
+        using(live(defineFunction("Echo", "", listOf(FieldDefinition("v", PropType.any))) { args -> given = args; args["v"] })) { live ->
+            live.show("\$v = 0\nroot = Box(@Echo(\$v))")
+            val value = JsonArray(listOf(JsonPrimitive("a\uD800b"), JsonPrimitive(12.5), JsonPrimitive("😀")))
+            live.set("\$v", value)
+            assertEquals(value, given!!["v"])
+            assertEquals(value, live.value)
+            assertTrue(live.errors.isEmpty())
+        }
+    }
+
+    @Test
+    fun whatAFunctionReturnsCrossesByTheJsonBoundaryRule() {
+        val wide = object : AbstractList<JsonElement>() {
+            override val size = 100_000_000
+            override fun get(index: Int): JsonElement = JsonPrimitive(1)
+        }
+        var deep: JsonElement = JsonNull
+        repeat(100_000) { deep = JsonArray(listOf(deep)) }
+        val returns: Map<String, JsonElement?> = mapOf(
+            "NaN" to JsonPrimitive(Double.NaN),
+            "Inside" to JsonArray(listOf(JsonPrimitive(Double.POSITIVE_INFINITY), JsonPrimitive(1))),
+            "Lone" to JsonPrimitive("x\uDC00y"),
+            "Forged" to JsonPrimitive(Sneaky("1,\"k\":2")),
+            "Wide" to JsonArray(wide),
+            "Huge" to JsonPrimitive("x".repeat(9 shl 20)),
+            "Deep" to deep,
+            "Undefined" to null,
+        )
+        val functions = returns.map { (name, value) -> defineFunction(name, "", emptyList()) { value } }
+        using(live(*functions.toTypedArray())) { live ->
+            suspend fun check(name: String, value: JsonElement?, reason: String?) {
+                live.show("root = Box(@$name())")
+                assertEquals(name, value, live.value)
+                assertEquals(name, listOfNotNull(reason?.let(::failed)), live.messages)
+            }
+            check("NaN", JsonNull, null)
+            check("Inside", Json.parseToJsonElement("[null,1]"), null)
+            check("Lone", JsonPrimitive("x\uDC00y"), null)
+            check("Forged", JsonNull, "@Forged threw: not a JSON literal: 1,\"k\":2")
+            check("Wide", JsonNull, "@Wide threw: host function result byte limit")
+            check("Huge", JsonNull, "@Huge threw: host function result byte limit")
+            live.show("root = Box(@Deep())")
+            assertEquals(JsonNull, live.value)
+            assertTrue(live.messages.toString(), live.messages.single().startsWith(failed("@Deep threw: ")))
+            // undefined, not null: the prop has no value at all.
+            live.show("root = Box(@Undefined())")
+            assertEquals(emptyList<Prop>(), live.root?.props)
+            assertTrue(live.errors.isEmpty())
+        }
+    }
+
+    private class Sneaky(private val text: String) : Number() {
+        override fun toString(): String = text
+        override fun toByte(): Byte = 0
+        override fun toShort(): Short = 0
+        override fun toInt(): Int = 0
+        override fun toLong(): Long = 0
+        override fun toFloat(): Float = 0f
+        override fun toDouble(): Double = 0.0
+    }
+
+    // Where a function runs, and what happens when it waits or calls back.
+
+    @Test
+    fun aFunctionRunsOnTheSessionsCallbackThreadNotTheCallersOrTheWorkers() {
+        val workers = Executors.newSingleThreadExecutor { Thread(it, "test-worker") }
+        val workerThread = workers.submit<Thread> { Thread.currentThread() }.get()
+        val seen = mutableListOf<Thread>()
+        val where = defineFunction("Where", "", emptyList()) { seen += Thread.currentThread(); JsonPrimitive(seen.size) }
+        val live = LiveProgram(createLibrary(listOf(box), functions = listOf(where)), null, null, emptyList(),
+            workers.asCoroutineDispatcher())
+        try {
+            val caller = Thread.currentThread()
+            runBlocking {
+                live.show("\$n = 0\nroot = Box([\$n, @Where()])")
+                live.set("\$n", JsonPrimitive(1))
+            }
+            assertEquals("one call per evaluation", 2, seen.size)
+            for (thread in seen) {
+                assertNotSame("not the thread that made the call", caller, thread)
+                assertNotSame("not the worker dispatcher's thread, which waits for it", workerThread, thread)
+                assertFalse("not a coroutine dispatcher's thread: ${thread.name}", thread.name.startsWith("DefaultDispatcher"))
+            }
+        } finally {
+            live.dispose()
+            workers.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aFunctionThatDoesNotReturnKeepsItsCallWaitingWithNothingPutInItsPlace() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = defineFunction("Slow", "", emptyList()) { entered.countDown(); release.await(); JsonPrimitive("done") }
+        val live = live(slow)
+        runBlocking {
+            val scope = CoroutineScope(Dispatchers.Default)
+            val show = scope.async { live.show("root = Box(@Slow())") }
+            entered.await()
+            val set = scope.async { live.set("\$x", JsonPrimitive(1)) }
+            assertFalse("the show waits for the function", show.isCompleted)
+            assertFalse("a later call waits its turn", set.isCompleted)
+            assertEquals("nothing is shown meanwhile", null, live.root)
+            live.dispose() // returns at once: disposal never waits for the core
+            release.countDown()
+            show.await()
+            assertEquals("the function's own value, once it returned", JsonPrimitive("done"), live.value)
+            try {
+                set.await()
+                fail("a call after dispose ran")
+            } catch (error: OpenUIException) {
+                assertEquals(OpenUIException.Kind.Disposed, error.kind)
+            }
+        }
+    }
+
+    @Test
+    fun aCallBackIntoTheLiveProgramRunningTheFunctionIsRefused() {
+        lateinit var live: LiveProgram
+        val refusals = mutableListOf<String>()
+        val back = defineFunction("Back", "", emptyList()) {
+            try {
+                runBlocking { live.set("\$y", JsonPrimitive(1)) }
+                JsonPrimitive("allowed")
+            } catch (error: OpenUIException) {
+                refusals += "${error.kind}: ${error.message}"
+                JsonPrimitive("refused")
+            }
+        }
+        val uncaught = defineFunction("Uncaught", "", emptyList()) { runBlocking { live.show("root = Box(1)") }; JsonNull }
+        live = live(back, uncaught)
+        using(live) {
+            live.show("root = Box(@Back())")
+            assertEquals(JsonPrimitive("refused"), live.value)
+            assertEquals(listOf("Worker: session already in use"), refusals)
+            live.show("root = Box(@Uncaught())")
+            assertEquals(JsonNull, live.value)
+            assertEquals(listOf(failed("@Uncaught threw: session already in use")), live.messages)
+            // The live program goes on.
+            live.set("\$y", JsonPrimitive(2))
+            assertEquals(JsonPrimitive(2), live.value("\$y"))
+        }
+    }
+
+    @Test
+    fun aFunctionMayCallAnotherLiveProgramButNotBackThroughIt() {
+        lateinit var a: LiveProgram
+        lateinit var b: LiveProgram
+        val refusals = mutableListOf<String>()
+        val inB = defineFunction("InB", "", emptyList()) {
+            try {
+                runBlocking { a.set("\$z", JsonPrimitive(1)) }
+                JsonPrimitive("allowed")
+            } catch (error: OpenUIException) {
+                refusals += "${error.kind}: ${error.message}"
+                JsonPrimitive("refused")
+            }
+        }
+        val inA = defineFunction("InA", "", emptyList()) {
+            runBlocking { b.show("root = Box(@InB())") }
+            b.value
+        }
+        a = live(inA)
+        b = live(inB)
+        try {
+            runBlocking { a.show("root = Box(@InA())") }
+            assertEquals("A's function ran B, whose function was refused a call back into A",
+                JsonPrimitive("refused"), a.value)
+            assertEquals(listOf("Worker: session already in use"), refusals)
+        } finally {
+            a.dispose()
+            b.dispose()
+        }
+    }
+}
