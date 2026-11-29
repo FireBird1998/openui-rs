@@ -111,6 +111,10 @@ class OverflowLifecycleTest {
         return ceil(measurer.measure(word, Typography().bodyLarge).multiParagraph.minIntrinsicWidth).toInt()
     }
 
+    /** The left edge of the second Card a scene draws, or infinity. */
+    private fun nextCardLeft(): Float = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+        .fetchSemanticsNodes().map { it.unclippedBoundsInRoot().left }.filter { it > 0.5f }.minOrNull() ?: Float.POSITIVE_INFINITY
+
     private fun hostTop(): Float = compose.onNodeWithTag("host", useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot().top
 
     /** [read]'s ink, after moving the drawing so its top-left is at the host's top-left. */
@@ -149,7 +153,9 @@ class OverflowLifecycleTest {
                 val ink = inkOf { compose.drawnText(word).rect }
                 Log.i("OpenUICompose", "OverflowLifecycleTest $scene $step: $drawn moved-ink=$ink")
                 assertTrue("$scene $step: $word keeps its minimum ${minOf(word)}: $drawn", drawn.box >= minOf(word))
-                assertTrue("$scene $step: $word's ink", ink > 0)
+                // Tree 1's third word lies wholly under the next Card on a
+                // small screen (the hidden-ink case, README): laid out, not seen.
+                if (!(word == "Charleston" && drawn.rect.left >= nextCardLeft())) assertTrue("$scene $step: $word's ink", ink > 0)
             }
         }
     }

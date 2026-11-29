@@ -113,8 +113,8 @@ class LongTextOverflowTest {
     private fun rectOf(text: String): Rect = wholeText(text).single().unclippedBoundsInRoot()
 
     /**
-     * A long text (about 268,000 units) in tree 1's shape, before "zz" in a
-     * row short of room, unwrapped and behind a Box: its minimum is found on
+     * A long text (about 268,000 units) before "zz" in a row in a Card,
+     * unwrapped and behind a Box: its minimum is found on
      * a worker (the main thread never held past the backstop), its box is
      * at least that, it is laid out at its box's width, nothing of it is
      * drawn between its box and zz, and zz moves at most once.
@@ -122,7 +122,10 @@ class LongTextOverflowTest {
     @Test
     fun aLongTextKeepsTheMinimumItsWorkerFoundAndDrawsInsideItsBox() {
         val text = longText(268_000)
-        val source = "root = Stack([Card([Stack([TextContent(\"$text\"), TextContent(\"zz\")], \"row\")]), Card([TextContent(\"x\")])], \"row\")"
+        // In one Card, so the strip between it and zz is that Card's surface
+        // on any screen (beside a second Card, a 320 px screen put that Card's
+        // edge in the strip).
+        val source = "root = Card([Stack([TextContent(\"$text\"), TextContent(\"zz\")], \"row\")])"
         for ((name, drawing) in listOf("unwrapped" to ElementDrawing(), "Box" to boxWrapper)) {
             layouts.clear()
             found.clear()
