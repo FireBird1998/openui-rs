@@ -114,6 +114,78 @@ The minimum widths are asked once per measure pass: the outermost container
 measuring starts a pass, each container keeps its answer for the rest of it,
 so a deep tree costs each level once.
 
+The rule is CSS's: CSS Flexible Box Layout Level 1, section 4.5 (Automatic
+Minimum Size of Flex Items) gives a flex item that is not a scroll container
+`min-width: auto` along a row, its content-based minimum, which is its
+min-content (CSS Box Sizing Level 3, section 5). The library asks that only
+of what it draws itself: every component it draws carries a kind that tells
+its container what it is (text, a container, a Tag). An app's own component,
+a defined composable or an app's fallback is a layout the library doesn't
+own and is never asked (Compose refuses intrinsic sizes of a layout that
+subcomposes, such as a `LazyRow` or a `BoxWithConstraints`), so it is
+treated as CSS treats a scroll container: its minimum width is 0.
+
+**Behind an app's wrapper** (`ElementDrawing.wrapper`), the item is still
+the library's element: its kind and minimum width are worked out from the
+element itself, with Compose's own text measurement, never asked of the
+wrapper, so each element is given what it is given unwrapped. They are
+worked out in the same measure, once per element and per tree, and kept only
+for the tree shown and the inputs text is measured with (font scale,
+typography, letter spacing, fonts, including one that loads late, and layout
+direction); a new tree or any of those changing works them out again.
+
+### Taller than its host
+
+A column never gives its child less than its own content height: CSS sets
+`min-height: auto` along a column's main axis by the same section 4.5, as it
+sets `min-width: auto` along a row's. So in a host that doesn't scroll (a
+fixed height, a window the keyboard has shrunk) nothing is squeezed: the
+column reports the height it is given, its children past its bottom are
+drawn there, not clipped, and the host decides whether that scrolls. In a
+host that scrolls nothing changes: every child is measured in an unbounded
+height, as before.
+
+In a host that doesn't scroll every child is measured with the larger of
+the room left and the tallest Compose's `Constraints` can hold at its width
+(262,143 px on a phone; Compose's own figure, under the 8,388,607 px of
+`tallestInline`). The library's own content is far shorter, so it gets its
+content height. The library can't ask an app's component its height (see
+above), so that bound is its height at most: never the room left, which
+would squeeze it, and never an unbounded height, which Compose refuses for a
+vertical scroller such as a `LazyColumn` ("measured with an infinity maximum
+height constraints").
+
+### Limits
+
+- **Anything a wrapper adds squeezes or moves the content.** The element is
+  given its own minimum, and what the wrapper takes out of that comes off the
+  content: padding squeezes it by exactly the padding; a fixed width or a
+  sibling node (a `Spacer`) is the wrapper's own layout; a `Box`, which passes
+  loose constraints on, un-stretches content a column stretches. Text given
+  less than its minimum breaks inside its box, never past it. A wrapper that
+  draws the content twice side by side gives the second copy what is left,
+  possibly nothing; an empty wrapper (`Box {}`) draws nothing.
+- **An app component taller than the bound** (262,143 px on a phone) in a
+  column that doesn't scroll is laid out at the bound: what its own layout
+  does with less is its own (a Compose `Column` gives its last children
+  nothing). Never a crash. An app could one day declare that a component is
+  not a scroller (#268).
+- **What is below a long text may move once.** Before a long text's worker
+  answers, its height is worked out from its length and width alone, so what
+  is below it is placed near where it will be; when its layout arrives, it
+  moves once. A text of 4,096 units or fewer is measured in the frame it is
+  shown and nothing moves.
+- **Hidden ink under the next Card (until #317).** A row's content that
+  overflows a growing Card lies under the next Card's opaque surface (tree 1:
+  the third word under the second Card), the same with or without a wrapper;
+  #317 makes `sunk` a translucent overlay.
+- **Scale and rotate.** A wrapper that scales or rotates draws outside the
+  box by the app's choice; the layout is the unscaled one.
+- **An empty `Box {}` wrapper** draws nothing of the element.
+- **A `LazyColumn` in a host that scrolls**, as an app's component or a
+  wrapper, is measured in an unbounded height and Compose refuses it, as it
+  refuses a `LazyColumn` in any scrolling `Column`.
+
 What a person sees: past that height (about 3,500 screens of a 2,400-pixel phone), the
 tall item is as tall as the window and its content scrolls inside it. A
 swipe on it scrolls it, and once it reaches its first or last line a swipe
@@ -134,9 +206,13 @@ is added. What differs from a `Text`:
   ready; while a longer text is laid out the previous one stays, and a text
   that grows past 4,096 units while it streams keeps its short form drawn
   until its first long layout is ready.
-- Its lines are laid out at the width it is given but never narrower than its
-  widest unbreakable run (measured on the worker for every run, by ICU's line
-  breaking, as Android breaks lines); given less, they spill out of it.
+- Its minimum width, its widest unbreakable run, is measured on the worker
+  for every run (by ICU's line breaking, as Android breaks lines), never on
+  the main thread, and told to its container, which gives it at least that,
+  behind an app's wrapper too. Its lines are laid out at exactly the width it
+  is given: given less all the same (a wrapper's own width), they break
+  inside words, inside its box. Until its worker answers it has its short
+  form's minimum when it grew from one, and 0 otherwise.
 - Its font size, line height and letter spacing are resolved as a Material
   `Text` resolves them, in sp or em. A font that
   loads later (downloadable or resolved asynchronously) lays it out again.
