@@ -49,6 +49,42 @@ byte for byte, as the pinned fixture `conformance/real-libraries/react-ui.json`.
 | `Callout(variant, title, description)`, `TextCallout` | a title (`titleSmall`) and description (`bodyMedium`) on the look's colours with a border, the full width it is given; with neither, an empty callout, as upstream draws it; one item for TalkBack, the look's status as its state |
 | `Tag(text, icon, size, variant)` | a pill with its label (`labelSmall`, `labelMedium`, `labelLarge`) and its `icon` element drawn before it; in a row as wide as its label; never wider than it is given, its label on one line cut with an ellipsis, as upstream's; one item for TalkBack, the whole label, the status as its state |
 
+| `Button(label, action, variant, type, size)` | Material 3's filled `Button` (`primary`, the default, and any unknown word), `OutlinedButton` (`secondary`) or `TextButton` (`tertiary`, and upstream's alias `ghost`); `type` `destructive` draws it in the theme's error colours (a filled button on `error` with `onError`; an outlined or text one in `error`). `size` sets its least height and label: `extra-small` 28 dp in `labelSmall`, `small` 32 dp in `labelMedium`, `medium` (the default) Material's 40 dp and `large` 48 dp in `labelLarge`; Material keeps every one's touch target at 48 dp |
+| `Buttons(buttons, direction)` | its buttons 12 dp apart, the full width it is given: a row that wraps (`row`, the default) or a column whose buttons are as wide as it, as upstream's `openui-buttons` |
+| `Tabs(items)` of `TabItem(value, trigger, content)` | a Material 3 `PrimaryScrollableTabRow` of the items that have a value, each a `Tab` (TalkBack's tab role and selected state) with its trigger in `titleSmall`, and under it the shown tab's content, a column 16 dp apart with 16 dp around it; no items draws nothing; an item that isn't a TabItem makes the Tabs the fallback, as OpenUINative's |
+| `Table(columns)` of `Col(label, data, type)` | column-oriented, as upstream's: each Col's `data` is one value a row (a value that isn't a list is one row); headers in `bodySmall` in `onSurfaceVariant`, cells in `bodySmall` on one line, every other row tinted, inside an outlined box (`outlineVariant`, 16 dp corners) that scrolls sideways when the table is wider; ten rows a page, with "Previous page" and "Next page" buttons and "page / pages" when there are more; TalkBack is told it is a table of rows and columns, the headers as headings |
+
+### Clicks, and when a control is disabled
+
+A Button's click is the live program's `click`, with the Form it is drawn in:
+a primary button whose action sends something away checks that form's
+fields first and, when one breaks a rule, runs nothing and hands the errors
+to the form drawing for its fields to show (`Controls.kt`, the contract the
+Form drawing keeps). A Button is disabled while the live program
+`isBlocked` (streaming, or a response bundle that hasn't settled), as
+upstream's `disabled={isStreaming}`, so a person never meets a Blocked
+refusal; while its own click is still running, so one press runs one action;
+and when it is drawn with no live program (`ElementView(element)` on its
+own). A refusal of a click (a drawing a new program replaced, a disposed
+live program) is kept in `LiveProgram.failure`, not thrown into the app. A
+click whose form check is still running when its button leaves the screen
+is cancelled with it and runs nothing; one that has begun its turn in the
+core finishes (ADR 0020).
+
+A Tabs records the tab it shows with the live program whenever it is drawn,
+so a form's check walks only the fields a person can see, as upstream's
+(an inactive tab is unmounted, so its fields aren't checked); when it shows
+no tab, none of its tabs' fields are checked, and when it leaves the screen
+nothing is recorded, so every tab's are. Which tab is shown is upstream's
+`TabsRenderer` rule: until the person picks a tab, the last tab whose
+content grew since it was last drawn; so while a response streams the tab
+being written is shown, and a Tabs drawn whole at once shows its **last**
+tab (upstream's two effects both run on its first render, and the second,
+which picks the last tab that grew from nothing, wins). Once a tab is
+picked it stays, whatever arrives. The pick, and a table's page, survive the
+activity being recreated; a tab or table that leaves the screen (on a tab
+not shown) starts afresh when drawn again, as upstream's unmounted ones do.
+
 A Callout's variant is drawn as upstream maps it (genui-lib
 `Callout/index.tsx`): info, warning, success and neutral as named, "error"
 with the warning look, and an unknown word or none as info. A TextCallout's
@@ -312,6 +348,24 @@ shown, not in what a program means.
   spills.
 - **A Tag's label longer than 4,096 units** wraps instead of being cut with
   an ellipsis: one line that long would be laid out on the main thread.
+- **Button sizes and colours.** Upstream's four sizes and its accent and
+  destructive tokens have no Material 3 equivalent; the sizes are the
+  heights and label styles in the table above, the accent is the theme's
+  `primary`, and destructive is the theme's `error`.
+- **Tab triggers** are Material 3 tabs under a primary indicator, not
+  upstream's segmented pills; a trigger is never cut with an ellipsis
+  (upstream cuts one past 232 px), so a long one makes its tab wider and the
+  row scrolls.
+- **Table loading skeleton.** Upstream draws a placeholder table while a
+  query is loading and the table has no rows; queries come with the tool
+  provider driver (#81), so until then an empty table is drawn as its
+  headers.
+- **Col `type`** is not drawn by upstream's Table (it reads only `label` and
+  `data`), so it isn't here; OpenUINative right-aligns `number` columns and
+  draws `action` cells of its own `rows` form, which upstream doesn't have.
+- **A table cell's long text.** A cell's text up to 4,096 units is on one
+  line, as upstream's `nowrap`; a longer one is laid out off the main
+  thread (see Long text), which wraps it at the window's width.
 - **Tag's icon** is drawn as its element is (the app's `Icon` component, or
   the fallback box); upstream draws the icon named, and OpenUINative leaves it
   out.

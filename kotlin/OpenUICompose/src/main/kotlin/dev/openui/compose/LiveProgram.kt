@@ -276,6 +276,18 @@ public class LiveProgram internal constructor(
      */
     public val isBlocked: Boolean get() = display.blocked
 
+    /**
+     * What the last call a drawn control made (a Button's click, a Select's
+     * pick) was refused with, as OpenUINative's `failure`: a click from a
+     * drawing a new program replaced (Stale), one after [dispose], a Button
+     * whose label isn't text. Null when it worked; cleared when a drawn
+     * control's next call begins. The library's controls are disabled while
+     * the response [isBlocked], so a person never causes a Blocked refusal.
+     * An app's own calls throw as usual and don't set it.
+     */
+    public var failure: OpenUIException? by mutableStateOf(null)
+        internal set
+
     /** The core's parser diagnostic for a response bundle whose scripts section is invalid. */
     public val parserError: JsonElement? get() = display.parserError
 

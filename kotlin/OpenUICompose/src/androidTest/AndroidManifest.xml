@@ -27,5 +27,9 @@
             android:name="dev.openui.compose.CoverActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- The activity ControlsScreenTest recreates and sends to the background. -->
+        <activity
+            android:name="dev.openui.compose.ControlsActivity"
+            android:exported="false" />
     </application>
 </manifest>

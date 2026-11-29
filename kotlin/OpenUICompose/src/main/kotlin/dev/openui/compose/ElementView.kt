@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 public fun ElementView(live: LiveProgram, modifier: Modifier = Modifier) {
     QueriesFollowTheScreen(live)
-    CompositionLocalProvider(LocalLibrary provides live.library) { LiveTree(live, modifier) }
+    CompositionLocalProvider(LocalLibrary provides live.library, LocalLiveProgram provides live) { LiveTree(live, modifier) }
 }
 
 @Composable
@@ -148,7 +148,7 @@ public fun ElementView(element: Element, modifier: Modifier = Modifier) {
         Wrapped(drawing, element, modifier) { defined(element) }
         return
     }
-    val base = baseComponent(element)
+    val base = baseComponent(element) ?: controlComponent(element)
     if (base != null) {
         val wrapper = drawing.wrapper
         when {
