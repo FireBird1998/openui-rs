@@ -155,7 +155,10 @@ internal class CartesianPlot(
         CartesianChartHost(
             scrollState = scroll,
             chart = rememberCartesianChart(layer, getXStep = { 1.0 },
-                bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = x),
+                // A tick label's width doesn't pad the plot: a long first or last category
+                // would otherwise push its own bar out of the viewport. The selector has it whole.
+                bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = x,
+                    itemPlacer = remember { HorizontalAxis.ItemPlacer.aligned(addExtremeLabelPadding = false) }),
                 startAxis = VerticalAxis.rememberStart(valueFormatter = y)),
             model = data,
             modifier = Modifier.fillMaxWidth().height(plotHeight).semantics {
