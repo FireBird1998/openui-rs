@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
@@ -114,7 +115,7 @@ internal class CartesianPlot(
 
     @Composable
     private fun Plot(data: CartesianChartModel, colors: List<Color>, selected: Int) {
-        val axisLabel = rememberAxisLabelComponent()
+        val axisLabel = rememberAxisLabelComponent(textSize = 12.sp)
         val ticks = remember(this, axisLabel) { TickLabels(labels.size, ::categoryName, axisLabel) }
         val layer = if (bar) {
             val strokes = colors.map { rememberLineComponent(fill(it), columnWidth.dp) }
