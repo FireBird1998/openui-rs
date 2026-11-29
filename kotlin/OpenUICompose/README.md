@@ -85,9 +85,28 @@ content grew since it was last drawn; so while a response streams the tab
 being written is shown, and a Tabs drawn whole at once shows its **last**
 tab (upstream's two effects both run on its first render, and the second,
 which picks the last tab that grew from nothing, wins). Once a tab is
-picked it stays, whatever arrives. The pick, and a table's page, survive the
-activity being recreated; a tab or table that leaves the screen (on a tab
-not shown) starts afresh when drawn again, as upstream's unmounted ones do.
+picked it stays, whatever arrives. Measured against react-ui 0.18.1 in
+headless Chrome 158 and Firefox 159 (issue #312) and pinned by the device
+tests: (a) a three-tab program drawn at once shows the last tab; (b)
+streamed a statement a line, a tab is selected on the line that adds it,
+before its content arrives (a content list of references not yet defined is
+empty, and `"[]"` counts as growth), ending on the last; (c) after a person
+picks a tab, later growth in other tabs doesn't move it.
+
+What a Tabs remembers (the pick, and the sizes it compares) and a Table's
+page belong to its place in the tree, its `Element.path`, as upstream's
+React state belongs to the component's place (react-lang keys a list's
+items by index; read from the source, not measured in a browser). A new
+program with the Tabs at the same path keeps them: with a tab removed, the
+pick stays, and when the picked tab is the one removed no tab is shown (no
+trigger selected, no panel) until the person picks one, as Radix shows
+nothing for a value no tab has. A Tabs or Table at another path (an item put
+before it, say) starts afresh, so a Tabs drawn whole shows its last tab
+again. Upstream also starts afresh when a component above it changes at the
+same path (a Stack becoming a Card); here only the path counts. The pick,
+and a table's page, survive the activity being recreated; a tab or table
+that leaves the screen (on a tab not shown) starts afresh when drawn again,
+as upstream's unmounted ones do.
 
 A Callout's variant is drawn as upstream maps it (genui-lib
 `Callout/index.tsx`): info, warning, success and neutral as named, "error"
@@ -374,6 +393,12 @@ shown, not in what a program means.
 - **Col `type`** is not drawn by upstream's Table (it reads only `label` and
   `data`), so it isn't here; OpenUINative right-aligns `number` columns and
   draws `action` cells of its own `rows` form, which upstream doesn't have.
+- **A Card in a table cell** (or any element) is as wide as its own
+  content: each cell is measured once at an unbounded width and its column
+  is as wide as its widest cell, so nothing in a cell spills. Upstream's
+  block in a `<td>` stretches to its column's width; that would need each
+  cell's intrinsic width, which the library doesn't ask of a layout it
+  doesn't own (an app's component may subcompose).
 - **A table cell's long text.** A cell's text up to 4,096 units is on one
   line, as upstream's `nowrap`; a longer one is laid out off the main
   thread (see Long text), which wraps it at the window's width.

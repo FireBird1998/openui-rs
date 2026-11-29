@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,7 +78,7 @@ internal fun controlComponent(element: Element): (@Composable (Modifier) -> Unit
             "Button" -> button(props, element)
             "Buttons" -> buttons(props, element)
             "Tabs" -> tabs(props, element)
-            "Table" -> table(props)
+            "Table" -> table(props, element)
             else -> null
         }
     } catch (_: Unusable) {
@@ -220,12 +221,19 @@ private fun sizeOf(value: PropValue?): Long {
  * whole at once, the last tab); after that, the one picked. Its selection
  * survives the activity being recreated.
  *
+ * What it remembers (the pick, and the sizes it compares) belongs to its
+ * place in the tree, its [Element.path], as upstream's React state belongs to
+ * the Tabs' place (react-lang keys a list's items by index): a new program
+ * with a Tabs at the same path keeps them, a tab removed included (a picked
+ * tab that is removed leaves no tab shown, as Radix shows none for a value
+ * no tab has); a Tabs at another path starts afresh, so drawn whole it
+ * shows its last tab.
+ *
  * Whenever it is drawn, it records the tab shown with the live program
  * ([LiveProgram.selectTab]), so a form's check walks only the fields a person
  * can see, as upstream's (an inactive tab is unmounted); with no tab shown it
  * records that none is, and when it leaves the screen it records nothing.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 private fun tabs(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     // Counted as LiveProgram's check counts them: TabItems, nulls left out;
     // any other item, and the Tabs can't be drawn.
@@ -250,61 +258,65 @@ private fun tabs(props: PropReader, element: Element): @Composable (Modifier) ->
             size = sizeOf(content),
         )
     }
-    return { modifier ->
-        val live = LocalLiveProgram.current
-        var selected by rememberSaveable { mutableStateOf<String?>(null) }
-        var picked by rememberSaveable { mutableStateOf(false) }
-        // Upstream's `prevContentSizes`: what each tab's content measured when last drawn.
-        val seen = remember { HashMap<String, Long>() }
-        val grown = if (picked) null else entries.lastOrNull { it.size > (seen[it.value] ?: 0L) }?.value
-        val shownValue = grown ?: selected ?: entries.firstOrNull()?.value
-        val shown = entries.firstOrNull { it.value == shownValue }
-        val shownPosition = if (shown == null) -1 else entries.indexOf(shown)
-        SideEffect {
-            if (!picked) {
-                seen.clear()
-                entries.forEach { seen[it.value] = it.size }
-            }
-            if (shownValue != null && selected != shownValue) selected = shownValue
-            // -1: no tab is shown, so none of its fields is checked.
-            live?.selectTab(element, shown?.index ?: -1)
+    return { modifier -> key(element.path) { TabsDrawing(element, entries, modifier) } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TabsDrawing(element: Element, entries: List<TabEntry>, modifier: Modifier) {
+    val live = LocalLiveProgram.current
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var picked by rememberSaveable { mutableStateOf(false) }
+    // Upstream's `prevContentSizes`: what each tab's content measured when last drawn.
+    val seen = remember { HashMap<String, Long>() }
+    val grown = if (picked) null else entries.lastOrNull { it.size > (seen[it.value] ?: 0L) }?.value
+    val shownValue = grown ?: selected ?: entries.firstOrNull()?.value
+    val shown = entries.firstOrNull { it.value == shownValue }
+    val shownPosition = if (shown == null) -1 else entries.indexOf(shown)
+    SideEffect {
+        if (!picked) {
+            seen.clear()
+            entries.forEach { seen[it.value] = it.size }
         }
-        DisposableEffect(live, element.path) {
-            onDispose { live?.selectTab(element, null) }
-        }
-        if (entries.isNotEmpty()) {
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                PrimaryScrollableTabRow(
-                    selectedTabIndex = shownPosition.coerceAtLeast(0),
-                    edgePadding = 0.dp,
-                    indicator = {
-                        if (shownPosition >= 0) {
-                            TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(shownPosition, matchContentSize = true), width = Dp.Unspecified)
-                        }
-                    },
-                ) {
-                    entries.forEach { entry ->
-                        Tab(
-                            selected = entry === shown,
-                            onClick = {
-                                picked = true
-                                selected = entry.value
-                            },
-                            text = {
-                                PieceText(entry.trigger, MaterialTheme.typography.titleSmall)
-                            },
-                        )
+        if (shownValue != null && selected != shownValue) selected = shownValue
+        // -1: no tab is shown, so none of its fields is checked.
+        live?.selectTab(element, shown?.index ?: -1)
+    }
+    DisposableEffect(live, element.path) {
+        onDispose { live?.selectTab(element, null) }
+    }
+    if (entries.isNotEmpty()) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = shownPosition.coerceAtLeast(0),
+                edgePadding = 0.dp,
+                indicator = {
+                    if (shownPosition >= 0) {
+                        TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(shownPosition, matchContentSize = true), width = Dp.Unspecified)
                     }
+                },
+            ) {
+                entries.forEach { entry ->
+                    Tab(
+                        selected = entry === shown,
+                        onClick = {
+                            picked = true
+                            selected = entry.value
+                        },
+                        text = {
+                            PieceText(entry.trigger, MaterialTheme.typography.titleSmall)
+                        },
+                    )
                 }
-                if (shown != null) {
-                    val content = shown.content
-                    FlexBox(
-                        count = content.size,
-                        spec = FlexSpec(row = false, gap = 16.dp, align = "stretch", justify = "start", wrap = false, padding = 16.dp, fullWidth = true),
-                        owner = element,
-                        element = { (content[it] as? PropValue.ElementValue)?.element },
-                    ) { Item(content[it]) }
-                }
+            }
+            if (shown != null) {
+                val content = shown.content
+                FlexBox(
+                    count = content.size,
+                    spec = FlexSpec(row = false, gap = 16.dp, align = "stretch", justify = "start", wrap = false, padding = 16.dp, fullWidth = true),
+                    owner = element,
+                    element = { (content[it] as? PropValue.ElementValue)?.element },
+                ) { Item(content[it]) }
             }
         }
     }
@@ -325,9 +337,10 @@ private const val pageSize = 10
  * in `bodySmall`, every other row tinted, inside an outlined box that
  * scrolls sideways when the table is wider than it; a cell's text stays on
  * one line (upstream's `white-space: nowrap`). TalkBack is told it is a
- * table, and each cell's row and column.
+ * table, and each cell's row and column. Its page belongs to its place in the
+ * tree ([Element.path]), as a Tabs' pick does.
  */
-private fun table(props: PropReader): @Composable (Modifier) -> Unit {
+private fun table(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     val columns = props.listOrEmpty("columns").mapNotNull { (it as? PropValue.ElementValue)?.element }.map { col ->
         val colProps = PropReader(col)
         TableColumn(
@@ -340,29 +353,32 @@ private fun table(props: PropReader): @Composable (Modifier) -> Unit {
         )
     }
     val rowCount = columns.maxOfOrNull { it.cells.size } ?: 0
-    return { modifier ->
-        var page by rememberSaveable { mutableIntStateOf(0) }
-        if (columns.isNotEmpty()) {
-            val pages = (rowCount + pageSize - 1) / pageSize
-            val current = page.coerceAtMost(maxOf(0, pages - 1))
-            val start = current * pageSize
-            val end = minOf(start + pageSize, rowCount)
-            Column(modifier) {
-                TableGrid(columns, start, end)
-                if (pages > 1) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PageButton("Previous page", "‹", enabled = current > 0) { page = maxOf(0, current - 1) }
-                        Text(
-                            "${current + 1} / $pages",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        PageButton("Next page", "›", enabled = current < pages - 1) { page = minOf(pages - 1, current + 1) }
-                    }
+    return { modifier -> key(element.path) { TableDrawing(columns, rowCount, modifier) } }
+}
+
+@Composable
+private fun TableDrawing(columns: List<TableColumn>, rowCount: Int, modifier: Modifier) {
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    if (columns.isNotEmpty()) {
+        val pages = (rowCount + pageSize - 1) / pageSize
+        val current = page.coerceAtMost(maxOf(0, pages - 1))
+        val start = current * pageSize
+        val end = minOf(start + pageSize, rowCount)
+        Column(modifier) {
+            TableGrid(columns, start, end)
+            if (pages > 1) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PageButton("Previous page", "‹", enabled = current > 0) { page = maxOf(0, current - 1) }
+                    Text(
+                        "${current + 1} / $pages",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PageButton("Next page", "›", enabled = current < pages - 1) { page = minOf(pages - 1, current + 1) }
                 }
             }
         }

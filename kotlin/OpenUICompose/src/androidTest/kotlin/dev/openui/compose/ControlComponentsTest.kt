@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.printToString
@@ -23,6 +25,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -227,6 +232,54 @@ class ControlComponentsTest {
     }
 
     @Test
+    fun aDoubleTapWhileTheFirstClickIsCheckingSendsOnce() {
+        // Disabled until its own click returns (README, a difference from
+        // upstream): the second tap of a double tap lands while the first
+        // tap's form check runs, and does nothing.
+        val live = live()
+        val gate = CompletableDeferred<Unit>()
+        val checking = CompletableDeferred<Unit>()
+        var checks = 0
+        live.beforeCheck = {
+            checks++
+            checking.complete(Unit)
+            gate.await()
+        }
+        compose.onMain { live.show("root = Form(\"f\", [Input(\"name\", \"Ada\", {required: true})], Buttons([Button(\"Send\", @ToAssistant(\"sent\"))]))") }
+        draw(live)
+        button("Send").assertIsEnabled().performTouchInput { doubleClick() }
+        until { checking.isCompleted }
+        button("Send").assertIsNotEnabled()
+        gate.complete(Unit)
+        until { events.isNotEmpty() }
+        button("Send").assertIsEnabled()
+        assertEquals("one tap was checked", 1, checks)
+        assertEquals("one tap was sent", 1, events.size)
+        assertEquals("sent", events.single().humanFriendlyMessage)
+    }
+
+    @Test
+    fun aButtonDrawnWithNoLiveProgramIsEnabledAndATapDoesNothing() {
+        // As OpenUINative's: enabled (`live?.acceptsInteractions ?? true`),
+        // and its action returns with no live program.
+        val live = live()
+        compose.onMain {
+            live.show("\$n = 0\nroot = Buttons([Button(\"Send\", @ToAssistant(\"go\")), Button(\"Add\", Action([@Set(\$n, \$n + 1)]), \"secondary\")])")
+        }
+        val element = live.root!!
+        compose.mainClock.autoAdvance = false
+        compose.setContent { MaterialTheme(colorScheme = lightColorScheme()) { Surface { ElementView(element) } } }
+        settle()
+        button("Send").assertIsDisplayed().assertIsEnabled().performClick()
+        button("Add").assertIsEnabled().performClick()
+        settle()
+        assertTrue("nothing was sent and no host event reached the app", events.isEmpty())
+        assertNull("no failure is kept", live.failure)
+        assertEquals("the live program's state is untouched", "0", live.value("\$n").toString())
+        button("Send").assertIsEnabled()
+    }
+
+    @Test
     fun aPrimaryButtonsCheckGivesItsFormsErrorsAndSendsNothing() {
         val live = live()
         compose.onMain {
@@ -384,6 +437,158 @@ class ControlComponentsTest {
         compose.onNodeWithText("More first").assertIsDisplayed()
     }
 
+    /**
+     * The program of #263's browser check (react-ui 0.18.1 in headless Chrome
+     * 158 and Firefox 159, issue #312), one statement a line: each TabItem's
+     * content is a list of references, empty (`"[]"`) until they arrive.
+     */
+    private val tabsByLine = listOf(
+        "root = Tabs([tabA, tabB, tabC])",
+        "tabA = TabItem(\"a\", \"Alpha\", [a1])",
+        "a1 = TextContent(\"First\")",
+        "tabB = TabItem(\"b\", \"Beta\", [b1, b2])",
+        "b1 = TextContent(\"Second\")",
+        "b2 = TextContent(\"More second\")",
+        "tabC = TabItem(\"c\", \"Gamma\", [c1])",
+        "c1 = TextContent(\"Third\")",
+    )
+
+    private fun linesUpTo(count: Int) = tabsByLine.take(count).joinToString("\n") + "\n"
+
+    /** Exactly one tab is selected, [label]; or with null, no tab is drawn. */
+    private fun selectedIs(label: String?, context: String) {
+        val tabs = compose.onAllNodes(isTab).fetchSemanticsNodes()
+        val selected = tabs.filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
+            .map { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+        if (label == null) {
+            assertEquals("no tab is drawn $context", 0, tabs.size)
+        } else {
+            assertEquals("the tab selected $context", listOf(label), selected)
+        }
+    }
+
+    @Test
+    fun browserCaseADrawnWholeAtOnceShowsTheLastTab() {
+        val live = live()
+        compose.onMain { live.show(linesUpTo(tabsByLine.size)) }
+        draw(live)
+        selectedIs("Gamma", "drawn whole")
+        compose.onNodeWithText("Third").assertIsDisplayed()
+        compose.onNodeWithText("First").assertDoesNotExist()
+        compose.onNodeWithText("Second").assertDoesNotExist()
+    }
+
+    @Test
+    fun browserCaseBStreamedByLineATabIsSelectedOnTheLineThatAddsIt() {
+        // Measured: no tabs, then Alpha from the tabA line, Beta from the
+        // tabB line, Gamma from the tabC line, ending on Gamma; each selected
+        // before its content arrives, with an empty panel.
+        val expected = listOf(null, "Alpha", "Alpha", "Beta", "Beta", "Beta", "Gamma", "Gamma")
+        val live = live()
+        compose.onMain { live.show(linesUpTo(1), streaming = true) }
+        draw(live)
+        for (count in 1..tabsByLine.size) {
+            compose.onMain { live.show(linesUpTo(count), streaming = true) }
+            settle()
+            selectedIs(expected[count - 1], "after line $count")
+        }
+        // On the line that adds a tab, its panel is empty and the last tab's content is gone.
+        for ((count, gone) in listOf(4 to "First", 7 to "Second")) {
+            compose.onMain { live.show(linesUpTo(count), streaming = true) }
+            settle()
+            compose.onNodeWithText(gone).assertDoesNotExist()
+            compose.onAllNodes(hasText("Second") or hasText("Third")).assertCountEquals(0)
+        }
+        compose.onMain { live.show(linesUpTo(tabsByLine.size), streaming = false) }
+        settle()
+        selectedIs("Gamma", "once whole")
+        compose.onNodeWithText("Third").assertIsDisplayed()
+    }
+
+    @Test
+    fun browserCaseCAPersonsPickStaysWhileOtherTabsGrow() {
+        // Measured: Beta before the pick, Alpha after the person picks it,
+        // staying on Alpha while Beta and Gamma grow.
+        val live = live()
+        compose.onMain { live.show(linesUpTo(5), streaming = true) }
+        draw(live)
+        selectedIs("Beta", "before the pick")
+        tab("Alpha").performClick()
+        settle()
+        selectedIs("Alpha", "after the pick")
+        for (count in 6..tabsByLine.size) {
+            compose.onMain { live.show(linesUpTo(count), streaming = true) }
+            settle()
+            selectedIs("Alpha", "after line $count")
+        }
+        compose.onMain { live.show(linesUpTo(tabsByLine.size), streaming = false) }
+        settle()
+        selectedIs("Alpha", "once whole")
+        compose.onNodeWithText("First").assertIsDisplayed()
+        compose.onNodeWithText("More second").assertDoesNotExist()
+    }
+
+    private fun tabsAt(before: List<String>, tabs: String) = """
+        root = Stack([${(before.map { "TextContent(\"$it\")" } + "t").joinToString()}])
+        t = Tabs([$tabs])
+    """.trimIndent()
+
+    private val alpha = "TabItem(\"a\", \"Alpha\", [TextContent(\"A text\")])"
+    private val beta = "TabItem(\"b\", \"Beta\", [TextContent(\"B text\")])"
+    private val gamma = "TabItem(\"c\", \"Gamma\", [TextContent(\"C text\")])"
+
+    @Test
+    fun aNewProgramKeepsTheTabsStateAtTheSamePathAndATabsAtAnotherPathStartsAfresh() {
+        // Upstream's state belongs to the Tabs' place in the React tree
+        // (react-lang keys a list's items by index): a new program with the
+        // Tabs at the same place keeps its pick; at another place it is a new
+        // Tabs, which, drawn whole, shows its last tab.
+        val live = live()
+        compose.onMain { live.show(tabsAt(listOf("top"), "$alpha, $beta, $gamma")) }
+        draw(live)
+        selectedIs("Gamma", "drawn whole")
+        tab("Alpha").performClick()
+        settle()
+
+        // The same shape, a new program: the pick stays.
+        compose.onMain { live.show(tabsAt(listOf("top"), "$alpha, $beta, $gamma")) }
+        settle()
+        selectedIs("Alpha", "after the same program again")
+
+        // A tab not picked is removed: the pick stays.
+        compose.onMain { live.show(tabsAt(listOf("top"), "$alpha, $gamma")) }
+        settle()
+        selectedIs("Alpha", "after Beta is removed")
+        compose.onNodeWithText("A text").assertIsDisplayed()
+
+        // The Tabs moves (an item is put before it): a new Tabs, the last tab shown.
+        compose.onMain { live.show(tabsAt(listOf("top", "inserted"), "$alpha, $beta, $gamma")) }
+        settle()
+        selectedIs("Gamma", "after the Tabs moved")
+        compose.onNodeWithText("C text").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPickedTabThatIsRemovedLeavesNoTabShownUntilAPersonPicksOne() {
+        // Upstream keeps the picked value; Radix shows no trigger selected and
+        // no panel for a value no tab has, and nothing picks another tab.
+        val live = live()
+        compose.onMain { live.show(tabsAt(listOf("top"), "$alpha, $beta, $gamma")) }
+        draw(live)
+        tab("Alpha").performClick()
+        settle()
+        compose.onMain { live.show(tabsAt(listOf("top"), "$beta, $gamma")) }
+        settle()
+        compose.onAllNodes(isTab).assertCountEquals(2)
+        tab("Beta").assertIsNotSelected()
+        tab("Gamma").assertIsNotSelected()
+        compose.onAllNodes(hasText("A text") or hasText("B text") or hasText("C text")).assertCountEquals(0)
+        tab("Beta").performClick()
+        settle()
+        selectedIs("Beta", "after picking Beta")
+        compose.onNodeWithText("B text").assertIsDisplayed()
+    }
+
     @Test
     fun aFormChecksOnlyTheFieldsOfTheTabShown() {
         val live = live()
@@ -528,5 +733,106 @@ class ControlComponentsTest {
         val cell = compose.onNode(hasText(wide)).fetchSemanticsNode().size.width
         val screen = compose.onRoot().fetchSemanticsNode().size.width
         assertTrue("the cell ($cell px) is wider than the screen ($screen px)", cell > screen)
+    }
+
+    @Test
+    fun aTablesPageStaysAtTheSamePathAndStartsAfreshAtAnother() {
+        val rows = (1..15).joinToString { "\"row $it\"" }
+        fun at(before: String) = "root = Stack([${before}tbl])\ntbl = Table([Col(\"N\", [$rows])])"
+        val live = live()
+        compose.onMain { live.show(at("")) }
+        draw(live)
+        compose.onNodeWithContentDescription("Next page").performClick()
+        settle()
+        compose.onNodeWithText("2 / 2").assertIsDisplayed()
+        compose.onMain { live.show(at("")) }
+        settle()
+        compose.onNodeWithText("2 / 2").assertIsDisplayed()
+        compose.onMain { live.show(at("TextContent(\"moved\"), ")) }
+        settle()
+        compose.onNodeWithText("1 / 2").assertIsDisplayed()
+        compose.onNodeWithText("row 1").assertIsDisplayed()
+    }
+
+    /** A text node's own bounds, not clipped (the table scrolls sideways and its box clips). */
+    private fun unclipped(text: String) =
+        compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+
+    /** The node of the Card holding the text [text] (a Card is one traversal group for TalkBack). */
+    private fun cardAround(text: String): Rect {
+        var node = compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+        while (node.config.getOrNull(SemanticsProperties.IsTraversalGroup) != true) node = node.parent ?: error("no Card around $text")
+        return node.unclippedBoundsInRoot()
+    }
+
+    private fun Rect.holds(inner: Rect) = left <= inner.left + 0.5f && top <= inner.top + 0.5f && right >= inner.right - 0.5f && bottom >= inner.bottom - 0.5f
+
+    /** The part of [area] that is on the screen. */
+    private fun onScreen(area: Rect): Rect {
+        val root = compose.onRoot().fetchSemanticsNode().size
+        return area.intersect(Rect(0f, 0f, root.width.toFloat(), root.height.toFloat()))
+    }
+
+    @Test
+    fun aCardAndALongTextInATableCellAreDrawnWholeAtTheirOwnWidth() {
+        // A cell is measured at an unbounded width (its column is as wide as
+        // its widest cell), so under #262's rule nothing in it spills: a Card
+        // is as wide as its content, a text up to 4,096 units stays on one
+        // line, and the next column starts after them.
+        val long = (1..60).joinToString(" ") { "w$it" } + " last"
+        val live = live()
+        compose.onMain {
+            live.show("root = Table([Col(\"Cards\", [Card([TextContent(\"inside a card\")]), Card([TextContent(\"$long\")])]), Col(\"After\", [\"end 1\", \"end 2\"])])")
+        }
+        draw(live)
+        val short = unclipped("inside a card")
+        val text = unclipped(long)
+        val shortCard = cardAround("inside a card")
+        val longCard = cardAround(long)
+        val screen = compose.onRoot().fetchSemanticsNode().size.width
+        assertTrue("the short Card holds its text: $shortCard, $short", shortCard.holds(short))
+        assertTrue("the long Card holds its text: $longCard, $text", longCard.holds(text))
+        assertEquals("the long text is on one line, as tall as the short one", short.height, text.height, 0.5f)
+        assertTrue("the long text is wider than the screen (${text.width} px > $screen px), not cut to it", text.width > screen)
+        // Each Card is as wide as its own content, not stretched to its column
+        // as upstream's block in a `<td>` is (README, a difference).
+        assertTrue("the short Card is narrower than the long one: $shortCard, $longCard", shortCard.width < longCard.width)
+        val end = unclipped("end 1")
+        assertTrue("the next column starts after the Cards: $end, $longCard", end.left >= longCard.right)
+        assertTrue("the short Card's text has ink", compose.inkIn(onScreen(short)) > 0)
+        assertTrue("the long text's start has ink", compose.inkIn(onScreen(text)) > 0)
+
+        // Scrolled to the end, the end of the long text is drawn too.
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(1_000_000f, 0f) }
+        settle()
+        val scrolled = unclipped(long)
+        val tail = onScreen(Rect(scrolled.right - 40f, scrolled.top, scrolled.right, scrolled.bottom))
+        assertTrue("the long text's end is on the screen: $scrolled", tail.width > 0f)
+        assertTrue("the long text's end has ink: $tail", compose.inkIn(tail) > 0)
+        compose.onNodeWithText("end 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun aTextLongerThan4096UnitsInACardInATableCellWrapsAtTheWindowsWidthInsideTheCard() {
+        // Longer than a Material Text is laid out on one line: laid out off
+        // the main thread (LongText), which at an unbounded width wraps at
+        // the window's width, as a long text cell does; the Card holds it all.
+        val long = (1..900).joinToString(" ") { "w$it" }
+        assertTrue(long.length > longTextFrom)
+        val live = live()
+        compose.onMain { live.show("root = Table([Col(\"Cards\", [Card([TextContent(\"$long\")])]), Col(\"After\", [\"end\"])])") }
+        draw(live)
+        until { compose.onAllNodes(hasWholeText(long), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val text = compose.onNode(hasWholeText(long), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+        var node = compose.onNode(hasWholeText(long), useUnmergedTree = true).fetchSemanticsNode()
+        while (node.config.getOrNull(SemanticsProperties.IsTraversalGroup) != true) node = node.parent ?: error("no Card")
+        val card = node.unclippedBoundsInRoot()
+        val window = compose.onRoot().fetchSemanticsNode().size
+        assertTrue("the Card holds the text: $card, $text", card.holds(text))
+        assertTrue("the text wraps at the window's width (${text.width} <= ${window.width})", text.width <= window.width + 0.5f && text.width > window.width / 2f)
+        assertTrue("the text is many lines tall: $text", text.height > 10 * unclipped("Cards").height)
+        assertTrue("the next column starts after the Card", unclipped("end").left >= card.right)
+        assertTrue("the text's start has ink", compose.inkIn(onScreen(text)) > 0)
     }
 }
