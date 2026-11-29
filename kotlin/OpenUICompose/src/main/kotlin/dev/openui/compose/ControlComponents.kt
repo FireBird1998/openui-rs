@@ -52,13 +52,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
 
 /*
  * Button, Buttons, Tabs and Table: the base components a person acts on
@@ -68,75 +65,23 @@ import kotlinx.serialization.json.JsonPrimitive
  * and an element still arriving draws with what it has.
  */
 
-/** The control component that draws [element], or null when it is none of these or its props can't be drawn. */
-internal fun controlComponent(element: Element): (@Composable (Modifier) -> Unit)? = try {
-    when (element.typeName) {
-        "Button" -> button(element)
-        "Buttons" -> buttons(element)
-        "Tabs" -> tabs(element)
-        "Table" -> table(element)
-        else -> null
-    }
-} catch (_: Unreadable) {
-    null
-}
-
-/** Thrown while reading props a control can't draw. */
-private object Unreadable : RuntimeException(null, null, false, false)
-
-/** The prop's value; null when it is absent or null. */
-private fun Element.present(name: String): PropValue? =
-    prop(name)?.takeUnless { it is PropValue.Scalar && it.json == JsonNull }
-
-/** One of a fixed set of words, or [fallback] when absent or not a string. */
-private fun Element.word(name: String, fallback: String): String =
-    (present(name) as? PropValue.Scalar)?.json?.takeIf(JsonPrimitive::isString)?.content ?: fallback
-
-/** Text shown: a string, number or boolean as the core wrote it, or an expression not evaluated, shown as its source. */
-private class Shown(val text: String, val dynamic: Boolean)
-
-private fun Element.shown(name: String): Shown? = when (val value = present(name)) {
-    null -> null
-    is PropValue.Scalar -> Shown(value.json.content, dynamic = false)
-    is PropValue.Expression -> Shown(summary(value), dynamic = true)
-    else -> throw Unreadable
-}
-
-/** A list prop's items; absent is none (upstream's `?? []`), and anything but a list can't be drawn. */
-private fun Element.items(name: String): List<PropValue> = when (val value = present(name)) {
-    null -> emptyList()
-    is PropValue.ListValue -> value.items
-    else -> throw Unreadable
-}
-
-/** [piece] in [style]; text not evaluated in italics, in [dynamicColor] (the content colour when unspecified). */
-@Composable
-private fun PieceLabel(piece: Shown, style: TextStyle, modifier: Modifier = Modifier, dynamicColor: Color = Color.Unspecified) {
-    if (piece.dynamic) {
-        OpenUIText(piece.text, style.copy(fontStyle = FontStyle.Italic), modifier, dynamicColor)
-    } else {
-        OpenUIText(piece.text, style, modifier)
-    }
-}
-
-/** A list item, as BaseComponents draws one: an element as an element, text as text, null as nothing, anything else summarised. */
-@Composable
-private fun ListItem(value: PropValue) {
-    when {
-        value is PropValue.ElementValue -> ElementView(value.element)
-        value is PropValue.Scalar && value.json == JsonNull -> Unit
-        value is PropValue.Scalar && value.json.isString -> OpenUIText(value.json.content, MaterialTheme.typography.bodyLarge)
-        value is PropValue.Expression -> PieceLabel(
-            Shown(summary(value), dynamic = true),
-            MaterialTheme.typography.bodyLarge,
-            dynamicColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        else -> OpenUIText(
-            summary(value),
-            MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-            Modifier,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+/**
+ * The control component that draws [element], or null when it is none of
+ * these or its props can't be drawn. Props are read with BaseComponents'
+ * [PropReader], so a control reads them exactly as a layout component does.
+ */
+internal fun controlComponent(element: Element): (@Composable (Modifier) -> Unit)? {
+    val props = PropReader(element)
+    return try {
+        when (element.typeName) {
+            "Button" -> button(props, element)
+            "Buttons" -> buttons(props, element)
+            "Tabs" -> tabs(props, element)
+            "Table" -> table(props)
+            else -> null
+        }
+    } catch (_: Unusable) {
+        null
     }
 }
 
@@ -162,15 +107,15 @@ private fun buttonSize(word: String): ButtonSize = when (word) {
  * disabled with no live program, while the live program [LiveProgram.isBlocked]
  * (upstream's `disabled={isStreaming}`), and while its own click runs.
  */
-private fun button(element: Element): @Composable (Modifier) -> Unit {
-    val label = element.shown("label") ?: if (element.partial) Shown("", dynamic = false) else throw Unreadable
-    val variant = when (element.word("variant", "primary")) {
+private fun button(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
+    val label = props.text("label")
+    val variant = when (props.keyword("variant", "primary")) {
         "secondary" -> "secondary"
         "tertiary", "ghost" -> "tertiary"
         else -> "primary"
     }
-    val destructive = element.word("type", "normal") == "destructive"
-    val size = buttonSize(element.word("size", "medium"))
+    val destructive = props.keyword("type", "normal") == "destructive"
+    val size = buttonSize(props.keyword("size", "medium"))
     // Whether a click checks the form, as LiveProgram.click decides it.
     val checks = isPrimary(element) && checksForm(element.prop("action"))
     return { modifier ->
@@ -185,7 +130,8 @@ private fun button(element: Element): @Composable (Modifier) -> Unit {
         }
         val padding = PaddingValues(horizontal = size.horizontal, vertical = 4.dp)
         val sized = modifier.heightIn(min = size.height)
-        val content: @Composable () -> Unit = { PieceLabel(label, size.style()) }
+        // Text not evaluated keeps the button's content colour, which reads on its surface.
+        val content: @Composable () -> Unit = { PieceText(label, size.style(), dynamicColor = Color.Unspecified) }
         when (variant) {
             "secondary" -> OutlinedButton(
                 onClick = onClick,
@@ -222,20 +168,20 @@ private fun button(element: Element): @Composable (Modifier) -> Unit {
  * default) or a column, 12 dp apart, the full width it is given, as
  * upstream's `openui-buttons` lays them out.
  */
-private fun buttons(element: Element): @Composable (Modifier) -> Unit {
-    val items = element.items("buttons")
-    val row = element.word("direction", "row") != "column"
+private fun buttons(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
+    val items = props.listOrEmpty("buttons")
+    val row = props.keyword("direction", "row") != "column"
     val spec = FlexSpec(row = row, gap = 12.dp, align = "stretch", justify = "start", wrap = row, fullWidth = true)
     fun child(index: Int): Element? = (items[index] as? PropValue.ElementValue)?.element
     return { modifier ->
-        FlexBox(items.size, spec, modifier, owner = element, element = ::child) { ListItem(items[it]) }
+        FlexBox(items.size, spec, modifier, owner = element, element = ::child) { Item(items[it]) }
     }
 }
 
 // Tabs
 
 /** A tab shown: its TabItem's index among the Tabs' TabItems, its value, trigger, content and the content's size. */
-private class TabEntry(val index: Int, val value: String, val trigger: Shown, val content: List<PropValue>, val size: Long)
+private class TabEntry(val index: Int, val value: String, val trigger: TextPiece, val content: List<PropValue>, val size: Long)
 
 /**
  * A measure of a value's size that grows as a streaming value grows: the
@@ -279,20 +225,21 @@ private fun sizeOf(value: PropValue?): Long {
  * records that none is, and when it leaves the screen it records nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-private fun tabs(element: Element): @Composable (Modifier) -> Unit {
+private fun tabs(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     // Counted as LiveProgram's check counts them: TabItems, nulls left out;
     // any other item, and the Tabs can't be drawn.
-    val tabItems = element.items("items")
+    val tabItems = props.listOrEmpty("items")
         .filterNot { it is PropValue.Scalar && it.json == JsonNull }
-        .map { (it as? PropValue.ElementValue)?.element?.takeIf { e -> e.typeName == "TabItem" } ?: throw Unreadable }
+        .map { (it as? PropValue.ElementValue)?.element?.takeIf { e -> e.typeName == "TabItem" } ?: throw Unusable }
     val entries = tabItems.mapIndexedNotNull { index, item ->
+        val itemProps = PropReader(item)
         // Upstream shows only the items with a value.
-        val value = item.present("value") ?: return@mapIndexedNotNull null
+        val value = itemProps.value("value") ?: return@mapIndexedNotNull null
         val content = item.prop("content")
         TabEntry(
             index = index,
             value = textOf(value) ?: summary(value),
-            trigger = item.shown("trigger") ?: Shown("", dynamic = false),
+            trigger = itemProps.optionalText("trigger") ?: TextPiece.Literal(""),
             content = when (content) {
                 null -> emptyList()
                 is PropValue.ListValue -> content.items
@@ -343,7 +290,7 @@ private fun tabs(element: Element): @Composable (Modifier) -> Unit {
                                 selected = entry.value
                             },
                             text = {
-                                PieceLabel(entry.trigger, MaterialTheme.typography.titleSmall, dynamicColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                                PieceText(entry.trigger, MaterialTheme.typography.titleSmall)
                             },
                         )
                     }
@@ -355,7 +302,7 @@ private fun tabs(element: Element): @Composable (Modifier) -> Unit {
                         spec = FlexSpec(row = false, gap = 16.dp, align = "stretch", justify = "start", wrap = false, padding = 16.dp, fullWidth = true),
                         owner = element,
                         element = { (content[it] as? PropValue.ElementValue)?.element },
-                    ) { ListItem(content[it]) }
+                    ) { Item(content[it]) }
                 }
             }
         }
@@ -364,7 +311,7 @@ private fun tabs(element: Element): @Composable (Modifier) -> Unit {
 
 // Table
 
-private class TableColumn(val label: Shown, val cells: List<PropValue>)
+private class TableColumn(val label: TextPiece, val cells: List<PropValue>)
 
 /** Upstream's `DEFAULT_PAGE_SIZE`: a table shows ten rows at a time, with buttons to turn the page. */
 private const val pageSize = 10
@@ -379,11 +326,12 @@ private const val pageSize = 10
  * one line (upstream's `white-space: nowrap`). TalkBack is told it is a
  * table, and each cell's row and column.
  */
-private fun table(element: Element): @Composable (Modifier) -> Unit {
-    val columns = element.items("columns").mapNotNull { (it as? PropValue.ElementValue)?.element }.map { col ->
+private fun table(props: PropReader): @Composable (Modifier) -> Unit {
+    val columns = props.listOrEmpty("columns").mapNotNull { (it as? PropValue.ElementValue)?.element }.map { col ->
+        val colProps = PropReader(col)
         TableColumn(
-            label = col.shown("label") ?: Shown("", dynamic = false),
-            cells = when (val data = col.present("data")) {
+            label = colProps.optionalText("label") ?: TextPiece.Literal(""),
+            cells = when (val data = colProps.value("data")) {
                 null -> emptyList()
                 is PropValue.ListValue -> data.items
                 else -> listOf(data)
@@ -457,7 +405,7 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
                 heading()
                 collectionItemInfo = CollectionItemInfo(0, 1, c, 1)
             }) {
-                PieceLabel(column.label, MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant), dynamicColor = colors.onSurfaceVariant)
+                PieceText(column.label, MaterialTheme.typography.bodySmall.copy(color = colors.onSurfaceVariant))
             }
         }
         long += column.label.text.length > longTextFrom
@@ -543,14 +491,14 @@ private fun TableCell(value: PropValue?) {
         null -> Unit
         is PropValue.ElementValue -> ElementView(value.element)
         is PropValue.ListValue -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            value.items.forEach { ListItem(it) }
+            value.items.forEach { Item(it) }
         }
         is PropValue.Scalar -> when {
             value.json == JsonNull -> Unit
             value.json.content.length <= longTextFrom -> Text(value.json.content, softWrap = false, style = style)
             else -> OpenUIText(value.json.content, style)
         }
-        is PropValue.Expression -> PieceLabel(Shown(summary(value), dynamic = true), style, dynamicColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        is PropValue.Expression -> PieceText(TextPiece.Dynamic(summary(value)), style)
         else -> Text(summary(value), softWrap = false, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

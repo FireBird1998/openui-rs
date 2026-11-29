@@ -100,7 +100,7 @@ internal fun baseOwn(scope: OwnMin, element: Element): Own? = try {
  * flip between the fallback and the component mid-stream. A style prop with
  * an unknown value takes its default.
  */
-private class PropReader(val element: Element) {
+internal class PropReader(val element: Element) {
     private val lenient: Boolean get() = element.partial
 
     /** The prop's value; null when it is absent or null. */
@@ -131,6 +131,13 @@ private class PropReader(val element: Element) {
         else -> throw Unusable
     }
 
+    /** A list prop that is empty when absent or null (upstream's `?? []`); anything but a list can't be drawn. */
+    fun listOrEmpty(name: String): List<PropValue> = when (val value = value(name)) {
+        null -> emptyList()
+        is PropValue.ListValue -> value.items
+        else -> throw Unusable
+    }
+
     fun optionalElement(name: String): Element? = when (val value = value(name)) {
         null -> null
         is PropValue.ElementValue -> value.element
@@ -139,10 +146,10 @@ private class PropReader(val element: Element) {
 }
 
 /** Thrown while reading props a base component can't draw. */
-private object Unusable : RuntimeException(null, null, false, false)
+internal object Unusable : RuntimeException(null, null, false, false)
 
 /** Text a base component shows: literal, or an expression that wasn't evaluated, shown as its source. */
-private sealed interface TextPiece {
+internal sealed interface TextPiece {
     val text: String
 
     data class Literal(override val text: String) : TextPiece
@@ -151,15 +158,18 @@ private sealed interface TextPiece {
 
 /**
  * [piece] in [style]. Text not evaluated is shown in italics in the
- * secondary text colour, as OpenUINative shows it.
+ * secondary text colour, as OpenUINative shows it, or in [dynamicColor]
+ * where that would not read (a filled button's label: Color.Unspecified,
+ * the content colour).
  */
 @Composable
-private fun PieceText(
+internal fun PieceText(
     piece: TextPiece,
     style: TextStyle,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
     oneLine: Boolean = false,
+    dynamicColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     when (piece) {
         is TextPiece.Literal -> OpenUIText(piece.text, style, modifier, color, oneLine)
@@ -167,7 +177,7 @@ private fun PieceText(
             piece.text,
             style.copy(fontStyle = FontStyle.Italic),
             modifier,
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            dynamicColor,
             oneLine,
         )
     }
@@ -298,7 +308,7 @@ private fun ownStack(scope: OwnMin, props: PropReader, card: String?): Own {
 
 /** A list item: an element drawn as an element, text as text, null as nothing, anything else summarised. */
 @Composable
-private fun Item(value: PropValue) {
+internal fun Item(value: PropValue) {
     when {
         value is PropValue.ElementValue -> ElementView(value.element)
         value is PropValue.Scalar && value.json == JsonNull -> Unit
