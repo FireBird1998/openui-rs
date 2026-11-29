@@ -4271,6 +4271,18 @@ A parent that draws a part directly (such as a table column) accounts for
 that part. The replay also renders each qualifying program and checks the
 fallback hook. The test prints the count and pins it at 18 of 152.
 
+## Swift core Button variant drawing (#331)
+
+`ReactUIDrawingTests` runs `root = Button("        ", null, "ghost")` and
+`root = Button("        ", null, "unknown")` with the permissive test
+schema so both variant strings reach drawing. It compares their intrinsic
+sizes and surface pixels with the same programs using `tertiary` and
+`primary`. The space-only label leaves the surface pixels free of glyphs.
+The two tertiary drawings must paint no pixels, and the unknown drawing
+must match the filled primary bitmap. AppKit captures the test's own
+offscreen hosting view with padding around the button, without a display.
+Kotlin #263 can reuse these programs when it adds Button drawing.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded

@@ -481,7 +481,7 @@ struct ButtonView: View {
         .disabled(!(live?.acceptsInteractions ?? true))
         switch variant {
         case "secondary": button.buttonStyle(.bordered)
-        case "tertiary": button.buttonStyle(.borderless)
+        case "tertiary", "ghost": button.buttonStyle(.borderless)
         default: button.buttonStyle(.borderedProminent).tint(destructive ? .red : .accentColor)
         }
     }
