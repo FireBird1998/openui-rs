@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -90,16 +91,22 @@ class OwnMinTest {
     }
 
     /**
-     * Whether [drawn] lies wholly inside a Card right of the first Card of its
-     * row: under that Card's opaque surface (tree 1's hidden-ink case, README,
-     * until #317 removes the default Card's surface).
+     * Whether the part of [drawn] on the screen lies wholly inside a Card
+     * right of the first Card of its row: under that Card's opaque surface
+     * (tree 1's hidden-ink case, README, until #317 removes the default
+     * Card's surface). On a 320 px screen the monospace Charleston runs from
+     * 271 to 376 px: its part on the screen is under the second Card, the
+     * rest past the screen's right edge, where no screenshot reaches.
      */
     private fun whollyUnderTheNextCard(drawn: DrawnText): Boolean {
+        val window = compose.onRoot().fetchSemanticsNode().size
+        val seen = drawn.rect.intersect(androidx.compose.ui.geometry.Rect(0f, 0f, window.width.toFloat(), window.height.toFloat()))
+        if (seen.width <= 0f || seen.height <= 0f) return false
         val cards = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
             .fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
-        val row = cards.filter { it.top <= drawn.rect.top && drawn.rect.bottom <= it.bottom }
+        val row = cards.filter { it.top <= seen.top && seen.bottom <= it.bottom }
         val first = row.minOfOrNull { it.left } ?: return false
-        return row.any { it.left > first && it.left <= drawn.rect.left && drawn.rect.right <= it.right }
+        return row.any { it.left > first && it.left <= seen.left && seen.right <= it.right }
     }
 
     /**

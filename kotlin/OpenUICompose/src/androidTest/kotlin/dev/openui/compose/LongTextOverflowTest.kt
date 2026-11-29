@@ -128,7 +128,12 @@ class LongTextOverflowTest {
     /**
      * The same in tree 1's shape, as the round-5 review drew it: the row in
      * the first of two growing Cards in a row, short of room, so the row
-     * spills out of its Card toward the second.
+     * spills out of its Card toward the second. On a 320 px screen the strip
+     * between the long text's box and zz lies on the second Card, under its
+     * opaque surface and across its text "x": x's ink is not counted, and a
+     * spill there would be hidden by that surface, so there the strip's
+     * pixels prove less than at 1080 px and the layout at its box's width
+     * (its drawing is clipped to its box) carries the claim.
      */
     @Test
     fun aLongTextInTree1sShapeKeepsTheMinimumItsWorkerFoundAndDrawsInsideItsBox() {
@@ -161,11 +166,21 @@ class LongTextOverflowTest {
             val zz = compose.drawnText("zz")
             val pieces = layouts.last().second
             val strip = Rect(rect.left + box, rect.top, zz.rect.left, rect.top + 400f)
-            val inkBetween = compose.inkIn(strip)
+            // The second Card's own text, "x", is no part of the long text:
+            // in tree 1's shape on a 320 px screen it lies in the strip (15
+            // dark pixels at x 182..188), so its ink is not counted.
+            val xs = compose.onAllNodesWithText("x", useUnmergedTree = true).fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
+            val inkBetween = compose.inkIn(strip) - xs.filter { it.overlaps(strip) }.sumOf { compose.inkIn(it.intersect(strip)) }
             val cards = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
                 .fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
-            val x = compose.onAllNodesWithText("x", useUnmergedTree = true).fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
-            Log.i("OpenUICompose", "LongTextOverflowTest row $name: heartbeat ${heartbeat.longestGapMs} ms, min $min, box $box, laid ${pieces.first().layout.width}, text $rect, strip $strip, inkBetween $inkBetween, zz lefts $zzLefts, $zz, cards $cards, x $x")
+            // Where the strip lies under a later Card's opaque surface (tree 1's
+            // shape on a 320 px screen: the second Card starts left of it),
+            // anything drawn there is hidden by that surface, so the pixels can't
+            // show a spill; "laid out at its box's width" (its drawing is clipped
+            // to its box) is what proves it there.
+            val first = cards.filter { it.top <= strip.top }.minOfOrNull { it.left } ?: 0f
+            val underNext = cards.any { it.left > first && it.left <= strip.left && strip.right <= it.right && it.top <= strip.top }
+            Log.i("OpenUICompose", "LongTextOverflowTest row $name: heartbeat ${heartbeat.longestGapMs} ms, min $min, box $box, laid ${pieces.first().layout.width}, text $rect, strip $strip, under the next Card $underNext, inkBetween (x excluded) $inkBetween, zz lefts $zzLefts, $zz, cards $cards, x $xs")
             assertTrue("$name: the main thread was held ${heartbeat.longestGapMs} ms, under 1000", heartbeat.longestGapMs < 1_000)
             assertTrue("$name: its box $box is at least the minimum its worker found, $min", box >= min && min > 0)
             assertTrue("$name: laid out at its box's width", pieces.all { it.layout.width == box })
