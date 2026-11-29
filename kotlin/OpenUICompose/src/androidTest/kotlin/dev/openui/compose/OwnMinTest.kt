@@ -94,9 +94,10 @@ class OwnMinTest {
      * Whether the part of [drawn] on the screen lies wholly inside a Card
      * right of the first Card of its row: under that Card's opaque surface
      * (tree 1's hidden-ink case, README, until #317 removes the default
-     * Card's surface). On a 320 px screen the monospace Charleston runs from
-     * 271 to 376 px: its part on the screen is under the second Card, the
-     * rest past the screen's right edge, where no screenshot reaches.
+     * Card's surface). On a 320x640 screen the monospace Charleston is laid
+     * out from x 271 to 376 px and the screen's right edge is at 320 px: its
+     * part from 271 to 320 is under the second Card (166 to 320), the part
+     * from 320 to 376 past the edge, where no screenshot reaches.
      */
     private fun whollyUnderTheNextCard(drawn: DrawnText): Boolean {
         val window = compose.onRoot().fetchSemanticsNode().size
