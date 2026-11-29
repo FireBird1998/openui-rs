@@ -18,6 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.text.font.AndroidFont
@@ -88,9 +90,23 @@ class OwnMinTest {
     }
 
     /**
+     * Whether [drawn] lies wholly inside a Card right of the first Card of its
+     * row: under that Card's opaque surface (tree 1's hidden-ink case, README,
+     * until #317 removes the default Card's surface).
+     */
+    private fun whollyUnderTheNextCard(drawn: DrawnText): Boolean {
+        val cards = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
+        val row = cards.filter { it.top <= drawn.rect.top && drawn.rect.bottom <= it.bottom }
+        val first = row.minOfOrNull { it.left } ?: return false
+        return row.any { it.left > first && it.left <= drawn.rect.left && drawn.rect.right <= it.right }
+    }
+
+    /**
      * Tree 1 in a font that loads late, wrapped and unwrapped one above the
      * other: before the load the wrapped words have the fallback font's
-     * widths, after it the loaded font's, the same as unwrapped.
+     * widths, after it the loaded font's, the same as unwrapped, with at
+     * least 90% of the unwrapped ink, and every word drawing ink.
      */
     @Test
     fun aFontThatLoadsLateGivesTheWrappedWordsTheirNewWidths() {
@@ -131,9 +147,15 @@ class OwnMinTest {
             val (w, u) = pair(word)
             Log.i("OpenUICompose", "OwnMinTest late font $when_: $w | $u")
             assertEquals("$when_: $word wrapped as unwrapped", u.box, w.box)
-            // In the monospace font Charleston spills wholly under the next
-            // Card's surface (the hidden-ink case, README), wrapped or not.
             assertTrue("$when_: $word's ink as unwrapped", w.ink * 10 >= u.ink * 9)
+            // And drawn: in the monospace font Charleston can spill wholly
+            // under the next Card's opaque surface (the hidden-ink case,
+            // README), wrapped or not; its ink is asked for again when #317
+            // removes the default Card's surface.
+            for ((which, drawn) in listOf("wrapped" to w, "unwrapped" to u)) {
+                val hidden = word == "Charleston" && whollyUnderTheNextCard(drawn)
+                if (!hidden) assertTrue("$when_: $word $which draws ink: $drawn", drawn.ink > 0)
+            }
             w.box
         }
         val clears = OwnMinProbe.clears
