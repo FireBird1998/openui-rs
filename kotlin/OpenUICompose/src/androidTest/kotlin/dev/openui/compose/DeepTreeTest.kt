@@ -10,9 +10,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -26,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.ceil
 
 /**
  * A tree nested as deep as the core lets a program nest it is drawn whole,
@@ -35,8 +46,9 @@ import org.junit.runner.RunWith
  * admits. Each test finds the core's maximum for its shape (the deepest that
  * is not cut, one more being cut), so it follows the core if that changes.
  *
- * Drawn means drawn: the deepest text keeps a non-zero size, at least its
- * own width (its minimum, one word), where the overflow puts it. Each Card's
+ * Drawn means drawn: the deepest text is laid out at its own width (its
+ * minimum, one word) where the overflow puts it, read from its unclipped
+ * bounds, and its ink is on the screenshot there. Each Card's
  * padding uses up a phone's width after a dozen levels; below that each
  * container is given no width and its content spills out of it, as CSS's
  * visible overflow does (#262's confirm found the deepest text 0 by 0 at
@@ -86,17 +98,35 @@ class DeepTreeTest {
         throw AssertionError("the core cut nothing up to 256 levels")
     }
 
+    /** Moves the drawn tree on the screen without laying it out again (placement only). */
+    private var shift by mutableStateOf(IntOffset.Zero)
+
     /**
-     * Draws [level] nested to the core's maximum and checks the deepest text
-     * is drawn at its own width or more and a non-zero height; [cardsAbove]
-     * says how many Cards hold it, when the test knows where it sits: one
-     * Card's padding right of the screen's left edge for each.
+     * Draws [level] nested to the core's maximum and checks where the
+     * deepest text is laid out and that it is drawn there:
+     *
+     * - its box, the width its parent gave it, is exactly [box] (null: its
+     *   minimum width, the word "deepest" in TextContent's style);
+     * - its layout, read from its unclipped bounds (clipped bounds are
+     *   empty for anything off the screen, as this text is from about 26
+     *   Cards down), is exactly [laidOut] wide (null: its minimum width) and
+     *   has a height;
+     * - its ink is there: the tree is moved, by placement only, so the text
+     *   sits on the screen, and the screenshot has dark pixels inside it;
+     * - [cardsAbove] says how many Cards hold it, when the test knows: it
+     *   is one Card's padding right of the tree's left edge for each, and
+     *   with [checkCards] each of those Cards is exactly as wide as the
+     *   column it is stretched across or its own padding, whichever is
+     *   wider (border-box: never narrower than its padding).
      */
     private fun drawsTheDeepest(
         level: (Int, String) -> String,
         drawing: ElementDrawing = ElementDrawing(),
         lazy: Boolean = false,
         cardsAbove: ((depth: Int) -> Int)? = null,
+        checkCards: Boolean = false,
+        box: ((treeWidth: Int) -> Int)? = null,
+        laidOut: ((treeWidth: Int) -> Int)? = null,
     ) {
         val depth = coreMaximum(level)
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
@@ -104,45 +134,75 @@ class DeepTreeTest {
         assertFalse("at the core's maximum ($depth) nothing is cut", live.depthLimited)
         assertTrue(live.validationErrors.toString(), live.validationErrors.isEmpty())
         compose.mainClock.autoAdvance = false
-        var wordWidth = 0
+        var minWord = 0
         var cardPadding = 0
         compose.setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
-                // The word's own width in the style TextContent draws it in, and a Card's padding.
+                // The word's minimum width in the style TextContent draws it in
+                // (what Compose lays text out at when given its min-content), and a Card's padding.
                 val measurer = rememberTextMeasurer()
-                wordWidth = measurer.measure("deepest", MaterialTheme.typography.bodyLarge).size.width
+                minWord = ceil(measurer.measure("deepest", MaterialTheme.typography.bodyLarge).multiParagraph.minIntrinsicWidth).toInt()
                 cardPadding = with(LocalDensity.current) { 16.dp.roundToPx() }
                 CompositionLocalProvider(LocalElementDrawing provides drawing) {
+                    val tree = @Composable { Box(Modifier.offset { shift }.testTag("tree")) { ElementView(live) } }
                     if (lazy) {
-                        Scaffold { padding -> LazyColumn(Modifier.padding(padding)) { item { ElementView(live) } } }
+                        Scaffold { padding -> LazyColumn(Modifier.padding(padding)) { item { tree() } } }
                     } else {
-                        Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } }
+                        Surface { Column(Modifier.verticalScroll(rememberScrollState())) { tree() } }
                     }
                 }
             }
         }
         compose.mainClock.advanceTimeByFrame()
-        val drawn = compose.onNodeWithText("deepest", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("the word measures something: $wordWidth", wordWidth > 0)
-        assertTrue("at depth $depth the deepest text is drawn at least its own width $wordWidth: $drawn", drawn.width >= wordWidth)
-        assertTrue("and has a height: $drawn", drawn.height > 0f)
+        compose.waitForIdle()
+        assertTrue("the word measures something: $minWord", minWord > 0)
+        val treeNode = compose.onNodeWithTag("tree", useUnmergedTree = true).fetchSemanticsNode()
+        val tree = treeNode.unclippedBoundsInRoot()
+        val treeWidth = treeNode.layoutInfo.width
+        val textNode = compose.onNodeWithText("deepest", useUnmergedTree = true).fetchSemanticsNode()
+        val text = textNode.unclippedBoundsInRoot()
+        val wantBox = box?.invoke(treeWidth) ?: minWord
+        val wantLaidOut = laidOut?.invoke(treeWidth) ?: minWord
+        assertEquals("at depth $depth the deepest text's box", wantBox, textNode.layoutInfo.width)
+        assertEquals("at depth $depth the deepest text is laid out at its own width $wantLaidOut: $text", wantLaidOut.toFloat(), text.width, 0.5f)
+        assertTrue("and has a height: $text", text.height > 0f)
         if (cardsAbove != null) {
-            assertEquals("where the overflow puts it: a Card's padding right for each of ${cardsAbove(depth)} Cards", (cardsAbove(depth) * cardPadding).toFloat(), drawn.left, 0.5f)
+            assertEquals("where the overflow puts it: a Card's padding right for each of ${cardsAbove(depth)} Cards", (cardsAbove(depth) * cardPadding).toFloat(), text.left - tree.left, 0.5f)
         }
+        if (checkCards && cardsAbove != null) {
+            val cards = descendants(treeNode).filter { it.config.contains(SemanticsProperties.IsTraversalGroup) }.map { it.unclippedBoundsInRoot() }.sortedBy { it.left }
+            assertEquals("one Card a level", cardsAbove(depth), cards.size)
+            cards.forEachIndexed { k, card ->
+                assertEquals("Card $k's left", (k * cardPadding).toFloat(), card.left - tree.left, 0.5f)
+                assertEquals("Card $k's width: the column's or its padding", maxOf(treeWidth - 2 * cardPadding * k, 2 * cardPadding).toFloat(), card.width, 0.5f)
+            }
+        }
+        // Its ink: move the tree so the text's top left is at the tree's own
+        // top left, inside what the host's scroll clips to, and look.
+        shift = IntOffset(-(text.left - tree.left).toInt(), -(text.top - tree.top).toInt())
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val onScreen = compose.onNodeWithText("deepest", useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+        assertEquals("moved, not laid out again", text.width, onScreen.width, 0.5f)
+        assertTrue("the deepest text's ink is drawn where it is laid out: $onScreen", compose.inkIn(onScreen) > 0)
     }
+
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> = node.children.flatMap { listOf(it) + descendants(it) }
 
     private val card = { _: Int, inner: String -> "Card([$inner])" }
     private val stack = { _: Int, inner: String -> "Stack([$inner])" }
 
     @Test
-    fun cardsNestedToTheCoresMaximumAreDrawn() = drawsTheDeepest(card, cardsAbove = { it })
+    fun cardsNestedToTheCoresMaximumAreDrawn() = drawsTheDeepest(card, cardsAbove = { it }, checkCards = true)
 
     @Test
-    fun stacksNestedToTheCoresMaximumAreDrawn() = drawsTheDeepest(stack, cardsAbove = { 0 })
+    fun stacksNestedToTheCoresMaximumAreDrawn() =
+        // Stretched across the full width at every level: the text's box is the tree's width.
+        drawsTheDeepest(stack, cardsAbove = { 0 }, box = { it }, laidOut = { it })
 
     @Test
     fun cardsAndStacksInTurnToTheCoresMaximumAreDrawn() =
-        drawsTheDeepest(level = { i: Int, inner: String -> if (i % 2 == 0) "Stack([$inner])" else "Card([$inner])" }, cardsAbove = { it / 2 })
+        drawsTheDeepest(level = { i: Int, inner: String -> if (i % 2 == 0) "Stack([$inner])" else "Card([$inner])" }, cardsAbove = { it / 2 }, checkCards = true)
 
     @Test
     fun rowsOfCardsAndSiblingsToTheCoresMaximumAreDrawn() =
@@ -153,5 +213,9 @@ class DeepTreeTest {
 
     @Test
     fun cardsToTheCoresMaximumAreDrawnWithAWrapperInALazyList() =
-        drawsTheDeepest(card, ElementDrawing(wrapper = { _, content -> Box { content() } }), lazy = true, cardsAbove = { it })
+        // An app's wrapper is a layout this library doesn't own, so it is not
+        // asked its minimum width (ItemKind): at this depth the column gives
+        // the wrapped text no room, its box is 0 wide, and the text keeps its
+        // minimum width itself and spills (keepsMinWidth).
+        drawsTheDeepest(card, ElementDrawing(wrapper = { _, content -> Box { content() } }), lazy = true, cardsAbove = { it }, box = { 0 })
 }
