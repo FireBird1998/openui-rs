@@ -177,8 +177,10 @@ height constraints").
   shown and nothing moves.
 - **Hidden ink under the next Card (until #317).** A row's content that
   overflows a growing Card lies under the next Card's opaque surface (tree 1:
-  the third word under the second Card), the same with or without a wrapper;
-  #317 makes `sunk` a translucent overlay.
+  the third word under the second Card), the same with or without a wrapper.
+  #317 makes `sunk` a translucent overlay; the default `card` variant's
+  surface stays opaque, so content spilled under one (tree 1's next Card is
+  one) stays hidden after #317 too.
 - **Scale and rotate.** A wrapper that scales or rotates draws outside the
   box by the app's choice; the layout is the unscaled one.
 - **An empty `Box {}` wrapper** draws nothing of the element.
