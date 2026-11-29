@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,11 +67,14 @@ class ColumnHeightTest {
     private var current by mutableStateOf<LiveProgram?>(null)
     private var drawing by mutableStateOf(ElementDrawing())
     private var shift by mutableStateOf(IntOffset.Zero)
+    /** The host's height: 300 dp, or null for the whole window (still not scrolling). */
+    private var hostHeight by mutableStateOf<androidx.compose.ui.unit.Dp?>(300.dp)
     private var started = false
     private var lineHeight = 0
 
-    /** Draws [source] with [using] in a 300 dp host that doesn't scroll; the host is tagged "host". */
-    private fun draw(source: String, using: ElementDrawing) {
+    /** Draws [source] with [using] in a host that doesn't scroll, 300 dp tall unless [height] says (null: the whole window); the host is tagged "host". */
+    private fun draw(source: String, using: ElementDrawing, height: androidx.compose.ui.unit.Dp? = 300.dp) {
+        hostHeight = height
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
         runBlocking { live.show(source) }
         assertTrue(live.validationErrors.toString(), live.validationErrors.isEmpty())
@@ -86,7 +90,8 @@ class ColumnHeightTest {
                         Surface(Modifier.fillMaxSize()) {
                             // A Box between: a Surface passes its own minimum size on to its content.
                             Box {
-                                Box(Modifier.fillMaxWidth().height(300.dp).testTag("host")) {
+                                val tall = hostHeight
+                                Box(Modifier.fillMaxWidth().then(if (tall != null) Modifier.height(tall) else Modifier.fillMaxHeight()).testTag("host")) {
                                     val now = current
                                     if (now != null) key(now) { Box(Modifier.offset { shift }) { ElementView(now) } }
                                 }
@@ -166,9 +171,30 @@ class ColumnHeightTest {
             Triple("a Card", "root = Card([TextContent(\"before\"), TextContent(\"app\")])", lazyColumn),
             Triple("an app's Column in a Stack", "root = Stack([TextContent(\"before\"), TextContent(\"app\")])", columnOfLazyColumn),
         )
+        checkLazyColumns(places, 300.dp)
+    }
+
+    /**
+     * An app's LazyColumn as the only item of a Card, of a Stack, and of a
+     * Card in a Stack, in a 300 dp host and in the whole window (neither
+     * scrolls): no crash, and every item is shown, 40 dp tall, with its ink.
+     */
+    @Test
+    fun anAppsLazyColumnInsideACardAndInsideAStackDoesNotCrashAndShowsItsItems() {
+        val places = listOf(
+            Triple("a Card", "root = Card([TextContent(\"app\")])", lazyColumn),
+            Triple("a Stack", "root = Stack([TextContent(\"app\")])", lazyColumn),
+            Triple("a Card in a Stack", "root = Stack([Card([TextContent(\"app\")])])", lazyColumn),
+        )
+        checkLazyColumns(places, 300.dp)
+        checkLazyColumns(places, null)
+    }
+
+    private fun checkLazyColumns(places: List<Triple<String, String, @Composable () -> Unit>>, height: androidx.compose.ui.unit.Dp?) {
         val itemHeight = with(compose.density) { 40.dp.roundToPx() }
-        for ((place, source, component) in places) {
-            draw(source, appComponent(component))
+        for ((at, source, component) in places) {
+            val place = "$at, host ${height ?: "the window"}"
+            draw(source, appComponent(component), height)
             val items = compose.onAllNodesWithTag("item", useUnmergedTree = true).fetchSemanticsNodes()
             Log.i("OpenUICompose", "ColumnHeightTest LazyColumn in $place: ${items.size} items laid out, list ${compose.onNodeWithTag("app", useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()}")
             assertEquals("in $place: every item is laid out", 12, items.size)
@@ -194,18 +220,39 @@ class ColumnHeightTest {
         val buttonHeight = with(compose.density) { 40.dp.roundToPx() }
         val buttons: @Composable () -> Unit = {
             // More buttons than the tallest any width's bound can be: Constraints hold most height at width 0.
-            val count = Constraints.fitPrioritizingHeight(0, 0, 0, tallestInline).maxHeight / buttonHeight + 3
+            val count = Constraints.fitPrioritizingHeight(0, 0, 0, Constraints.Infinity - 1).maxHeight / buttonHeight + 3
             Column(Modifier.testTag("app")) { repeat(count) { Button(onClick = {}, Modifier.testTag("button$it")) { Text("Button $it") } } }
         }
         draw("root = Stack([TextContent(\"app\"), TextContent(\"after\")])", appComponent(buttons))
         val app = compose.onNodeWithTag("app", useUnmergedTree = true).fetchSemanticsNode()
         val width = app.layoutInfo.width
-        val bound = Constraints.fitPrioritizingWidth(0, width, 0, tallestInline).maxHeight
+        val bound = tallestBound(width)
         Log.i("OpenUICompose", "ColumnHeightTest tall app Column: ${app.layoutInfo.height} px at width $width, bound $bound")
         assertEquals("laid out at the bound", bound, app.layoutInfo.height)
         val after = compose.drawnText("after")
         val gap = with(compose.density) { 12.dp.roundToPx() }
         assertEquals("the next text after the bound", app.unclippedBoundsInRoot().top + bound + gap, after.rect.top, 0.5f)
         assertTrue("its first button is drawn", inkOf { compose.onNodeWithTag("button0", useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot() } > 0)
+    }
+
+    /**
+     * The bound a column gives its items in a host that doesn't scroll is
+     * Compose's own capacity, not a number of ours: at each width,
+     * `Constraints` hold a maximum height of exactly [tallestBound] and
+     * refuse one pixel more. At the window's width it is 262,142 px (2^18 - 2,
+     * the 18 bits `Constraints` leave a height beside a width under 8,191 px).
+     */
+    @Test
+    fun theBoundIsTheTallestHeightComposesConstraintsHoldAtTheWidth() {
+        val window = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels
+        val bounds = listOf(0, 1, window, 8_190, 8_191, 32_767, 65_535).map { width ->
+            val bound = tallestBound(width)
+            assertEquals("at width $width it holds the bound", bound, Constraints(0, width, 0, bound).maxHeight)
+            org.junit.Assert.assertThrows("at width $width it refuses one pixel more", IllegalArgumentException::class.java) {
+                Constraints(0, width, 0, bound + 1)
+            }
+            width to bound
+        }
+        Log.i("OpenUICompose", "ColumnHeightTest bounds by width: $bounds")
     }
 }
