@@ -167,6 +167,21 @@ public class LiveProgram internal constructor(
     /** The tool provider driver while one is attached (ToolProvider.kt); set and cleared in a turn. */
     @Volatile internal var driver: QueryDriver? = null
 
+    // Drivers whose attach is waiting for its turn or in it: made and
+    // recorded on the calling thread, so a [dispose] made meanwhile stops
+    // them before their provider is ever called (ToolProvider.kt).
+    private val attaching = ArrayList<QueryDriver>(0)
+
+    /** Records a driver whose attach is about to queue its turn; false once disposed. */
+    internal fun enrol(attached: QueryDriver): Boolean = synchronized(attaching) {
+        if (lifetime.isEnded) false else attaching.add(attached)
+    }
+
+    /** The attach of [attached] has ended, taken or refused. */
+    internal fun withdraw(attached: QueryDriver) {
+        synchronized(attaching) { attaching.remove(attached) }
+    }
+
     /** Why queries are paused (ToolProvider.kt). */
     internal val queryPause = QueryPause()
 
@@ -868,8 +883,10 @@ public class LiveProgram internal constructor(
     public fun dispose() {
         // Outstanding tool calls and the refresh timer are cancelled at once;
         // nothing they would deliver reaches the session (ToolProvider.kt).
+        // So is a driver whose attach is still queued: its provider is never called.
         driver?.stop()
-        if (lifetime.end()) release()
+        val releaseNow = synchronized(attaching) { lifetime.end().also { attaching.forEach(QueryDriver::stop) } }
+        if (releaseNow) release()
         // A click waiting for the form-check thread ends now, Disposed; one
         // whose match is running ends so when the match ends.
         waitingChecks.forEach { it.cancel() }

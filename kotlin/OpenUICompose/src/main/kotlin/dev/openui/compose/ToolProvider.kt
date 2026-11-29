@@ -171,8 +171,10 @@ public class ActionOutcome internal constructor(
  * outcome the core refused to take, a timer's) reach [onError]. Refused with
  * [OpenUIException.Kind.RefusedWrite] while a provider is attached, with
  * [OpenUIException.Kind.InvalidArgument] for a [scope] that is already
- * cancelled, and with [OpenUIException.Kind.Disposed] after disposal; a
- * refused attach leaves nothing in [scope].
+ * cancelled, and with [OpenUIException.Kind.Disposed] after disposal, or
+ * when the live program is disposed while the attach waits for its turn
+ * (its provider is then never called); a refused attach leaves nothing in
+ * [scope].
  *
  * The driver lives in [scope]. When [scope] is cancelled later, its calls
  * end with it and the provider is detached, as [detachToolProvider] does:
@@ -194,15 +196,33 @@ public suspend fun LiveProgram.attachToolProvider(
     if (scope.coroutineContext[Job]?.isActive == false) {
         throw OpenUIException(OpenUIException.Kind.InvalidArgument, "the tool provider's coroutine scope is cancelled, so nothing was done")
     }
+    // Made and recorded here, on the calling thread, before the turn is
+    // queued: a dispose made while it waits stops it, and the turn below
+    // only applies it.
+    val attached = QueryDriver(this, work, timeSource, provider, onAction, onError)
+    if (!enrol(attached)) throw OpenUIException(OpenUIException.Kind.Disposed, "session disposed")
+    try {
+        attachInTurn(attached, scope, minimum)
+    } finally {
+        withdraw(attached)
+    }
+}
+
+/** Applies [attached], made on the calling thread, in a turn: the core takes it, then it joins [scope]. */
+private suspend fun LiveProgram.attachInTurn(attached: QueryDriver, scope: CoroutineScope, minimum: Long) {
     turn { current ->
         if (driver != null) throw OpenUIException(OpenUIException.Kind.RefusedWrite, "a tool provider is already attached")
-        val attached = QueryDriver(this, work, timeSource, provider, onAction, onError)
+        if (attached.isStopped) throw OpenUIException(OpenUIException.Kind.Disposed, "session disposed")
         session.attachToolProviderAt(attached.now().toULong(), minimum.toULong())
-        // Only now that the core took it does the driver join the app's scope.
-        attached.start(scope)
-        driver = attached
         try {
-            val paused = queryPause.wanted
+            // Only now that the core took it does the driver join the app's
+            // scope, unless a dispose stopped it meanwhile. It is published
+            // after it joined (a drawing's change on the owning thread then
+            // finds its scope), and the wanted pause is read after that, so
+            // a drawing's change is either read here or sent to it.
+            if (!attached.start(scope)) throw OpenUIException(OpenUIException.Kind.Disposed, "session disposed")
+            driver = attached
+            val paused = queryPause.adopted()
             if (paused) attached.pause()
             val redrawn = if (current.program != null) evaluated(current) else null
             attached.synced(current, redrawn, alreadyDrawn = true).also { turn ->
@@ -231,7 +251,10 @@ public suspend fun LiveProgram.detachToolProvider() {
         session.detachToolProvider()
         attached.stop()
         driver = null
-        Turn(if (current.program != null) evaluated(current) else null, Unit)
+        // Without a provider, paused is what is wanted, a change its turn never applied included.
+        Turn(if (current.program != null) evaluated(current) else null, Unit).also { turn ->
+            turn.then { queryPause.paused = queryPause.adopted() }
+        }
     }
 }
 
@@ -320,6 +343,8 @@ internal suspend fun LiveProgram.applyQueryPause(change: QueryPause.Change) {
  * Called on the owning thread.
  */
 internal fun LiveProgram.drawingVisible(visible: Boolean, changingConfiguration: Boolean = false) {
+    // Counted here, at once: a detach before the turn below cannot lose it,
+    // as the next provider starts from the drawings as counted.
     val away = queryPause.drawing(visible, changingConfiguration) ?: return
     val change = QueryPause.Change.Drawings(away)
     val attached = driver
@@ -333,8 +358,10 @@ internal fun LiveProgram.drawingVisible(visible: Boolean, changingConfiguration:
 /**
  * Why queries are paused: the app paused them, or every drawing is off
  * screen. Paused is the one or the other. The drawings are counted on the
- * owning thread; each change to either part is applied in a turn, in the
- * order the changes were made, and sets only its own part.
+ * owning thread, at once; each change to either part is applied in a turn,
+ * in the order the changes were made, and sets only its own part. A
+ * provider attached starts from the drawings as counted ([adopted]), so a
+ * change whose turn a detach cancelled is not lost.
  */
 internal class QueryPause {
     sealed interface Change {
@@ -357,6 +384,12 @@ internal class QueryPause {
     var paused: Boolean by mutableStateOf(false)
 
     val wanted: Boolean @Synchronized get() = appPaused || drawingsAway
+
+    /** What is wanted with the drawings' part as counted now: for a provider attached, or none. */
+    @Synchronized fun adopted(): Boolean {
+        drawingsAway = away
+        return wanted
+    }
 
     /** Sets the part [change] is about; what is wanted now. */
     @Synchronized fun apply(change: Change): Boolean {
@@ -476,11 +509,16 @@ internal class QueryDriver(
      * Joins the app's [appScope], once the core took the provider. When that
      * scope is cancelled later (not by [stop]), the provider is detached in a
      * turn of its own on the scope's dispatcher, and [onError] hears it.
+     * False, joining nothing, when [stop] came first.
      */
-    fun start(appScope: CoroutineScope) {
-        val own = SupervisorJob(appScope.coroutineContext[Job])
-        job = own
-        scope = CoroutineScope(appScope.coroutineContext + own)
+    fun start(appScope: CoroutineScope): Boolean {
+        // A driver already stopped (disposed while its attach waited) joins nothing.
+        synchronized(this) {
+            if (stopped) return false
+            val own = SupervisorJob(appScope.coroutineContext[Job])
+            job = own
+            scope = CoroutineScope(appScope.coroutineContext + own)
+        }
         val dispatcher = appScope.coroutineContext[ContinuationInterceptor]
         // Hears the scope's cancellation at once, even while a call that
         // ignores it is still running (the job itself ends only after it).
@@ -494,6 +532,7 @@ internal class QueryDriver(
                 }
             }
         }
+        return true
     }
 
     /** The app's scope ended: detach, as [detachToolProvider] does, and say so. */
@@ -505,6 +544,7 @@ internal class QueryDriver(
                 stop()
                 live.driver = null
                 Turn(if (current.program != null) live.evaluated(current) else null, Unit).also { turn ->
+                    turn.then { live.queryPause.paused = live.queryPause.adopted() }
                     turn.afterwards {
                         onError(OpenUIException(OpenUIException.Kind.InvalidArgument,
                             "the tool provider's coroutine scope was cancelled, so the provider was detached"))
@@ -528,6 +568,9 @@ internal class QueryDriver(
     private val calls = HashMap<Pending, Job>()
     private var timer: Timer? = null
     private var stopped = false
+
+    /** [stop] was called (disposal or detaching): for good. Any thread. */
+    val isStopped: Boolean get() = synchronized(this) { stopped }
 
     /** The last time told to the session, in milliseconds since attaching. */
     @Volatile private var lastTime = 0L

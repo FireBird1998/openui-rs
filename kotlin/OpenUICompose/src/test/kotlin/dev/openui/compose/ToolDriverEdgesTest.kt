@@ -306,6 +306,65 @@ class ToolDriverEdgesTest {
         world.idle()
     }
 
+    // The confirm of #81 (a3, a1, a1b): state main must see at once is taken
+    // on the calling thread, never only inside a queued turn.
+
+    @Test
+    fun disposingWhileAttachWaitsForItsTurnNeverCallsTheProviderAndLeavesNothingInTheScope() {
+        show(query)
+        val tools = FakeTools()
+        var thrown: Throwable? = null
+        CoroutineScope(world.main).launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                live.attachToolProvider(world.scope, timeSource = world.main.time, provider = tools)
+            } catch (error: Throwable) {
+                thrown = error
+            }
+        }
+        assertEquals("attach's turn is queued on the worker", 1, world.work.pending)
+        live.dispose()
+        world.idle()
+        world.advanceBy(60_000)
+        assertEquals("the provider is never called after dispose", 0, tools.made.size)
+        assertTrue("nothing is left in the app's scope", world.scopeJob.children.none())
+        assertEquals(OpenUIException.Kind.Disposed, (thrown as? OpenUIException)?.kind)
+    }
+
+    @Test
+    fun aDrawingsReturnMadeJustBeforeADetachHoldsForTheNextProvider() {
+        show(query)
+        world.attach(FakeTools())
+        live.drawingVisible(true)
+        world.idle()
+        live.drawingVisible(false)
+        world.idle()
+        assertTrue("away: paused", live.queriesPaused)
+        // The drawing comes back, and the app detaches before that change has its turn.
+        live.drawingVisible(true)
+        CoroutineScope(world.main).launch(start = CoroutineStart.UNDISPATCHED) { live.detachToolProvider() }
+        world.idle()
+        val again = FakeTools()
+        world.attach(again)
+        assertFalse("the drawing is on screen", live.queriesPaused)
+        assertEquals("the next provider is called", 1, again.made.size)
+    }
+
+    @Test
+    fun aDrawingsLeaveMadeJustBeforeADetachHoldsForTheNextProvider() {
+        show(query)
+        world.attach(FakeTools())
+        live.drawingVisible(true)
+        world.idle()
+        // The drawing leaves, and the app detaches before that change has its turn.
+        live.drawingVisible(false)
+        CoroutineScope(world.main).launch(start = CoroutineStart.UNDISPATCHED) { live.detachToolProvider() }
+        world.idle()
+        val again = FakeTools()
+        world.attach(again)
+        assertTrue("every drawing is away", live.queriesPaused)
+        assertEquals("the next provider is not called while away", 0, again.made.size)
+    }
+
     @Test
     fun anOutOfMemoryErrorEndsTheCallAsFailedThenGoesOnToTheScope() {
         show(query)
