@@ -491,14 +491,22 @@ class LongTextTest {
         compose.waitForIdle()
         val moved = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
         assertEquals("moved, not laid out again", bounds.width, moved.width, 0.5f)
-        val pixels = compose.onRoot().captureToImage().toPixelMap()
-        var ink = 0
-        for (x in moved.left.toInt().coerceAtLeast(0) until moved.right.toInt().coerceAtMost(pixels.width)) {
-            for (y in moved.top.toInt().coerceAtLeast(0) until moved.bottom.toInt().coerceAtMost(pixels.height)) {
-                if (pixels[x, y].luminance() < 0.5f) ink++
+        // A long text draws the lines in view, which it learns once it has
+        // been placed: a frame or more after it comes into view.
+        fun inkThere(): Int {
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            var ink = 0
+            for (x in moved.left.toInt().coerceAtLeast(0) until moved.right.toInt().coerceAtMost(pixels.width)) {
+                for (y in moved.top.toInt().coerceAtLeast(0) until moved.bottom.toInt().coerceAtMost(pixels.height)) {
+                    if (pixels[x, y].luminance() < 0.5f) ink++
+                }
             }
+            return ink
         }
-        assertTrue("text is painted where it is: $ink pixels", ink > 50)
+        val painted = compose.framesUntil(frames = 200) { inkThere() > 50 }
+        val shot = compose.onRoot().captureToImage().toPixelMap()
+        Log.i("OpenUICompose", "LongTextTest no width: bounds $bounds, moved $moved, shot ${shot.width}x${shot.height}, ink ${inkThere()}, root ink ${compose.inkIn(androidx.compose.ui.geometry.Rect(0f, 0f, shot.width.toFloat(), shot.height.toFloat()))}")
+        assertTrue("text is painted where it is: ${inkThere()} pixels", painted)
     }
 
     /**

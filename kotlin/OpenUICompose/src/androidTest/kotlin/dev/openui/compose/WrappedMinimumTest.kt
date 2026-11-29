@@ -100,11 +100,30 @@ class WrappedMinimumTest {
     private fun read(words: List<String>): Map<String, DrawnText> = words.associateWith { compose.drawnText(it) }
 
     /**
+     * Tree 1's third word, when it spills wholly past its Card's right edge
+     * onto the next Card (on a 320 px screen it starts 53 px into it): the
+     * next Card's opaque surface hides its ink, wrapped or not (README, the
+     * hidden-ink case). Its box and place are still checked.
+     */
+    private fun hiddenUnderTheNextCard(source: String): Set<String> {
+        if (source != tree1) return emptySet()
+        draw(tree1, ElementDrawing())
+        val cards = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }.sortedBy { it.left }
+        val word = compose.drawnText("Charleston")
+        // The second Card is the traversal group starting right of the tree's edge.
+        val tree = compose.onNodeWithTag("tree", useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+        val next = cards.filter { it.left > tree.left + 0.5f }.minByOrNull { it.left }
+        return if (next != null && word.rect.left >= next.left && word.rect.left < next.right) setOf("Charleston") else emptySet()
+    }
+
+    /**
      * Each of [words] behind each of [wrappers] has the box it has unwrapped,
      * where it has it, at least its minimum width, and at least 90% of its
      * ink unwrapped.
      */
     private fun drawnAsUnwrapped(source: String, words: List<String>, wrappers: Map<String, ElementDrawing>, sameBox: Boolean = true) {
+        val hidden = hiddenUnderTheNextCard(source)
         draw(source, ElementDrawing())
         val unwrapped = read(words)
         Log.i("OpenUICompose", "WrappedMinimumTest unwrapped: ${unwrapped.values}")
@@ -120,7 +139,11 @@ class WrappedMinimumTest {
                     assertEquals("$name: $word's box as unwrapped ($u): $w", u.box, w.box)
                     assertEquals("$name: $word where it is unwrapped ($u): $w", u.rect.left, w.rect.left, 0.5f)
                 }
-                assertTrue("$name: $word has ink unwrapped: $u", u.ink > 0)
+                if (word in hidden) {
+                    Log.i("OpenUICompose", "WrappedMinimumTest $name: $word lies wholly under the next Card's surface, wrapped or not (the hidden-ink case): $u | $w")
+                } else {
+                    assertTrue("$name: $word has ink unwrapped: $u", u.ink > 0)
+                }
                 assertTrue("$name: $word's ink is at least 90% of unwrapped ($u): $w", w.ink * 10 >= u.ink * 9)
             }
         }
@@ -198,8 +221,11 @@ class WrappedMinimumTest {
             draw(source, wrapper)
             val words = read(row)
             Log.i("OpenUICompose", "WrappedMinimumTest overlap $name: ${words.values}")
+            val hidden = hiddenUnderTheNextCard(source)
+            draw(source, wrapper)
             for (word in words.values) {
-                assertTrue("$name: $word is drawn", word.rect.height > 0f && word.ink > 0)
+                assertTrue("$name: $word is laid out", word.rect.height > 0f)
+                if (word.name !in hidden) assertTrue("$name: $word is drawn", word.ink > 0)
                 assertTrue("$name: $word is laid out inside its box", word.rect.width <= word.box + 0.5f)
             }
             for (i in row.indices) for (j in i + 1 until row.size) {
