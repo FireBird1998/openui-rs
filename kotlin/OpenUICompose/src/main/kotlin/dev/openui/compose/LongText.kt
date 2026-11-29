@@ -65,8 +65,10 @@ import java.text.BreakIterator
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Text from at most this many UTF-16 units is drawn by Material 3's `Text`,
@@ -112,7 +114,7 @@ internal fun OpenUIText(
             Text(text, modifier.layoutId(ItemKind.Text), color = color, style = style)
         }
     } else {
-        // A long text lays itself out at its minimum width or more (prepare).
+        // A long text lays itself out at the width it is given, its minimum found on its worker.
         LongText(text, style, modifier.layoutId(ItemKind.Text), color, lastShort[0])
     }
 }
@@ -237,6 +239,10 @@ internal object LongTextProbe {
     @Volatile var laidOut: ((thread: Thread, pieces: List<Piece>) -> Unit)? = null
     @Volatile var fault: ((piece: String) -> Boolean)? = null
     @Volatile var beforeLayout: (() -> Unit)? = null
+    /** Called on the worker before a long text's minimum width is worked out, to hold it back. */
+    @Volatile var beforeMinimum: (() -> Unit)? = null
+    /** Called on the main thread when a long text's minimum width is found, with the width it was then given. */
+    @Volatile var minFound: ((min: Int, given: Int) -> Unit)? = null
 }
 
 /** A long text laid out at [width], piece by piece, on a worker; the paint it draws with; and its [minWidth]. */
@@ -251,7 +257,7 @@ private class Prepared(
 )
 
 /** What a layout depends on, other than the width and the colour: a new one is made when it changes. */
-private data class Typesetting(
+internal data class Typesetting(
     val typeface: Typeface,
     val sizePx: Float,
     val lineHeightPx: Int,
@@ -290,10 +296,12 @@ internal fun letterSpacingEm(spacing: TextUnit, sizePx: Float, density: Density)
 /**
  * Text too long to lay out on the main thread in one go. It is cut into
  * pieces ([pieceStarts]), each laid out by Android's `StaticLayout` on a
- * worker for the width the text is given, but never narrower than its
- * minimum width (its widest run with no place to break, as CSS's
- * min-content): given less, the lines keep that width and spill out of the
- * node, drawn, as a CSS text does. One layout at a time per text and the
+ * worker for exactly the width the text is given. Its minimum width (its
+ * widest run with no place to break, as CSS's min-content) is found on the
+ * same worker first and told to its container, which gives it at least that
+ * (behind an app's wrapper too, [OwnMin]); given less all the same (a
+ * wrapper's own width), its lines break inside words, inside its box, never
+ * past it. One layout at a time per text and the
  * newest wanted (one no longer wanted stops at its next piece). A piece that
  * hasn't changed since the last layout is reused, so a text that grows while
  * streaming lays out only its end again. Until the first layout is ready,
@@ -344,11 +352,28 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     var scrolled by remember { mutableFloatStateOf(0f) }
     var scrollRange by remember { mutableFloatStateOf(0f) }
 
+    // Its minimum width as its worker found it, for this text and typesetting;
+    // a container asks it ([minIntrinsicWidth]) and so does OwnMin behind a
+    // wrapper. Nothing measures the text on the main thread.
+    var found by remember { mutableStateOf<FoundMin?>(null) }
+    val ownMin = LocalOwnMin.current
+    if (placeholder != null) ownMin?.notePlaceholder(text, placeholder)
+    val memo = remember { PieceMemo() }
+
     LaunchedEffect(text, wanted, typesetting) {
         if (wanted < 0) return@LaunchedEffect
         val given = wanted
         val before = prepared
-        prepared = withContext(lane) { layoutOf(text, given, typesetting, before) }
+        val mins = withContext(lane) { pieceMins(text, typesetting, before, memo) }
+        // Published first: a container that gave less gives it at least this
+        // in its next measure, a new width, which cancels this layout.
+        if (found?.text !== text || found?.typesetting != typesetting || found?.min != mins.minWidth) {
+            found = FoundMin(text, typesetting, mins.minWidth)
+        }
+        ownMin?.publishLong(text, mins.minWidth)
+        LongTextProbe.minFound?.invoke(mins.minWidth, given)
+        if (given < mins.minWidth) withTimeoutOrNull(widerWidthWaitMs) { awaitCancellation() }
+        prepared = withContext(lane) { layoutOf(text, given, typesetting, before, mins) }
     }
 
     val scrolling = rememberScrollableState { delta ->
@@ -393,10 +418,8 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                 val top = view.top - margin + scrolled
                 val bottom = view.bottom + margin + scrolled
                 val ink = drawColor.toArgb()
-                // The lines are as wide as the layout, wider than the node
-                // when it was given less than the text's minimum width: they
-                // spill out of it (to the left in a right-to-left layout), and
-                // only its height clips them.
+                // The lines are as wide as the layout, which is the width the
+                // node was given; only its height clips them.
                 val dx = if (layout.typesetting.rtl) size.width - layout.width else 0f
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
@@ -435,7 +458,12 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                     val short = measurables[0].measure(constraints)
                     return layout(short.width, short.height) { short.place(0, 0) }
                 }
-                val total = current?.height ?: 0
+                // Before its first layout, with no short form to show: a
+                // height worked out from its length and width alone (O(1)),
+                // only so what is below it is placed near where it will be;
+                // nothing is drawn until the layout is ready, and then what is
+                // below may move once (README).
+                val total = current?.height ?: estimatedHeight(text.length, w, typesetting)
                 val tooTall = isUnbounded && total > tallestInline
                 val height = if (tooTall) window.height.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
                 val range = if (tooTall) (total - height).toFloat() else 0f
@@ -451,7 +479,12 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             // Asked by a container before it gives the text a width: the
             // layout's, never a measure (which would start a layout).
             override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-                prepared?.minWidth ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0
+                // Its worker's answer for this text; else the last layout's (a
+                // text that grew keeps its last minimum until the new one is
+                // found); else its short form's.
+                found?.takeIf { it.text === text && it.typesetting == typesetting }?.min
+                    ?: prepared?.minWidth
+                    ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0
 
             override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
                 prepared?.width ?: measurables.firstOrNull()?.maxIntrinsicWidth(height) ?: 0
@@ -505,35 +538,88 @@ internal fun minWidthOf(text: String, paint: TextPaint): Float {
     return widest
 }
 
+/** A long text's minimum width as its worker found it, for one text and typesetting. */
+private class FoundMin(val text: String, val typesetting: Typesetting, val min: Int)
+
 /**
- * [text] laid out at [given] width, but no narrower than its minimum width,
- * piece by piece, on the calling thread (a worker), reusing [before]'s
- * minimum width of a piece with the same text and typesetting, and its layout
- * of one with the same text, mark, width and typesetting. A paragraph cut
- * across pieces is laid out in its own direction in every piece
- * ([paragraphRtl]). A piece Android fails to lay out is shown as a line
- * saying so, in its place, and the rest is drawn. Stops, by throwing, at the
- * next piece once its coroutine is cancelled.
+ * How long a long text given less than its minimum width waits for a wider
+ * one before it lays out at the width it was given: its container, told the
+ * minimum, gives it that in its next measure, which cancels the wait. Given
+ * less by a layout that is not the library's (a wrapper's fixed width), it
+ * lays out inside that width, breaking inside words.
  */
-private suspend fun layoutOf(text: String, given: Int, typesetting: Typesetting, before: Prepared?): Prepared {
-    LongTextProbe.beforeLayout?.invoke()
-    val thread = Thread.currentThread()
-    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = typesetting.sizePx
-        typeface = typesetting.typeface
-        letterSpacing = typesetting.letterSpacingEm
-    }
+private const val widerWidthWaitMs = 100L
+
+/** A long text's pieces, their texts and minimum widths, and the text's minimum width (the widest). */
+private class PieceMins(val text: String, val typesetting: Typesetting, val starts: IntArray, val texts: Array<String>, val mins: FloatArray) {
+    val minWidth: Int = ceil(mins.maxOrNull() ?: 0f).toInt()
+}
+
+/** The last [PieceMins] worked out for a long text, kept so a new width does not work them out again. Used on its lane only. */
+private class PieceMemo {
+    var last: PieceMins? = null
+}
+
+/** The paint a long text is laid out and measured with. */
+private fun paintOf(typesetting: Typesetting): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    textSize = typesetting.sizePx
+    typeface = typesetting.typeface
+    letterSpacing = typesetting.letterSpacingEm
+}
+
+/**
+ * [text]'s pieces and each piece's minimum width, on the calling thread (a
+ * worker): [memo]'s when it is of the same text and typesetting, otherwise
+ * [before]'s for a piece with the same text and typesetting, otherwise
+ * measured ([minWidthOf]). Stops, by throwing, once its coroutine is cancelled.
+ */
+private suspend fun pieceMins(text: String, typesetting: Typesetting, before: Prepared?, memo: PieceMemo): PieceMins {
+    memo.last?.takeIf { it.text === text && it.typesetting == typesetting }?.let { return it }
+    LongTextProbe.beforeMinimum?.invoke()
+    val paint = paintOf(typesetting)
     val sameType = before?.takeIf { it.typesetting == typesetting }?.pieces
     val starts = pieceStarts(text)
-    // Each piece's text and minimum width first: the width depends on them.
     val texts = Array(starts.size) { text.substring(starts[it], pieceEnd(text, starts, it)) }
     val mins = FloatArray(starts.size)
     for (index in starts.indices) {
         coroutineContext.ensureActive()
         mins[index] = sameType?.getOrNull(index)?.takeIf { it.text == texts[index] }?.minWidth ?: minWidthOf(texts[index], paint)
     }
-    val minWidth = ceil(mins.maxOrNull() ?: 0f).toInt()
-    val width = maxOf(given, minWidth, 1)
+    return PieceMins(text, typesetting, starts, texts, mins).also { memo.last = it }
+}
+
+/**
+ * The height a long text of [length] units laid out at [width] is guessed
+ * to be before its layout is ready: its lines at half an em a unit, at its
+ * line height. O(1); the layout's own height replaces it.
+ */
+internal fun estimatedHeight(length: Int, width: Int, typesetting: Typesetting): Int {
+    val lineHeight = if (typesetting.lineHeightPx > 0) typesetting.lineHeightPx.toLong() else ceil(typesetting.sizePx * 1.2f).toLong()
+    val perLine = maxOf(1L, (width.coerceAtLeast(1) / maxOf(1f, typesetting.sizePx * 0.5f)).toLong())
+    val lines = (length + perLine - 1) / perLine
+    return (lines * lineHeight).coerceIn(0L, largestLayout.toLong()).toInt()
+}
+
+/**
+ * [text] laid out at exactly the width it is [given] (at least 1 px): given
+ * less than its minimum width, its lines break inside words, inside its box,
+ * never past it. Piece by piece, on the calling thread (a worker), with the
+ * pieces and minimums [mins] holds, reusing [before]'s layout of a piece with
+ * the same text, mark, width and typesetting. A paragraph cut
+ * across pieces is laid out in its own direction in every piece
+ * ([paragraphRtl]). A piece Android fails to lay out is shown as a line
+ * saying so, in its place, and the rest is drawn. Stops, by throwing, at the
+ * next piece once its coroutine is cancelled.
+ */
+private suspend fun layoutOf(text: String, given: Int, typesetting: Typesetting, before: Prepared?, pieceMins: PieceMins): Prepared {
+    LongTextProbe.beforeLayout?.invoke()
+    val thread = Thread.currentThread()
+    val paint = paintOf(typesetting)
+    val starts = pieceMins.starts
+    val texts = pieceMins.texts
+    val mins = pieceMins.mins
+    val minWidth = pieceMins.minWidth
+    val width = maxOf(given, 1)
     val reusable = before?.takeIf { it.width == width && it.typesetting == typesetting }?.pieces
     val pieces = ArrayList<Piece>(starts.size)
     var top = 0
