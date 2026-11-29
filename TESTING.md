@@ -2722,9 +2722,38 @@ zero. A bare
 zero. Counts are discovered each run, including top-level and parameterized
 tests (cases are not separate declared tests). The guard rejects filters and
 parallelism options from its callers; only it filters, internally. The whole
-package shares one 10-minute budget: discovery and all three invocations together.
-If it runs out, the gate names the invocation that was running and how long
-it had run.
+package shares one 15-minute budget (`GATE_TIMEOUT`): discovery, the display
+probe and all three invocations together. If it runs out, the gate names the
+invocation that was running and how long it had run. Each invocation also logs
+its own time and the package's share of the budget used so far, and once a
+package passes 80% (`BUDGET_WARNING_SHARE`) the gate prints a WARNING line,
+without failing, so drift shows before a run goes red.
+
+The budget comes from GitHub's runners. Main's run 46262285951 (fe30d550) went
+red at the old 10-minute budget while every test that ran passed. The slowest
+green OpenUINative gate on main had taken 567 s from discovery to its last
+summary (run 46250649907, 711e396e, the YouTube tests' merge), plus 22 s for the
+display probe, about 590 s, or 98% of the old budget. The red run ran the same
+tests 1.2 to 1.65 times slower on another runner. 1.5 × 590 s ≈ 885 s, so 900 s.
+The other green runs measured were 46215583386 (491 s), 46219488218 (470 s) and
+46252058544 (485 s). Each invocation's own limit (`RUN_TIMEOUT`) stays at
+10 minutes: none has come near it (OpenUIIntelligentUITests' worst is 308 s).
+Redo this sum from the gate's per-invocation lines when the package grows. If
+OpenUIIntelligentUITests alone passes 80% of the budget again, it gets a budget
+of its own instead of a larger shared one.
+
+The viewer job's step that runs `scripts/check-viewer.sh` has a 50-minute
+timeout, by the same rule. The whole viewer job took 20.0, 21.5, 24.9 and
+20.7 minutes on those green runs. At 1.5 times, the worst case is about
+38 minutes:
+- about 10 minutes of Rust and binding build (24.9 minutes less the four
+  packages' 18.2 minutes, times 1.5);
+- OpenUINative's full 15 minutes;
+- 12.6 minutes for the viewer, chat and gallery packages (331 + 104 + 67 s,
+  times 1.5).
+
+50 minutes adds about 30% over that for each package's build and discovery,
+which the log doesn't yet time separately.
 `scripts/check-viewer.sh` applies it to OpenUINative, the viewer, the chat app
 and the component gallery, and checks the other packages even if the native tests fail.
 
@@ -2819,7 +2848,7 @@ A fired watchdog names the stalled case and operation in the log, then
 spends up to ten seconds capturing in-process backtraces and attempting
 `/usr/bin/sample` before exiting with failure. The reports contain test
 names and stacks. The viewer job sets `OPENUI_SWIFT_TEST_STACKS` on its
-40-minute test step and uploads the reports as `swift-test-stacks`.
+50-minute test step and uploads the reports as `swift-test-stacks`.
 Locally the watchdog uses `swift-test-stacks` in the system temporary
 directory by default.
 
