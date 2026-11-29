@@ -25,6 +25,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import androidx.compose.ui.unit.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -131,6 +133,53 @@ class BaseComponentsTest {
         compose.onNodeWithText("TextCallout").assertDoesNotExist()
         compose.onNode(state("Info")).assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Text))
         compose.onNode(hasText("Stopped")).assert(state("Danger"))
+    }
+
+    /**
+     * An empty title or description draws no empty line: upstream shows each
+     * only when it is truthy (`title && ...`), and an empty string is not.
+     * TalkBack's text for each callout and header is its texts, none empty.
+     */
+    @Test
+    fun anEmptyTitleOrDescriptionIsLeftOutAsUpstreamLeavesItOut() {
+        val live = live("""
+            root = Stack([Callout("info", "", "Only the body"), TextCallout("success", "", "Body two"), TextCallout("danger", "Title only", ""), CardHeader("Header", "")])
+        """.trimIndent())
+        draw(live)
+        fun texts(matcher: SemanticsMatcher) = compose.onNode(matcher).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
+        assertEquals(listOf("Only the body"), texts(state("Info")))
+        assertEquals(listOf("Body two"), texts(state("Success")))
+        assertEquals(listOf("Title only"), texts(state("Danger")))
+        assertTrue(
+            "no empty text is drawn anywhere",
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
+                .flatMap { it.config[SemanticsProperties.Text] }.none { it.text.isEmpty() },
+        )
+    }
+
+    /**
+     * Upstream's tag is one line, never wider than it is given, its label
+     * cut with an ellipsis (`max-width: 100%; overflow: hidden`, a nowrap
+     * label with `text-overflow: ellipsis`, tag.css): in a narrow column a
+     * long label stays one line as tall as a short one's, inside the column,
+     * and TalkBack still has the whole label.
+     */
+    @Test
+    fun aTagIsOneLineNoWiderThanItIsGivenWithTheWholeLabelForTalkBack() {
+        val label = "label ".repeat(40).trim()
+        val live = live("root = Stack([Tag(\"$label\"), Tag(\"short\")], \"column\", \"m\", \"start\")")
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(), typography = typography) {
+                Surface { Box(Modifier.width(120.dp).testTag("narrow")) { ElementView(live) } }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        val column = compose.onNodeWithTag("narrow").getUnclippedBoundsInRoot()
+        val long = compose.onNode(hasText(label)).getUnclippedBoundsInRoot()
+        val short = compose.onNode(hasText("short")).getUnclippedBoundsInRoot()
+        assertTrue("inside the column: $long in $column", long.right <= column.right)
+        assertEquals("one line, as tall as a short tag", short.height.value, long.height.value, 0.5f)
     }
 
     @Test

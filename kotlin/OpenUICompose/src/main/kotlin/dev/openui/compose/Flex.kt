@@ -26,7 +26,11 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutIdParentData
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -105,10 +109,58 @@ internal class Stretch(val element: Element, val height: MutableIntState) {
 
 internal val LocalStretch = staticCompositionLocalOf<Stretch?> { null }
 
-/** A container's scrolling within itself, used only when it is too tall to be laid out whole ([tallestInline]). */
+/**
+ * A container's scrolling within itself, used only when it is too tall to be
+ * laid out whole ([tallestInline]); and its minimum width, kept for the rest
+ * of the measure pass it was asked in ([MeasurePass]).
+ */
 private class SelfScroll {
     var scrolled by mutableFloatStateOf(0f)
     var range by mutableFloatStateOf(0f)
+    var minPass = -1L
+    var minHeight = 0
+    var minWidth = 0
+}
+
+/**
+ * What an item of a [FlexBox] is, told to the container through the item's
+ * layout id (a parent data modifier, so no layout node is added): another
+ * container ([Container]), which handles a width narrower than its content
+ * itself (its content keeps its minimum width and spills out, as CSS's
+ * visible overflow) but is never narrower than its own padding, as a CSS
+ * `box-sizing: border-box` box is not; or a Tag ([Clips]), which upstream
+ * lets shrink and cuts (`overflow: hidden`). Anything else (text, an app's
+ * component, a wrapper, the fallback) is given at least its minimum width,
+ * as CSS gives text its longest unbreakable run.
+ */
+internal sealed interface ItemKind {
+    /** A container whose box is at least [floor] pixels wide: its padding on both sides. */
+    data class Container(val floor: Int) : ItemKind
+
+    data object Clips : ItemKind
+}
+
+/**
+ * One measure pass of this library's containers: the outermost container
+ * measuring (or asked its minimum width) starts one, and everything nested in
+ * it is the same pass. Nothing a minimum width depends on changes inside a
+ * pass, so each container works its minimum out once per pass ([SelfScroll]),
+ * and asking for it at every level of a deep tree costs each level once, not
+ * once per level above it. Compose measures on the main thread only.
+ */
+private object MeasurePass {
+    var depth = 0
+    var id = 0L
+
+    inline fun <T> run(block: () -> T): T {
+        if (depth == 0) id++
+        depth++
+        try {
+            return block()
+        } finally {
+            depth--
+        }
+    }
 }
 
 /**
@@ -154,7 +206,7 @@ internal fun FlexBox(
         scroll.scrolled = (old - delta).coerceIn(0f, scroll.range)
         old - scroll.scrolled
     }
-    var chain = modifier
+    var chain = modifier.layoutId(ItemKind.Container(2 * padPx))
     if (surface != null) chain = chain.drawSurface(surface, stretchedTo, density.density)
     if (scroll.range > 0f) {
         chain = chain
@@ -211,6 +263,17 @@ private class Child(val index: Int, val item: Int, val measurable: Measurable) {
  * say: a column or a row, a gap between items (and between wrapped lines),
  * `align-items`, `justify-content`, wrapping, and items that grow (`flex: 1`,
  * basis 0, so in a wrapping row they never push a line over).
+ *
+ * Narrower than its content, a container keeps the width it is given and its
+ * content spills out of it, drawn and not clipped, as CSS's visible overflow
+ * (react-ui sets no `overflow` on Card, Stack or the Renderer's root): an item
+ * is never given less than its minimum width, the longest run of its text
+ * with no place to break, except where upstream lets it shrink: a Card
+ * growing in a row (`flex: 1; min-width: 0`) and a container stretched across
+ * a column shrink down to their own padding and their content spills, and a
+ * Tag shrinks and cuts its label with an ellipsis. A container never reports more than its
+ * constraints, so a Compose parent places it where it says; what holds the
+ * overflow (a scroll, a clip) is the host's choice.
  */
 private class FlexPolicy(
     private val spec: FlexSpec,
@@ -221,13 +284,64 @@ private class FlexPolicy(
     private val windowHeight: Int,
     private val scroll: SelfScroll,
 ) : MultiContentMeasurePolicy {
-    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult =
+        MeasurePass.run { measureFlex(measurables, constraints) }
+
+    /**
+     * The narrowest this container lays its content out without spilling:
+     * its items' minimum widths side by side in a row that doesn't wrap, the
+     * widest otherwise, and its padding. Worked out once per [MeasurePass].
+     */
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int =
+        MeasurePass.run {
+            if (scroll.minPass == MeasurePass.id && scroll.minHeight == height) return@run scroll.minWidth
+            var widest = 0
+            var sum = 0
+            var count = 0
+            measurables.forEach { nodes ->
+                nodes.forEach { node ->
+                    val min = if (kindOf(node) == ItemKind.Clips) 0 else node.minIntrinsicWidth(Constraints.Infinity)
+                    widest = maxOf(widest, min)
+                    sum += min
+                    count++
+                }
+            }
+            val content = if (spec.row && !spec.wrap) sum + gap * (count - 1).coerceAtLeast(0) else widest
+            val result = content + 2 * pad
+            scroll.minPass = MeasurePass.id
+            scroll.minHeight = height
+            scroll.minWidth = result
+            result
+        }
+
+    private fun MeasureScope.measureFlex(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val children = ArrayList<Child>()
         measurables.forEachIndexed { item, nodes -> nodes.forEach { children.add(Child(children.size, item, it)) } }
         val boundedWidth = constraints.hasBoundedWidth
         val innerWidth = if (boundedWidth) (constraints.maxWidth - 2 * pad).coerceAtLeast(0) else Constraints.Infinity
         val innerHeight = if (constraints.hasBoundedHeight) (constraints.maxHeight - 2 * pad).coerceAtLeast(0) else Constraints.Infinity
         val stretchRows = spec.row && spec.align == "stretch"
+        // Each item's minimum width, where it is not let shrink, asked before
+        // any item is measured: an item in a row that doesn't grow (CSS's
+        // `min-width: auto`), an item a column doesn't stretch (it is as wide
+        // as its content, at least its minimum), and text or anything not a
+        // container, which can't spill out by itself.
+        val mins = IntArray(children.size)
+        if (boundedWidth) {
+            children.forEachIndexed { i, child ->
+                val kind = kindOf(child.measurable)
+                val needed = when {
+                    kind == ItemKind.Clips -> false
+                    spec.row -> !grows[child.item]
+                    kind is ItemKind.Container -> spec.align != "stretch"
+                    else -> true
+                }
+                // A container a column stretches is still as wide as its padding.
+                mins[i] = if (needed) child.measurable.minIntrinsicWidth(Constraints.Infinity) else (kind as? ItemKind.Container)?.floor ?: 0
+            }
+        }
+        // At least the item's minimum width, from [room].
+        fun atLeast(i: Int, room: Int) = if (room == Constraints.Infinity) room else maxOf(room, mins[i])
         // The height each item's row is, for the items a row stretches.
         val rowOf = IntArray(children.size)
         val lineHeights = ArrayList<Int>()
@@ -238,7 +352,8 @@ private class FlexPolicy(
             var used = 0
             children.forEachIndexed { i, child ->
                 val maxHeight = if (innerHeight == Constraints.Infinity) Constraints.Infinity else (innerHeight - used).coerceAtLeast(0)
-                child.placeable = child.measurable.measure(Constraints(if (stretch) innerWidth else 0, innerWidth, 0, maxHeight))
+                val width = atLeast(i, innerWidth)
+                child.placeable = child.measurable.measure(Constraints(if (stretch) width else 0, width, 0, maxHeight))
                 used += child.placeable.height + if (i > 0) gap else 0
             }
             contentWidth = children.maxOfOrNull { it.placeable.width } ?: 0
@@ -252,14 +367,14 @@ private class FlexPolicy(
             // Items that don't grow first, each with the room the others left.
             var remaining = if (boundedWidth) innerWidth - gap * (children.size - 1).coerceAtLeast(0) else Constraints.Infinity
             val lineWidth = if (boundedWidth) innerWidth else Constraints.Infinity
-            for (child in children) {
-                if (grows[child.item]) continue
+            children.forEachIndexed { i, child ->
+                if (grows[child.item]) return@forEachIndexed
                 val room = when {
                     spec.wrap -> lineWidth
                     remaining == Constraints.Infinity -> Constraints.Infinity
                     else -> remaining.coerceAtLeast(0)
                 }
-                child.placeable = child.measurable.measure(Constraints(0, room, 0, innerHeight))
+                child.placeable = child.measurable.measure(Constraints(0, atLeast(i, room), 0, innerHeight))
                 if (!spec.wrap && remaining != Constraints.Infinity) remaining -= child.placeable.width
             }
             // Lines: one, or as wrapping fills them; a growing item's basis is 0.
@@ -289,8 +404,12 @@ private class FlexPolicy(
                         child.placeable = if (free < 0) {
                             child.measurable.measure(Constraints(0, Constraints.Infinity, 0, innerHeight))
                         } else {
+                            // Upstream's Card: `flex: 1; min-width: 0`, so its
+                            // share may be narrower than its content, which
+                            // spills; but not than its padding (border-box).
                             val share = free / growers.size + if (k < free % growers.size) 1 else 0
-                            child.measurable.measure(Constraints(share, share, 0, innerHeight))
+                            val width = maxOf(share, (kindOf(child.measurable) as? ItemKind.Container)?.floor ?: 0)
+                            child.measurable.measure(Constraints(width, width, 0, innerHeight))
                         }
                     }
                 }
@@ -337,11 +456,13 @@ private class FlexPolicy(
         }
 
         val total = contentHeight + 2 * pad
+        // The width it is given, at most: wider content spills out of it.
         val width = constraints.constrainWidth(
             if (spec.fullWidth && boundedWidth) constraints.maxWidth else contentWidth + 2 * pad,
         )
         if (!spec.row) {
-            // Across a column, now that its width is known.
+            // Across a column, now that its width is known; an item wider
+            // than the column spills out on both sides when centred, as CSS's.
             val inner = (width - 2 * pad).coerceAtLeast(0)
             children.forEach { child ->
                 child.x = when (spec.align) {
@@ -354,11 +475,13 @@ private class FlexPolicy(
         val tooTall = !constraints.hasBoundedHeight && total > tallestInline
         val height = if (tooTall) windowHeight.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
         val range = if (tooTall) (total - height).toFloat() else 0f
-        if (range != scroll.range) {
-            scroll.range = range
-            scroll.scrolled = scroll.scrolled.coerceIn(0f, range)
-        }
         return layout(width, height) {
+            // Written while placing, not while measuring: Compose may measure
+            // a container only to ask its size, and that must change nothing.
+            if (range != scroll.range) {
+                scroll.range = range
+                scroll.scrolled = scroll.scrolled.coerceIn(0f, range)
+            }
             val offset = scroll.scrolled.toInt()
             children.forEachIndexed { i, child ->
                 // A row that stretches its items tells each how tall its line is.
@@ -371,3 +494,6 @@ private class FlexPolicy(
         }
     }
 }
+
+/** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
+private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind

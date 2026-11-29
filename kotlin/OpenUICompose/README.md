@@ -47,12 +47,15 @@ byte for byte, as the pinned fixture `conformance/real-libraries/react-ui.json`.
 | `Card(children, variant, ...)` | the same flexbox, the full width it is given, with 16 dp padding on Material 3's elevated card surface (`card`, the default: `surfaceContainerLow`, `shapes.medium`, a level-1 shadow); the filled card's (`sunk`: `surfaceContainerHighest`); no surface, 4 dp padding (`clear`). In a row a Card grows to share the free space (upstream's `flex: 1`) |
 | `CardHeader(title, subtitle)` | `titleMedium` (a heading for TalkBack) over `bodyMedium` in `onSurfaceVariant` |
 | `Callout(variant, title, description)`, `TextCallout` | a title (`titleSmall`) and description (`bodyMedium`) on the look's colours with a border, the full width it is given; with neither, an empty callout, as upstream draws it; one item for TalkBack, the look's status as its state |
-| `Tag(text, icon, size, variant)` | a pill with its label (`labelSmall`, `labelMedium`, `labelLarge`) and its `icon` element drawn before it; in a row as wide as its label; one item for TalkBack, the status as its state |
+| `Tag(text, icon, size, variant)` | a pill with its label (`labelSmall`, `labelMedium`, `labelLarge`) and its `icon` element drawn before it; in a row as wide as its label; never wider than it is given, its label on one line cut with an ellipsis, as upstream's; one item for TalkBack, the whole label, the status as its state |
 
 A Callout's variant is drawn as upstream maps it (genui-lib
 `Callout/index.tsx`): info, warning, success and neutral as named, "error"
 with the warning look, and an unknown word or none as info. A TextCallout's
 and a Tag's word is drawn as named, neutral when absent or unknown.
+
+An empty title or description (Callout, TextCallout, CardHeader's subtitle and
+title) is left out, as upstream leaves out a value that isn't truthy (`title &&`).
 
 A text that wasn't evaluated (its expression failed or was cut) is shown as
 its expression, in italics in `onSurfaceVariant`, as OpenUINative shows it.
@@ -86,6 +89,31 @@ is drawn in a view of the window's height that scrolls itself, rather than
 stopping the app. The half left over is room for what an app or a parent
 puts around it. Nothing is cut.
 
+### Narrower than its content
+
+A container keeps the width it is given, and content wider than that spills
+out of it, drawn and not clipped, as CSS's visible overflow: no react-ui
+container (Card, Stack, Callout, CardHeader) nor react-lang's Renderer root
+(a plain `div` with `position: relative`) sets `overflow`, and react-ui's
+chat message is what clips it upstream (`overflow: hidden`). An item is never
+given less than its minimum width: a text's widest run with no place to break
+(a word), and a container's content side by side in a row or the widest of
+it in a column, plus its padding. Upstream lets these shrink below their
+content, and so does this library: a Card growing in a row (`flex: 1;
+min-width: 0`), any container a column stretches (its width is the column's),
+each down to its own padding and no further (CSS's `box-sizing: border-box`),
+and a Tag, which cuts its label. So in Cards nested past a phone's width each
+Card is as narrow as its padding and the text inside keeps its word's width,
+one Card's padding further right at each level. ElementView adds no scroll and no clip:
+what holds the overflow is the host's choice (a `horizontalScroll`, a clip).
+A container reports at most its constraints, so a Compose parent places it
+where it says, and the overflow hangs to the right of it (to the left in a
+right-to-left layout).
+
+The minimum widths are asked once per measure pass: the outermost container
+measuring starts a pass, each container keeps its answer for the rest of it,
+so a deep tree costs each level once.
+
 What a person sees: past that height (about 3,500 screens of a 2,400-pixel phone), the
 tall item is as tall as the window and its content scrolls inside it. A
 swipe on it scrolls it, and once it reaches its first or last line a swipe
@@ -103,7 +131,14 @@ character is laid out and drawn when scrolled to; nothing is cut and no limit
 is added. What differs from a `Text`:
 
 - The text appears a frame or more after it is shown, once its layout is
-  ready; while a longer text is laid out the previous one stays. A font that
+  ready; while a longer text is laid out the previous one stays, and a text
+  that grows past 4,096 units while it streams keeps its short form drawn
+  until its first long layout is ready.
+- Its lines are laid out at the width it is given but never narrower than its
+  widest unbreakable run (measured on the worker for every run, by ICU's line
+  breaking, as Android breaks lines); given less, they spill out of it.
+- Its font size, line height and letter spacing are resolved as a Material
+  `Text` resolves them, in sp or em. A font that
   loads later (downloadable or resolved asynchronously) lays it out again.
 - A piece ends at a line break where it can (`\r\n` stays whole); with none
   in reach, after a space that ends a character, and with none, at a
@@ -155,6 +190,23 @@ shown, not in what a program means.
 - **Shrinking in a row.** Upstream's flex items shrink together when a row
   is too narrow; here items that don't grow are given the room left in turn,
   as a Compose `Row` gives it, so a later one can get less.
+- **Card padding.** Upstream's `card` variant has no padding (a 1 px clear
+  border), `sunk` 18 px, `clear` 18 px at the sides only; here a Card has
+  Material 3's 16 dp (4 dp for `clear`), so nested Cards run out of width
+  sooner than upstream's, and their content spills sooner.
+- **Spilled content and the next item.** A browser paints overflowing text
+  above the next item's background; Compose draws the next item over what
+  spilled into it, so a Card's or Callout's surface beside a Card that shrank
+  in a row can cover the end of its content.
+- **A text's minimum width.** A Material `Text` (4,096 units or fewer) gives
+  Compose's own minimum width, the widest of its ten longest runs between
+  break opportunities, so a shorter but wider run can be broken inside the
+  word at a narrow width. A long text measures every run.
+- **CardHeader's long word.** Upstream's header breaks a word too long for
+  its width (`overflow-wrap: break-word`); here the word keeps its width and
+  spills.
+- **A Tag's label longer than 4,096 units** wraps instead of being cut with
+  an ellipsis: one line that long would be laid out on the main thread.
 - **Tag's icon** is drawn as its element is (the app's `Icon` component, or
   the fallback box); upstream draws the icon named, and OpenUINative leaves it
   out.
