@@ -3,11 +3,17 @@ package dev.openui.compose
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -62,6 +68,31 @@ fun layoutComponents(): List<DefinedComponent> = listOf(
 /** A node whose text is exactly [text], however long, compared whole. */
 fun hasWholeText(text: String): SemanticsMatcher = SemanticsMatcher("has the whole text (${text.length} units)") { node ->
     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true
+}
+
+/**
+ * Where [this] node is laid out, in the root's coordinates, NOT clipped by
+ * any ancestor: a drawn-size assertion reads this, since the bounds
+ * semantics reports (`boundsInRoot`) are cut by every clipping ancestor (a
+ * Surface's shape, a scroll) and are empty for anything off the screen.
+ */
+fun SemanticsNode.unclippedBoundsInRoot(): Rect {
+    val coordinates = layoutInfo.coordinates
+    return coordinates.findRootCoordinates().localBoundingBoxOf(coordinates, clipBounds = false)
+}
+
+/** How many of the root's pixels in [area] are dark (ink on a light surface), from a screenshot. */
+fun ComposeContentTestRule.inkIn(area: Rect): Int {
+    val bitmap = onRoot().captureToImage().asAndroidBitmap()
+    var dark = 0
+    for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(bitmap.height)) {
+        for (x in area.left.toInt().coerceAtLeast(0) until area.right.toInt().coerceAtMost(bitmap.width)) {
+            val c = bitmap.getPixel(x, y)
+            val luminance = 0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)
+            if (luminance < 0.45 * 255) dark++
+        }
+    }
+    return dark
 }
 
 /** Makes a call on the main dispatcher, as an app makes it (ADR 0020), and waits for it on the test's thread. */

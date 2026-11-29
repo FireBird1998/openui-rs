@@ -520,9 +520,13 @@ class LongTextTest {
             val layout = layouts.last().second.first().layout
             // Width of a run on one line: the font size and the letter spacing.
             val run = "MMMMMMMMMMMMMMMMMMMM"
-            val material = measurer!!.measure(run, style, softWrap = false).size.width
+            // Compared unrounded: Material's own line, from its layout, not
+            // its size, which Compose rounds up and, with letter spacing set,
+            // pads by half a pixel before rounding (so it lay 1 to 2 px above).
+            val materialLine = measurer!!.measure(run, style, softWrap = false)
+            val material = materialLine.getLineRight(0) - materialLine.getLineLeft(0)
             val ours = android.text.Layout.getDesiredWidth(run, layout.paint)
-            assertEquals("$style: one line's width as Material's", material.toFloat(), ours, 1.5f)
+            assertEquals("$style: one line's width as Material's", material, ours, 0.01f)
             // Line height, where the style sets one: three lines as Material spaces them.
             if (style.lineHeight != TextUnit.Unspecified) {
                 val lines = measurer!!.measure("a\na\na", style)
