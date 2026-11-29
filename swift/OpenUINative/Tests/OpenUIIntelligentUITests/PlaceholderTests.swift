@@ -85,8 +85,8 @@ standalone = Row([Circle(50, 50, 5), Ellipse(50, 50, 8, 4), Rect(0, 0, 20, 10), 
         let placeholders = placeholderComponents()
         #expect(placeholders.isDisjoint(with: ["Flashcard", "Celebration", "Timer"]))
         // What still waits, outside #186: #176's choice inputs and
-        // DatePicker, and YouTube (#174's buttons are drawn on main).
+        // DatePicker (#174's buttons and #184's YouTube are drawn on main).
         #expect(placeholders == ["Select", "SegmentedControl", "Slider",
-                                 "Checkbox", "RadioGroup", "DatePicker", "YouTube"])
+                                 "Checkbox", "RadioGroup", "DatePicker"])
     }
 }
