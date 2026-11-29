@@ -339,7 +339,11 @@ root = BarChart(["day",""], ${'$'}rows)""")
         plot("Grouped bar chart, 1 category, 1 series")
         val clipped = compose.onNodeWithText(category, useUnmergedTree = true).fetchSemanticsNode()
         assertEquals("the planted clip leaves the layout as it was", whole.textLayout().size, clipped.textLayout().size)
-        assertFalse("the planted clip is caught", inkAtBothEnds(clipped))
+        // A clip is a drawing change: give the frame that draws it a few frames to land.
+        val caught = compose.framesUntil(frames = 40) { !inkAtBothEnds(clipped) }
+        val box = clipped.unclippedBoundsInRoot()
+        assertTrue("the planted clip is caught: label $box in a root ${rootWidth()} wide, ink at its right end " +
+            compose.inkIn(Rect(box.right - box.width * 0.15f, box.top, box.right, box.bottom)), caught)
     }
 
     /** The horizontal extent of the dark, non-[bar] ink in the bottom [band] dp of [plot]: Vico's painted tick labels. */
@@ -364,12 +368,17 @@ root = BarChart(["day",""], ${'$'}rows)""")
         return if (first.isNaN()) null else first..last
     }
 
-    /** How wide Vico's axis label paints [text]: its default 12 sp in the default typeface. */
-    private fun tickWidth(text: String): Float = android.text.TextPaint().apply {
-        isAntiAlias = true
-        typeface = android.graphics.Typeface.DEFAULT
-        textSize = with(compose.density) { 12.sp.toPx() }
-    }.measureText(text)
+    /** The ink width of [text] as the axis paints it (12 sp, the default typeface): its glyphs' bounds. */
+    private fun tickWidth(text: String): Float {
+        val paint = android.text.TextPaint().apply {
+            isAntiAlias = true
+            typeface = android.graphics.Typeface.DEFAULT
+            textSize = with(compose.density) { 12.sp.toPx() }
+        }
+        val bounds = android.graphics.Rect()
+        paint.getTextBounds(text, 0, text.length, bounds)
+        return bounds.width().toFloat()
+    }
 
     @Test fun vicoPaintsEachTickLabelWholeEvenWhenItIsWiderThanAColumn() {
         for (labels in listOf(listOf("MMMMMMMMMMMMMMMMMMMM"), listOf("MMMMMMMMMM", "WWWWWWWWWW"))) {
@@ -378,9 +387,11 @@ root = BarChart(["day",""], ${'$'}rows)""")
             draw("""root = BarChart([$quoted], [Series("Net",[$values])])""")
             val bounds = plot("Grouped bar chart, ${labels.size} ${if (labels.size == 1) "category" else "categories"}, 1 series")
             val ink = tickInk(bounds, light.primary) ?: error("$labels: no tick label painted")
+            // Whole labels span at least their glyphs' ink (two labels: both, with a gap
+            // between); an ellipsized or clipped one spans less. 2 px for antialiased edges.
             val needed = labels.sumOf { tickWidth(it).toDouble() }.toFloat()
-            assertTrue("$labels: tick ink spans ${ink.endInclusive - ink.start} px of the ${needed} px the labels need",
-                ink.endInclusive - ink.start >= needed * 0.9f)
+            assertTrue("$labels: tick ink spans ${ink.endInclusive - ink.start + 1} px of the $needed px their glyphs need",
+                ink.endInclusive - ink.start + 1 >= needed - 2f)
         }
     }
 

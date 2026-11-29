@@ -94,12 +94,16 @@ class ChartsTest {
 
     @Test fun donutUsesLabelsForItsDomainAndOnlyNumbersForItsAngles() {
         draw("""root = PieChart(["A","B","C","D"], [4,"9",null], "donut", "semiCircular")""")
-        plot("Semicircular donut chart, 4 slices")
+        // The summary says what is drawn: only A's 4 has an arc.
+        plot("Semicircular donut chart, 4 slices, 1 drawn")
         for (entry in listOf("A: 4", "B: 0", "C: 0", "D: 0")) {
             compose.onNodeWithText(entry).assertIsDisplayed()
         }
         clickText("A: 4")
-        plot("Semicircular donut chart, 3 slices")
+        // Nothing left to draw: the summary stands in place of a blank canvas.
+        assertTrue(compose.framesUntil {
+            compose.onAllNodes(hasText("Semicircular donut chart, 3 slices, none drawn")).fetchSemanticsNodes().isNotEmpty()
+        })
     }
 
     private fun textColor(label: String): Color {

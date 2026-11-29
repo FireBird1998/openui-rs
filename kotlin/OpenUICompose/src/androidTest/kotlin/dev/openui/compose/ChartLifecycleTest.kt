@@ -234,8 +234,6 @@ class ChartLifecycleTest {
             compose.waitUntil(timeoutMillis = 120_000) {
                 compose.onAllNodes(hasContentDescription(large)).fetchSemanticsNodes().isNotEmpty()
             }
-            val bounds = compose.onNode(hasContentDescription(large)).fetchSemanticsNode().unclippedBoundsInRoot()
-            assertTrue("the plot has ink", compose.pixelsOf(chartPrimary, bounds) > 0)
             compose.onNodeWithText("Count: 0").assertExists()
             val strip = SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
                 SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
@@ -244,6 +242,12 @@ class ChartLifecycleTest {
             compose.onNodeWithText("Day4095").performClick()
             compose.waitForIdle()
             compose.onNodeWithText("Count: 4095").assertExists()
+            // Selecting the last category scrolls the plot to its bar, the tallest; the
+            // first categories' bars are under a pixel next to it.
+            compose.waitUntil(timeoutMillis = 60_000) {
+                val bounds = compose.onNode(hasContentDescription(large)).fetchSemanticsNode().unclippedBoundsInRoot()
+                compose.pixelsOf(chartPrimary, bounds) > 0
+            }
             assertFalse(model.cleared)
         }
     }
