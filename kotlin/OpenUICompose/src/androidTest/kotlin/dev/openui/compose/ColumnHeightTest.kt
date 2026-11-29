@@ -255,4 +255,34 @@ class ColumnHeightTest {
         }
         Log.i("OpenUICompose", "ColumnHeightTest bounds by width: $bounds")
     }
+
+    /**
+     * A long text (over 4,096 units, drawn by its own layer) almost as tall
+     * as the bound a column gives it, in a Stack in a 300 dp host: laid out
+     * within 40 lines of 262,142 px, its first and its last line drawn with
+     * ink, and the text after it placed after it.
+     */
+    @Test
+    fun aLongTextAtTheBoundsHeightDrawsItsFirstAndLastLines() {
+        draw("root = TextContent(\"probe\")", ElementDrawing())
+        val window = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels
+        val bound = tallestBound(window)
+        val count = bound / lineHeight - 20
+        val text = (0 until count).joinToString("\\n") { when (it) { 0 -> "first"; count - 1 -> "last"; else -> "x" } }
+        val whole = text.replace("\\n", "\n")
+        check(whole.length > 4_096) { "a long text" }
+        draw("root = Stack([TextContent(\"$text\"), TextContent(\"after\")])", ElementDrawing())
+        assertTrue("laid out", compose.framesUntil { compose.onAllNodes(hasWholeText(whole), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() })
+        compose.waitForIdle()
+        val rect = { compose.onAllNodes(hasWholeText(whole), useUnmergedTree = true).fetchSemanticsNodes().single().unclippedBoundsInRoot() }
+        val laid = rect()
+        val after = compose.drawnText("after")
+        val firstInk = inkOf { rect().let { androidx.compose.ui.geometry.Rect(it.left, it.top, it.right, it.top + lineHeight) } }
+        val lastInk = inkOf { rect().let { androidx.compose.ui.geometry.Rect(it.left, it.bottom - 2 * lineHeight, it.right, it.bottom) } }
+        Log.i("OpenUICompose", "ColumnHeightTest long text at the bound: $count lines, bound $bound, laid $laid, after ${after.rect}, first ink $firstInk, last ink $lastInk")
+        assertTrue("within the bound and within 40 lines of it: $laid", laid.height <= bound && laid.height >= bound - 40 * lineHeight)
+        assertTrue("its first line is drawn", firstInk > 0)
+        assertTrue("its last line is drawn", lastInk > 0)
+        assertTrue("after is after it", after.rect.top >= laid.bottom)
+    }
 }

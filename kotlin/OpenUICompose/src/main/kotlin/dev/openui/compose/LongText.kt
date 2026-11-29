@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -436,8 +437,11 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             // as the clip: `Layout.draw` draws only the lines that clip
             // reaches, and an ancestor's layer that doesn't clip (an app's
             // `Modifier.offset`) can hold this text outside its own bounds,
-            // where Android draws it but every line would be skipped.
-            .graphicsLayer()
+            // where Android draws it but every line would be skipped. A
+            // display list only: `ModulateAlpha` never renders the layer
+            // offscreen, so no buffer the size of the text (up to 262,142 px
+            // tall in a column) is allocated, whatever its height.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.ModulateAlpha }
             .drawBehind {
                 val layout = prepared ?: return@drawBehind
                 val view = inView
