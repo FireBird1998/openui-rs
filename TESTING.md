@@ -2687,7 +2687,12 @@ invocation's share of the skips) must skip, naming that. Where the window
 server keeps a probe window occluded, YouTube's fullscreen test must cancel
 itself, naming whether it measured its window occluded or its page hidden;
 WebKit gives a hidden page no transient activation, which fullscreen needs.
-On GitHub Actions no
+On GitHub Actions the probe runs too, and its line in the job log is the
+evidence, but only its occlusion fact is used: when it says "occluded", the
+gate requires exactly that test to cancel with exactly "the test window is
+occluded, so WebKit gives its page no transient activation"
+(`GITHUB_OCCLUSION_ALLOWANCE`); when it says the window shows, the test must
+run and pass. Apart from that one allowance, on GitHub Actions no
 test may skip, and elsewhere no other test may. The probe also prints whether
 the session's screen is locked, for the log only.
 For OpenUINative the gate runs one `swift test` per test target, each filtered
@@ -4142,12 +4147,16 @@ Swift test gate's frame tests.
   fullscreen on a click, closes the window, and checks the player is
   released and no fullscreen window is left. Where the test window stays
   occluded, or WebKit reports its page hidden, it cancels itself naming
-  which, and the gate requires that only where its own probe window stays
-  occluded. Any other refusal of fullscreen fails it.
+  which, and records the reason as a known issue first, so the gate can read
+  it. The gate requires that only where its own probe window stays occluded;
+  on GitHub only the occluded-window reason is accepted. Any other refusal of
+  fullscreen fails it.
 
-Manual check on the real YouTube player (no automated test loads it): play a
-video, enter fullscreen from the player's fullscreen button, close the window,
-and confirm the audio stops.
+Manual check on the real YouTube player: play a video, enter fullscreen from
+the player's fullscreen button, close the window, and confirm the audio
+stops. No automated run proves this step: no test loads the real YouTube,
+and where the test window is occluded (GitHub's macOS runner, and this
+project's main Mac) the fullscreen test cancels instead of running.
 
 ### Theme and value rules (#159)
 

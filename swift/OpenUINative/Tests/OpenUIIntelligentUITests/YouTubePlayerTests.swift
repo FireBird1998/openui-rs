@@ -560,11 +560,12 @@ extension CollectionDrawingTests {
         // only to a page it sees as visible. Where this host keeps the window
         // occluded, or WebKit reports the page hidden, the test cancels itself
         // naming which; the gate requires that cancel exactly when its probe
-        // window stays occluded (OCCLUSION_TESTS in scripts/check-swift-tests.py).
+        // window stays occluded (OCCLUSION_TESTS, and on GitHub
+        // GITHUB_OCCLUSION_ALLOWANCE, in scripts/check-swift-tests.py).
         // Any other refusal to enter fullscreen still fails below.
-        if !unoccluded { try Test.cancel(WindowOcclusion.occludedReason) }
+        if !unoccluded { try WindowOcclusion.cancel(WindowOcclusion.occludedReason) }
         if await evaluateString("document.visibilityState", in: try #require(player)) == "hidden" {
-            try Test.cancel(WindowOcclusion.hiddenPageReason)
+            try WindowOcclusion.cancel(WindowOcclusion.hiddenPageReason)
         }
         try await clickPage(at: CGPoint(x: 50, y: 60), in: try #require(player), mounted: mounted)
         try await requireText("fullscreen on", in: try #require(player), mounted: mounted)
@@ -732,6 +733,14 @@ extension CollectionDrawingTests {
     enum WindowOcclusion {
         static let occludedReason: Comment = "the test window is occluded, so WebKit gives its page no transient activation"
         static let hiddenPageReason: Comment = "WebKit reports the page hidden, so it gives it no transient activation"
+
+        /// Names the reason in a known issue first, as RequiresDisplayFrames
+        /// does for a cancelled case, so the gate reads it from the event
+        /// stream even where a testEnded message carries no reason.
+        static func cancel(_ reason: Comment) throws -> Never {
+            withKnownIssue(reason) { Issue.record(reason) }
+            try Test.cancel(reason)
+        }
     }
 
     private func evaluateString(_ script: String, in web: WKWebView) async -> String? {
