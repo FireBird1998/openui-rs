@@ -13,6 +13,14 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("check-swift-tests.py")
 CHAT_PACKAGE = SCRIPT.resolve().parents[1] / "tools/chat"
+GALLERY_PACKAGE = SCRIPT.resolve().parents[1] / "tools/gallery"
+# The component gallery's window tests, as the gate lists them.
+GALLERY_FRAME_TESTS = (
+    "theGalleryWindowShowsAChartAPictureBothModesAStreamAndTheProgram()",
+    "theGalleryWindowStillDrawsAfterHidingClosingAndReopening()",
+)
+GALLERY_MINIMISE_TESTS = ("theGalleryWindowStillDrawsAfterMinimising()",)
+GALLERY_TESTS = GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS + ("ordinary()",)
 TOKEN_WARNING = "synthetic MCP credentials reached test output"
 REDACTION = "[redacted MCP test token]"
 ONE = "Example.Parent/Child/one()"
@@ -276,6 +284,61 @@ sys.exit(gate([root]))
             # would end at least 8.7 s after it (2.7 s soft alarm + 6 s sleep).
             self.assertLess(ended - float((root / "gate-started").read_text()), 4.5)
 
+    def gallery_run(self, skips, reasons=None, names=GALLERY_TESTS, **options):
+        """A gallery run in which skips skip, naming reasons (default: no display)."""
+        reasons = reasons or {}
+        tests = [f"GalleryKitTests.Suite{i}/{name}" for i, name in enumerate(names)]
+        ids = dict(zip(names, tests))
+        records = finished(*(test for name, test in zip(names, tests) if name not in skips))
+        for name in skips:
+            reason = reasons.get(name, "No macOS display is available")
+            records.append(event("testSkipped", ids[name], f'Test {name} skipped: "{reason}"'))
+        return self.run_gate(records + [summary(len(tests))], inventory="\n".join(tests),
+                             package=GALLERY_PACKAGE, **options)
+
+    def test_gallery_window_tests_must_be_declared(self):
+        for missing in GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS:
+            with self.subTest(missing=missing):
+                names = tuple(name for name in GALLERY_TESTS if name != missing)
+                result = self.gallery_run((), names=names)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"expected {missing} exactly once", result.stderr)
+
+    def test_gallery_headless_requires_its_frame_tests_to_skip(self):
+        refused = {name: self.REFUSED for name in GALLERY_MINIMISE_TESTS}
+        headless = GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS
+        result = self.gallery_run(headless, reasons=refused, screen="absent", minimises=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("macOS display absent", result.stdout)
+        for skips in [(), GALLERY_FRAME_TESTS[:1] + GALLERY_MINIMISE_TESTS, headless + ("ordinary()",)]:
+            with self.subTest(skips=skips):
+                result = self.gallery_run(skips, reasons=refused, screen="absent", minimises=False)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_gallery_with_a_display_requires_zero_skips(self):
+        for options in [{"screen": "present"}, {"screen": "absent", "github": True}]:
+            with self.subTest(options=options):
+                self.assertEqual(self.gallery_run((), **options).returncode, 0)
+                for skips in [GALLERY_FRAME_TESTS[:1], GALLERY_MINIMISE_TESTS]:
+                    self.assertNotEqual(self.gallery_run(skips, **options).returncode, 0)
+
+    def test_gallery_refused_minimise_requires_only_its_minimise_test_to_skip(self):
+        refused = {name: self.REFUSED for name in GALLERY_MINIMISE_TESTS}
+        result = self.gallery_run(GALLERY_MINIMISE_TESTS, reasons=refused, minimises=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.gallery_run((), reasons=refused, minimises=False)
+        self.assertNotEqual(result.returncode, 0)
+        wrong = {name: "No macOS display is available" for name in GALLERY_MINIMISE_TESTS}
+        result = self.gallery_run(GALLERY_MINIMISE_TESTS, reasons=wrong, minimises=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f'{GALLERY_MINIMISE_TESTS[0]} must skip with reason "{self.REFUSED}"', result.stderr)
+
+    def test_gallery_frame_tests_may_skip_when_the_display_sleeps(self):
+        asleep = {name: self.ASLEEP for name in GALLERY_FRAME_TESTS}
+        result = self.gallery_run(GALLERY_FRAME_TESTS, reasons=asleep, screen="asleep")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.gallery_run((), reasons=asleep, screen="asleep").returncode, 0)
+
     def run_viewer_gate(self, incomplete, link_status=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -291,10 +354,13 @@ sys.exit(gate([root]))
             binding.chmod(0o755)
             swift = root / "swift"
             packages = {}
-            for package in ("swift/OpenUINative", "tools/viewer", "tools/chat"):
+            for package in ("swift/OpenUINative", "tools/viewer", "tools/chat", "tools/gallery"):
                 if package == "swift/OpenUINative":
                     tests = [f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS] + [STALL]
                     summaries = target_summaries(tests)
+                elif package == "tools/gallery":
+                    tests = [f"GalleryKitTests.Suite/{name}" for name in GALLERY_TESTS]
+                    summaries = [summary(len(tests))]
                 else:
                     tests = [f"Example.Suite/{name}" for name in ("one()", "two()")]
                     summaries = [summary(len(tests))]
@@ -336,12 +402,19 @@ sys.exit(gate([root]))
         self.assertIn("INCOMPLETE", result.stderr)
         self.assertIn("tools/chat declares 2 tests", result.stdout)
 
+    def test_viewer_gate_rejects_incomplete_gallery_tests(self):
+        result = self.run_viewer_gate("tools/gallery")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("INCOMPLETE", result.stderr)
+        self.assertIn(f"tools/gallery declares {len(GALLERY_TESTS)} tests", result.stdout)
+
     def test_viewer_gate_passes_only_when_every_package_finishes(self):
         result = self.run_viewer_gate("no-package")
         self.assertEqual(result.returncode, 0, result.stderr)
         native_count = len(self.NATIVE_TESTS) + 1  # and the stall test
         self.assertIn(f"complete {native_count}/{native_count}", result.stdout)
         self.assertEqual(result.stdout.count("complete 2/2"), 2)
+        self.assertIn(f"complete {len(GALLERY_TESTS)}/{len(GALLERY_TESTS)}", result.stdout)
 
     def test_viewer_gate_rejects_failed_chat_linkage(self):
         result = self.run_viewer_gate("no-package", link_status=1)

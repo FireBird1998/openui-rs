@@ -244,6 +244,10 @@ _Avoid_: playground, inspector, demo app, Mac app
 The sandboxed Mac app in `tools/chat/` that sends a thread to the Thesys Gateway with the person's own key, kept in the Keychain, and draws each answer natively as it streams: a real product built on OpenUINative's public interface, to prove the Swift binding is complete.
 _Avoid_: demo, Mac app (the Viewer is a Mac app too)
 
+**Component gallery**:
+The Mac app in `tools/gallery/` that shows each component the Intelligent UI library draws, from one or more example programs each, drawn through the library's public interface as a host app draws it: where a person checks those components by hand.
+_Avoid_: the Viewer's gallery (the Viewer's File > Open Component Gallery is one program of the bench library), demo app
+
 **OpenUICompose**:
 The Android library in `kotlin/OpenUICompose` that draws programs with Jetpack Compose, for any Android app: the counterpart of OpenUINative and of upstream's `react-lang`. Its base components are Material 3 and follow the app's theme; what a program means comes from the shared core, through the Kotlin binding it holds, which is hidden from Kotlin callers but still reachable from Java (ADR 0019, open question #268).
 _Avoid_: the Kotlin binding (the binding is one part of it), the Android renderer, Compose kit
