@@ -11,6 +11,8 @@ swift/SwiftTestSupport/.swiftpm/
 tools/viewer/.build/
 tools/chat/.build/
 tools/chat/.swiftpm/
+tools/gallery/.build/
+tools/gallery/.swiftpm/
 # Xcode's package state, except the shared scheme that builds the binding first.
 tools/viewer/.swiftpm/*
 !tools/viewer/.swiftpm/xcode/

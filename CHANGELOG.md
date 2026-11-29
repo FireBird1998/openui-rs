@@ -16,6 +16,16 @@
   Reduce Motion or while the answer streams. It takes no space in a Row or
   Col. A Timer counts its bound seconds down once a second with Start,
   Pause, Resume and Reset, and stops at 0.
+- A component gallery for the Swift Intelligent UI library (#292):
+  `scripts/gallery.sh` builds and opens a Mac app, in `tools/gallery/`, that
+  lists example programs for each component the library draws and draws the
+  selected one through the library's public interface, with a light and dark
+  switch and a stream replay. Its pictures come from its own server on
+  127.0.0.1. Its headless tests fail when a drawn component has no example
+  or an example draws the fallback box or the placeholder, and
+  `scripts/check-viewer.sh` builds it with warnings as errors and runs them.
+  TESTING.md's manual checks for these components now use it.
+
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

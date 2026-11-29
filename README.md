@@ -256,6 +256,14 @@ A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you typ
 scripts/chat.sh run        # build the binding and the app, sign it for this Mac, then open it
 ```
 
+## The component gallery
+
+A Mac app in `tools/gallery/` that shows each component the Intelligent UI library draws, so a person can see and use it by hand. Its sidebar lists example programs by component, kept as files in `tools/gallery/Sources/GalleryKit/Examples/<Component>-<n>.oui`; the selected one is drawn through the library's public interface as a host app would draw it. The toolbar switches between the system's appearance, light and dark, and replays the example as a stream. Pictures and the page a link opens come from the gallery's own server on 127.0.0.1, so nothing reaches the network unless an example says it does and you agree. Its tests fail when a component the library draws has no example, or when an example draws the fallback box or the placeholder. It needs macOS 27 and Xcode.
+
+```bash
+scripts/gallery.sh         # build the binding and the app, then open it
+```
+
 ## In the browser
 
 `examples/next-compare/` is a Next.js page that streams one program into two copies of upstream's React renderer and react-ui library: one parses with upstream's lang-core, the other with this core compiled to WebAssembly (`crates/openui-wasm`). Only the parser differs. Under each pane it shows parser time, React commit time and long tasks. `npm run compare` there checks without a browser that both give the same result at every update. See [its README](examples/next-compare/README.md).
@@ -274,6 +282,7 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 | `swift/OpenUINative/` | the Swift package: binding, parse result, live programs and native drawing; `scripts/swift-binding.sh` generates its `Frameworks/` and `Sources/OpenUIFFI/` |
 | `tools/viewer/` | the viewer, a development tool built on that package |
 | `tools/chat/` | the chat app, a sandboxed Mac app on that package that talks to the Thesys Gateway |
+| `tools/gallery/` | the component gallery, a Mac app showing each component the Intelligent UI library draws |
 | `conformance/` | the corpus (`manifest.json` and friends list every case), the goldens, quirks, and the hand-written and generated edit and prompt cases |
 | `reference/` | the vendored reference (`lang-core/`, untouched) and the Bun scripts that run it: goldens, fuzz server, benchmarks, corpus import |
 | `crates/openui-wasm/` | the WebAssembly binding (`scripts/wasm.sh` builds it into `target/wasm-pkg/`) |

@@ -24,6 +24,7 @@ import time
 
 NATIVE_PACKAGE = Path(__file__).resolve().parents[1] / "swift/OpenUINative"
 CHAT_PACKAGE = Path(__file__).resolve().parents[1] / "tools/chat"
+GALLERY_PACKAGE = Path(__file__).resolve().parents[1] / "tools/gallery"
 # MCPFixture mints these synthetic access and refresh tokens. Check both
 # child streams before relaying them, including output from successful tests.
 MCP_TEST_TOKEN = re.compile(rb"synthetic-(?:access|refresh)-[0-9]+")
@@ -39,13 +40,22 @@ ASLEEP_SKIP_REASON = "display asleep, no frames"
 # window then skip, naming that (WindowMinimise in
 # OpenUIIntelligentUITests/CollectionWindow.swift). GitHub's runner minimises.
 MINIMISE_SKIP_REASON = "AppKit refused to minimise a window in this process (unbundled test host)"
-MINIMISE_TESTS = ("aPhotoLoadedWhileItsWindowIsMinimisedDrawsWhenItShows()",)
+NATIVE_MINIMISE_TESTS = ("aPhotoLoadedWhileItsWindowIsMinimisedDrawsWhenItShows()",)
+# The component gallery's window tests (tools/gallery/Tests/GalleryKitTests/
+# WindowTests.swift): the real gallery window on the display, captured from
+# its own content view. Same traits and skip reasons as the library's.
+GALLERY_FRAME_TESTS = (
+    "theGalleryWindowShowsAChartAPictureBothModesAStreamAndTheProgram()",
+    "theGalleryWindowStillDrawsAfterHidingClosingAndReopening()",
+)
+GALLERY_MINIMISE_TESTS = ("theGalleryWindowStillDrawsAfterMinimising()",)
+MINIMISE_TESTS = NATIVE_MINIMISE_TESTS + GALLERY_MINIMISE_TESTS
 MENU_TESTS = (
     "pickingFromItsMenuWritesItsBinding()", "pickingInAFormWritesItsField()",
     "aSelectsRulesAreChecked()", "selectingTheAlreadySelectedValueDoesNotApplyItsTransform()",
     "everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()",
 )
-FRAME_TESTS = (
+NATIVE_FRAME_TESTS = (
     "markdownTableSelectedTextCanBeCopied()",
     "codeCopyWritesToTheSystemPasteboard()",
     "codeHorizontalSwipeScrollsOnlyTheBody()",
@@ -88,6 +98,7 @@ FRAME_TESTS = (
     "timerDrawsItsLabelTimeAndButtonsAndCountsDownWhenStarted()",
     "timerStartIsDisabledAtZeroAndWhileStreaming()",
 )
+FRAME_TESTS = NATIVE_FRAME_TESTS + GALLERY_FRAME_TESTS
 DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
 # The reduced halves of the Carousel motion tests. They pin Reduce Motion on
 # through the library's internal seam and need no frames, so they run on every
@@ -97,6 +108,14 @@ REDUCED_MOTION_TESTS = (
     "reducedMotionArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
     "reducedMotionArrowClicksMoveOneItemFromWhereTheClipRests()",
 )
+# Each package with display tests: (its display tests, the frame tests among
+# them, its minimise tests, its tests that must run everywhere). Each must be
+# declared exactly once in that package's inventory.
+PACKAGE_DISPLAY_TESTS = {
+    NATIVE_PACKAGE: (MENU_TESTS + NATIVE_FRAME_TESTS, NATIVE_FRAME_TESTS, NATIVE_MINIMISE_TESTS,
+                     REDUCED_MOTION_TESTS),
+    GALLERY_PACKAGE: (GALLERY_FRAME_TESTS, GALLERY_FRAME_TESTS, GALLERY_MINIMISE_TESTS, ()),
+}
 # Prints three words. The first matches DisplayFrames in
 # OpenUIIntelligentUITests/CollectionWindow.swift: a screen whose main display
 # is asleep, or whose display link gives no tick in 150 ms, has no frames. The
@@ -350,20 +369,22 @@ def display_facts(when=""):
 
 def expected_skips(package, tests):
     """Map each test that must skip to its skip reason; also return the display probed (None if not probed)."""
-    if Path(package).resolve() != NATIVE_PACKAGE:
+    lists = PACKAGE_DISPLAY_TESTS.get(Path(package).resolve())
+    if lists is None:
         return {}, None
+    display, frame, minimise_tests, always = lists
     names = runner_names(tests)
-    for name in DISPLAY_TESTS + REDUCED_MOTION_TESTS + MINIMISE_TESTS:
+    for name in display + always + minimise_tests:
         if names[name] != 1:
             raise IncompleteRun(f"expected {name} exactly once in the test inventory, found {names[name]}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return {}, None
     screen, _, minimise = display_facts()
-    skips = {name: MINIMISE_SKIP_REASON for name in MINIMISE_TESTS} if minimise == "refuses" else {}
+    skips = {name: MINIMISE_SKIP_REASON for name in minimise_tests} if minimise == "refuses" else {}
     if screen == "absent":
-        skips.update({name: DISPLAY_SKIP_REASON for name in DISPLAY_TESTS})
+        skips.update({name: DISPLAY_SKIP_REASON for name in display})
     if screen == "asleep":
-        skips.update({name: ASLEEP_SKIP_REASON for name in FRAME_TESTS})
+        skips.update({name: ASLEEP_SKIP_REASON for name in frame})
     return skips, screen
 
 

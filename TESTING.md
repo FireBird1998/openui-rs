@@ -13,7 +13,7 @@ scripts/check.sh
 The check runs formatting, the Python worker-supervisor tests, clippy, the docs and every Rust test, including the doc examples and this repository's README example. It then builds both WebAssembly packages and loads them through their guard (`scripts/wasm.sh`). Bun runs the package tests and `reference/tool-provider.test.ts`, which compares the pinned upstream observations. Last, the check builds the workspace on Rust 1.88.0, the oldest version the crates claim. The WebAssembly step needs the `wasm32-unknown-unknown` target, the wasm-bindgen CLI at the version `Cargo.lock` names (`scripts/wasm-bindgen-version.sh` prints it) and Bun; the old-Rust build needs that toolchain. Each is skipped, with one line saying what is missing, when its tools aren't installed; the check never installs one. With `OPENUI_REQUIRE_WASM=1`, as CI sets it, a missing WebAssembly tool fails the check instead. It takes a few minutes.
 
 ```bash
-scripts/check-viewer.sh                                   # OpenUINative's, the viewer's and the chat app's Swift tests (needs Xcode)
+scripts/check-viewer.sh                                   # OpenUINative's, the viewer's, the chat app's and the gallery's Swift tests (needs Xcode)
 cargo test -p openui-lang --test conformance              # one test file
 cargo test -p openui-lang --test conformance streaming_   # tests whose names match
 ```
@@ -314,6 +314,7 @@ a stream staying cut until `set`. Finished-tree walks remain uncapped.
 | OpenUINative's Swift tests | The package through its public interface: drawing with an app's own components, an evaluated element drawn at its own path, and live programs drawn in an off-screen window, clicked and typed in the way AppKit delivers a person's (state redraws in the mounted view, host events, bound inputs and their transforms, form fields written with no component type, an app's component given evaluated props, markers and plans; a click or write whose element or marker has changed, or comes from another program, doing nothing, while two clicks or keystrokes before a redraw on something unchanged both act; a button in a renamed form and a field drawn for another name refusing; forged plans running nothing, only the exact marker shape being a marker; mutations resumed, refused steps; events delivered when the redraw after an action fails, with the session disposed underneath; upstream's form validation, rule by rule; buttons ignored and inputs disabled while a response streams; table action cells and elements in cells; a select picked from the menu its pop-up opens); the typed prompt calls against every recorded prompt case their options can say, in full and cloud mode; each refusal the binding can produce, and each of the package's own, reaching Swift as an `OpenUIError` of its own kind; the generated binding directly | Package bugs (`scripts/check-viewer.sh`) |
 | the viewer's Swift tests | Decoding (lossless for every corpus parse result and evaluated tree, and for odd objects), playback with every step evaluated or, without a runtime session, its parse result, the store panel (its draft text when the value changes underneath), the inspector's tree being the drawn one under `@Each` and a ternary, the program streaming until the shown step has every chunk, host events kept to the newest with their continuations let go, the step cache counting more than JSON, goldens through the viewer, native drawing of every corpus case evaluated, live streaming against a stub server, recordings, edit mode | Viewer bugs (`scripts/check-viewer.sh`) |
 | the chat app's Swift tests | The Gateway client against recorded exchanges (a streamed answer split mid-line, an HTTP error, an error mid-stream, a lost connection, upstream's other error shapes), checking the exact request sent: endpoint, bearer key and body; no key means nothing is sent, and a shown message never holds the key; an overlong line and an error body past its limit are refused or cut, and an answer is read only as fast as the app takes it, with the request cancelled once it is let go. An endless answer ends when the session's response reader refuses it at the core's program-size limit: the app keeps only the text the session accepted, shows the session's refusal under the answer, and cancels the request. One thread end to end through that client: the answer drawn natively as it streams, the whole thread sent again with each answer's raw text, stop ending the request and keeping the partial answer drawn, an error shown in the callout with the person's message kept. The system message is the template's cloud config block, the bundled react-ui files are the corpus's, and Settings saves and removes the key through a store in memory. The recordings are shaped in OpenAI's format until a real run supplies real ones; no test touches the Keychain or the network | Chat app bugs (`scripts/check-viewer.sh`) |
+| the gallery's Swift tests | The component gallery (`tools/gallery`) against the Intelligent UI library through its public interface, all headless: every component the library draws natively (read from a bare element of each of `IntelligentUI.components` drawn off-screen, the placeholder told apart by the drawn view's type) has an example in `tools/gallery/Sources/GalleryKit/Examples/`; every example parses with no error, has its component in its tree, and draws off-screen in light and dark without the fallback box or the placeholder and without touching the clipboard; every example replays as a stream; no example names an address other than the gallery's own server unless it says it reaches the network; the server's listening socket is bound to 127.0.0.1 alone (read from the kernel through libproc); the window's model shows the first example and replays it. With a display, the real `GalleryView` in an `NSWindow`, captured from its own content view (`cacheDisplay`, never the screen): a bar chart drawn in several colours, the loopback picture once loaded, the canvas light then dark through the switch, a stream replay showing less part way than at the end, the Program view's text; then hidden and shown, minimised and restored (skipped where AppKit refuses to minimise, as for the library's test) and closed and reopened, still drawing, with the closed window's server no longer answering. These are listed in the gate's `FRAME_TESTS` and `MINIMISE_TESTS` | Gallery bugs, and a newly drawn component with no example (`scripts/check-viewer.sh`) |
 | the WebAssembly packages | `scripts/wasm.sh` builds the web and Node packages and loads each through the package guard ([ADR 0007](docs/adr/0007-share-session-policy-between-native-and-wasm.md)); `bun --no-install test crates/openui-wasm/js` drives the built package. Skipped, with a note, without the wasm tools or Bun. | A generated member the guard doesn't cover (the package then fails to load), a declaration that drifts from the API, a JavaScript driver bug |
 | compile time | The streaming parser, parse results and libraries can be shared between threads (`src/lib.rs`) | A change that stops embedders parsing off the UI thread |
 
@@ -1529,13 +1530,28 @@ Some things no automated run here can see. These are pending:
 - **Chart hover and colour (from #250, #179 and #180).** Chart hover is
   tested through its hover handler only: GitHub's runner can't make a test
   process the active app, so a real pointer never reaches it. In the
-  Viewer, hover each of pie, donut, bar, line, area and scatter with a
-  real pointer and confirm the tooltip, the pop-out or highlight, and the
-  dimming. Then spot-check one theme colour and one hex colour against
-  their declared values with Digital Color Meter set to sRGB. This is a
-  spot check: since 56d244e the display tests read pixels in their real
-  colour space and compare with the declared sRGB colour
-  (`PixelColourSpaceTests`). Also click once into an Input in a background
+  gallery (`scripts/gallery.sh`, which builds the app and opens it):
+  1. Under **Chart** in the sidebar, pick each example in turn: grouped
+     and stacked bar, line, stacked area, scatter, pie, donut, radar and
+     radial.
+  2. Hover each chart with a real pointer and confirm the tooltip, the
+     pop-out or highlight, and the dimming of the rest.
+  3. Switch the toolbar's appearance control to **Light**, then **Dark**,
+     and hover again in each.
+  4. Press **Replay as Stream** on one chart and confirm it draws as it
+     arrives and ends as the whole chart.
+  5. With Digital Color Meter set to sRGB, spot-check one theme colour
+     (a Badge colour under **Badge**) and one hex colour (the `#1d3557`
+     box under **Box**) against their declared values. This is a spot
+     check: since 56d244e the display tests read pixels in their real
+     colour space and compare with the declared sRGB colour
+     (`PixelColourSpaceTests`).
+
+  Every other component the library draws has examples under its own
+  name in the sidebar, to check the same way. The examples load only
+  from the gallery's own server on 127.0.0.1, and nothing writes to the
+  clipboard unless you press Copy (under **Code**) or copy a selection
+  yourself. Also click once into an Input in a background
   Chat window and confirm the cursor appears on that first click (#175).
   The maintainer does this check.
 - **Wide-gamut displays.** The display tests must pass on a wide-gamut
@@ -1550,6 +1566,7 @@ Some things no automated run here can see. These are pending:
 | Variable | Effect |
 |---|---|
 | `OPENUI_CONFORMANCE_DIR=<path>` | Read the corpus and goldens from that folder instead of the repository's `conformance/`, for a copy or a phone. The `report` test also reads `CONFORMANCE.md` and `reference/UPSTREAM` from the source tree. |
+| `OPENUI_GALLERY_SHOTS=<folder>` | The gallery's window tests also write each window capture there as a PNG. Nothing sets it in CI. |
 | `OPENUI_NO_LIVE_DIFFS=1` | A failure shows the core's side and the command to see the reference's, and never starts Bun. Use it for mutation testing, where every caught mutant would start Bun, and on phones. |
 | `OPENUI_REQUIRE_WASM=1` | `scripts/check.sh` fails, instead of skipping with a note, when it can't build and test the WebAssembly packages (wasm-bindgen at the locked version, the `wasm32-unknown-unknown` target or Bun missing). CI sets it. |
 | `UPDATE_PENDING=1` | Rewrite each test's list in `conformance/pending/` to the cases failing now. Run the whole suite with it (`cargo test -p openui-lang --no-fail-fast`) to rewrite them all. |
@@ -2689,8 +2706,8 @@ parallelism options from its callers; only it filters, internally. The whole
 package shares one 10-minute budget: discovery and all three invocations together.
 If it runs out, the gate names the invocation that was running and how long
 it had run.
-`scripts/check-viewer.sh` applies it to OpenUINative, the viewer and the chat app,
-and checks the other packages even if the native tests fail.
+`scripts/check-viewer.sh` applies it to OpenUINative, the viewer, the chat app
+and the component gallery, and checks the other packages even if the native tests fail.
 
 `OpenUIIntelligentUITests` runs serially because its suites share one main
 actor. In parallel, most of a test's reported time was queueing behind other
@@ -2700,8 +2717,8 @@ and 46073658039) the parallel run took 111.8 s, with test times up to
 11.2 s. Parallel saved only about 15%, and its queueing was charged to
 innocent tests and tripped the 60 s watchdog. The target's serial budget is
 about 2 minutes today, and about 3.5 minutes once the pending Image ticket's
-tests land. `OpenUINativeTests`, the viewer and the chat app still run in
-parallel.
+tests land. `OpenUINativeTests`, the viewer, the chat app and the gallery still
+run in parallel.
 `python3 scripts/test-check-swift-tests.py` exercises the guard through its
 CLI with incomplete, failing and passing runners.
 
