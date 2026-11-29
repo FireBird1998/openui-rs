@@ -8,7 +8,14 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import android.os.ParcelFileDescriptor
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.serialization.json.JsonObject
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -152,6 +159,92 @@ class ChartLifecycleTest {
             onMain { model.live.show(source) }
             assertEquals(first, drawnPlot())
             checkData()
+        }
+    }
+
+    /** Runs a shell command as the test's instrumentation, to its end. */
+    private fun shell(command: String) {
+        val out = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+    }
+
+    private fun awake() {
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+    }
+
+    @Test fun theDisplaySleepingAndWakingDrawsTheSameChart() {
+        ActivityScenario.launch(ChartActivity::class.java).use { scenario ->
+            val model = scenario.read { it.model }
+            onMain { model.live.show(source) }
+            val before = drawnPlot()
+            try {
+                shell("input keyevent KEYCODE_SLEEP")
+                compose.waitUntil(timeoutMillis = 60_000) { scenario.state != Lifecycle.State.RESUMED }
+                // Asleep, the program's state still changes; the chart shows it on waking.
+                onMain { model.live.show(source) }
+            } finally {
+                awake()
+            }
+            compose.waitUntil(timeoutMillis = 60_000) { scenario.state == Lifecycle.State.RESUMED }
+            compose.waitForIdle()
+            assertEquals(before, drawnPlot())
+            checkData()
+            assertFalse(model.cleared)
+        }
+    }
+
+    @Test fun lockingAndUnlockingDrawsTheSameChartWithWhatTheViewerChose() {
+        ActivityScenario.launch(ChartActivity::class.java).use { scenario ->
+            val model = scenario.read { it.model }
+            onMain { model.live.show(source) }
+            val before = drawnPlot()
+            compose.onNodeWithText("Wed").performClick()
+            compose.waitForIdle()
+            try {
+                // Off, then on under the keyguard, then the keyguard dismissed: the
+                // activity was stopped, not recreated, so the choice of Wed stays.
+                shell("input keyevent KEYCODE_SLEEP")
+                compose.waitUntil(timeoutMillis = 60_000) { scenario.state != Lifecycle.State.RESUMED }
+                shell("input keyevent KEYCODE_WAKEUP")
+            } finally {
+                awake()
+            }
+            compose.waitUntil(timeoutMillis = 60_000) { scenario.state == Lifecycle.State.RESUMED }
+            compose.waitForIdle()
+            compose.onNodeWithText("Net: 6").assertExists()
+            compose.onNodeWithText("Tax: 2").assertExists()
+            assertEquals(before, drawnPlot())
+            checkData()
+        }
+    }
+
+    @Test fun aLifecycleChangeWhileTheChartIsPreparedDrawsItWhole() {
+        val rows = runBlocking { extractMcpToolResult(largeChartResponse()) } as McpToolOutcome.Value
+        val large = "Stacked bar chart, 4096 categories, 1 series"
+        ActivityScenario.launch(ChartActivity::class.java).use { scenario ->
+            val model = scenario.read { it.model }
+            onMain { model.live.show("\$rows = []\nroot = BarChart([\"day\",\"Count\"], \$rows, \"stacked\")") }
+            // Four thousand rows of 1,792-character cells take the worker a while to prepare:
+            // the background, the foreground and a recreation all happen meanwhile.
+            onMain { model.live.set("\$rows", (rows.value as JsonObject).getValue("rows")) }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.recreate()
+            compose.waitUntil(timeoutMillis = 120_000) {
+                compose.onAllNodes(hasContentDescription(large)).fetchSemanticsNodes().isNotEmpty()
+            }
+            val bounds = compose.onNode(hasContentDescription(large)).fetchSemanticsNode().unclippedBoundsInRoot()
+            assertTrue("the plot has ink", compose.pixelsOf(chartPrimary, bounds) > 0)
+            compose.onNodeWithText("Count: 0").assertExists()
+            val strip = SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
+                SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
+            compose.onNode(strip).performScrollToIndex(4095)
+            compose.waitForIdle()
+            compose.onNodeWithText("Day4095").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Count: 4095").assertExists()
+            assertFalse(model.cleared)
         }
     }
 }
