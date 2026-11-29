@@ -8,7 +8,7 @@
 Prints three lines, `rust=`, `swift=` and `kotlin=`, each true or false:
 
   rust    scripts/check.sh: the Rust workspace, conformance and WebAssembly
-  swift   scripts/check-viewer.sh: the Swift packages, the viewer and the chat app
+  swift   scripts/check-viewer.sh: the Swift packages, the viewer, the chat app and the gallery
   kotlin  scripts/kotlin-check.sh: the Kotlin library, on the JVM and on a device
 
 The core is under everything, so a change to it runs all three. A path this
@@ -26,7 +26,7 @@ SWIFT = (
     "swift/", "tools/",
     "scripts/check-viewer.sh", "scripts/check-swift-tests.py", "scripts/test-check-swift-tests.py",
     "scripts/viewer.sh", "scripts/viewer-timing.sh", "scripts/swift-binding.sh",
-    "scripts/check-chat-linkage.py", "scripts/chat.sh", "scripts/lucide-artwork.mjs",
+    "scripts/check-chat-linkage.py", "scripts/chat.sh", "scripts/gallery.sh", "scripts/lucide-artwork.mjs",
 )
 
 KOTLIN = (
@@ -76,6 +76,7 @@ def self_test():
         (["CHANGELOG.md", "TESTING.md", "docs/adr/0001.md"], set()),
         (["swift/OpenUINative/Sources/OpenUINative/Live.swift", "CHANGELOG.md"], {"swift"}),
         (["tools/chat/Package.swift"], {"swift"}),
+        (["scripts/gallery.sh", "TESTING.md"], {"swift"}),
         (["kotlin/OpenUICompose/build.gradle.kts", "TESTING.md"], {"kotlin"}),
         (["android-demo/app/build.gradle.kts"], {"kotlin"}),
         (["swift/x.swift", "kotlin/y.kt"], {"swift", "kotlin"}),
