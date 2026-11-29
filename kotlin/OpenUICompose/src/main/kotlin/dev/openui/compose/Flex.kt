@@ -313,7 +313,7 @@ private class Child(val index: Int, val item: Int, val measurable: Measurable) {
  * CSS flexbox, as upstream's Stack and Card use it, for what their props can
  * say: a column or a row, a gap between items (and between wrapped lines),
  * `align-items`, `justify-content`, wrapping, and items that grow (`flex: 1`,
- * basis 0, so in a wrapping row they never push a line over).
+ * basis 0, counted at their padding where a wrapping row breaks its lines).
  *
  * Narrower than its content, a container keeps the width it is given and its
  * content spills out of it, drawn and not clipped, as CSS's visible overflow
@@ -432,12 +432,17 @@ private class FlexPolicy(
                 child.placeable = child.measurable.measure(Constraints(0, atLeast(i, room), 0, innerHeight))
                 if (!spec.wrap && remaining != Constraints.Infinity) remaining -= child.placeable.width
             }
-            // Lines: one, or as wrapping fills them; a growing item's basis is 0.
+            // Lines: one, or as wrapping fills them. A growing Card's flex
+            // basis is 0 (`flex: 1`), but CSS breaks lines by each item's
+            // hypothetical main size, its basis clamped by its minimum, and a
+            // border-box Card is never narrower than its padding (CSS Flexible
+            // Box Layout Level 1, section 9.2 step 3 and section 9.3 step 5), so
+            // it counts at its padding here.
             val lines = ArrayList<MutableList<Child>>()
             var line = ArrayList<Child>()
             var x = 0
             for (child in children) {
-                val basis = if (grows[child.item]) 0 else child.placeable.width
+                val basis = if (grows[child.item]) (kindOf(child.measurable) as? ItemKind.Container)?.floor ?: 0 else child.placeable.width
                 if (spec.wrap && line.isNotEmpty() && lineWidth != Constraints.Infinity && x + gap + basis > lineWidth) {
                     lines.add(line)
                     line = ArrayList()
