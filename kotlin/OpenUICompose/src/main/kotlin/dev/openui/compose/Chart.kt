@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -37,7 +38,9 @@ internal fun Chart(element: Element, modifier: Modifier) {
         }
         chart?.let { prepared ->
             // A chart inside a horizontally scrolling parent still needs a finite plot viewport.
-            val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+            val window = LocalWindowInfo.current.containerSize.width
+            // Before the window is measured its size reads zero; that is no bound.
+            val width = if (window > 0) with(LocalDensity.current) { window.toDp() } else Dp.Infinity
             Column(modifier.widthIn(max = width).fillMaxWidth()) {
                 val palette = MaterialTheme.colorScheme.run { listOf(primary, secondary, tertiary) }
                 prepared.Draw(palette) { label ->

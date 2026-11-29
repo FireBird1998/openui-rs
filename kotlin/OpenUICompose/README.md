@@ -102,17 +102,24 @@ zero angular extent.
   pans and zooms horizontally. Category positions follow input row order,
   including separate positions for duplicate labels. Axis titles sit next
   to the plot. Its default height is 180 dp and explicit Cartesian heights
-  fit within the Android window. If a tick label has more characters than
+  fit within the Android window. A height that isn't positive would draw
+  no plot, so it draws the default height. If a tick label has more characters than
   the window has pixels across, its tick displays the one-based row number.
   The category selector retains the entire label. An empty category gets a
   positional label such as `Category 2` in the selector, on the axis and
-  in TalkBack. Vico requires a nonempty tick label.
+  in TalkBack. Vico requires a nonempty tick label. An unnamed series reads
+  as `Series 1` by its position, and an unnamed slice by the position it
+  was given, before slices are sorted.
 - Select a category to bring it into view and read its individual values.
   A scrolling legend exposes each series or slice to TalkBack with a name,
   numeric value and checked state. Tapping it toggles visibility. At least
   one distinct name stays visible, including when slice labels repeat.
   These controls replace pointer hover and web tooltips. Selection and
-  visibility restart when a new evaluated element replaces the drawing.
+  visibility restart when a new evaluated element replaces the drawing,
+  and when the activity is recreated (turned, say): they are drawing state,
+  not program state. A live program kept in a view model draws the same
+  chart again after a turn, a trip to the background, or a close and reopen
+  that shows the same program (`ChartLifecycleTest`).
   A replacement appears when its model is ready.
   Numeric readouts use plain numbers, with scientific notation where needed.
 - An incomplete element draws the data it already has. A pie without slices

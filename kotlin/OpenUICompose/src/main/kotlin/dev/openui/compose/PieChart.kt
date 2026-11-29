@@ -16,7 +16,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.doubleOrNull
 
-private class Slice(val label: String, val value: Double)
+// [position] is where the slice was given, so an unnamed one keeps its name when sorted.
+private class Slice(val label: String, val value: Double, val position: Int) {
+    val shown: String get() = label.ifEmpty { "Category ${position + 1}" }
+}
 private class Sector(val colorIndex: Int, val start: Float, val sweep: Float)
 
 internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart? {
@@ -25,13 +28,13 @@ internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart? {
     val slices = if (labels.isNotEmpty() && values.isNotEmpty()) {
         labels.mapIndexed { i, label ->
             val primitive = (values.getOrNull(i) as? PropValue.Scalar)?.json
-            Slice(chartString(label), primitive?.takeUnless { it.isString }?.doubleOrNull ?: 0.0)
+            Slice(chartString(label), primitive?.takeUnless { it.isString }?.doubleOrNull ?: 0.0, i)
         }
     } else {
-        (if (element.prop("slices") != null) element.items("slices") else labels).mapNotNull {
+        (if (element.prop("slices") != null) element.items("slices") else labels).withIndex().mapNotNull { (i, it) ->
             val slice = (it as? PropValue.ElementValue)?.element ?: return@mapNotNull null
             Slice(slice.prop("category").scalarText().orEmpty(),
-                numberCell(slice.prop("value")))
+                numberCell(slice.prop("value")), i)
         }
     }.sortedByDescending { it.value }
     if (slices.isEmpty()) return null
@@ -64,7 +67,7 @@ private class Pie(
 ) : PreparedChart {
     @Composable
     override fun Draw(colors: List<Color>, toggle: (String) -> Unit) {
-        Canvas(Modifier.fillMaxWidth().height(180.dp).semantics { contentDescription = description }) {
+        Canvas(Modifier.fillMaxWidth().height(defaultPlotHeight.dp).semantics { contentDescription = description }) {
             val radius = minOf(size.width / 2, if (semi) size.height else size.height / 2)
             val cy = if (semi) (size.height + radius) / 2 else size.height / 2
             val thickness = radius * 0.4f
@@ -79,7 +82,7 @@ private class Pie(
         if (unbounded) OpenUIText("Chart contains an infinite value", MaterialTheme.typography.labelMedium)
         ChartLegend(slices.size) { i ->
             val slice = slices[i]
-            ChartLegendEntry("${slice.label}: ${chartNumber(slice.value)}", colors[i % colors.size],
+            ChartLegendEntry("${slice.shown}: ${chartNumber(slice.value)}", colors[i % colors.size],
                 slice.label !in hidden) { toggle(slice.label) }
         }
     }

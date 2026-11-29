@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
@@ -72,6 +73,9 @@ internal class CartesianPlot(
 
     private fun categoryName(index: Int): String = labels[index].ifEmpty { "Category ${index + 1}" }
 
+    // An unnamed series reads by its position, as an unnamed category does.
+    private fun seriesName(index: Int): String = series[index].name.ifEmpty { "Series ${index + 1}" }
+
     @Composable
     override fun Draw(colors: List<Color>, toggle: (String) -> Unit) {
         var selected by remember { mutableIntStateOf(0) }
@@ -85,7 +89,9 @@ internal class CartesianPlot(
             OpenUIText(if (unbounded) "Chart contains an infinite value" else description, typography.labelMedium)
         }
         if (xTitle.isNotEmpty()) OpenUIText(xTitle, typography.labelMedium)
-        val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+        val window = LocalWindowInfo.current.containerSize.width
+        // Before the window is measured its size reads zero; that is no bound.
+        val width = if (window > 0) with(LocalDensity.current) { window.toDp() } else Dp.Infinity
         LazyRow(Modifier.fillMaxWidth()) {
             items(labels.size) { i ->
                 OpenUIText(categoryName(i), typography.labelMedium, Modifier.widthIn(max = width).selectable(
@@ -95,7 +101,7 @@ internal class CartesianPlot(
         }
         ChartLegend(series.size) { i ->
             val column = series[i]
-            ChartLegendEntry("${column.name}: ${chartNumber(column.at(selected))}", colors[i % colors.size],
+            ChartLegendEntry("${seriesName(i)}: ${chartNumber(column.at(selected))}", colors[i % colors.size],
                 column.name !in hidden) { toggle(column.name) }
         }
     }
@@ -140,7 +146,10 @@ internal class CartesianPlot(
         val y = remember(scale) { CartesianValueFormatter { _, v, _ -> chartNumber(v * scale) } }
         val window = LocalWindowInfo.current.containerSize.height
         val viewportHeight = with(LocalDensity.current) { window.toDp() }
-        val plotHeight = (height ?: 180.0).coerceIn(0.0, viewportHeight.value.toDouble()).toFloat().dp
+        // A height that isn't positive would draw nothing: the plot keeps its default.
+        // An unmeasured window (zero) is no bound.
+        val wanted = height?.takeIf { it > 0.0 } ?: defaultPlotHeight
+        val plotHeight = (if (window > 0) wanted.coerceAtMost(viewportHeight.value.toDouble()) else wanted).toFloat().dp
         val scroll = rememberVicoScrollState()
         LaunchedEffect(scroll, selected) { scroll.scroll(Scroll.Absolute.x(selected.toDouble(), bias = 0.5f)) }
         CartesianChartHost(
@@ -200,6 +209,7 @@ private class SequentialLines(
 // All columns have the same width. Vico's general implementation sums the widths of the
 // preceding series for each series, which is quadratic for a wide grouped tool result.
 private const val columnWidth = 12f
+internal const val defaultPlotHeight = 180.0
 private const val groupGap = 4f
 
 private class FixedWidthColumns(provider: ColumnCartesianLayer.ColumnProvider, mode: ColumnCartesianLayer.MergeMode) :
