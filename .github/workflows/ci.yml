@@ -36,8 +36,11 @@ defaults:
   run:
     shell: bash
 
+# A newer push to a branch or pull request replaces its older run. On main
+# every commit keeps its own run, so a second merge never cancels the run
+# that tests the first.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:

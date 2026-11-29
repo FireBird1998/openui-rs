@@ -1488,7 +1488,7 @@ A pull request runs only the suites its changed files need. `scripts/ci-areas.py
 git diff --name-only origin/main...HEAD | scripts/ci-areas.py
 ```
 
-Run the same suites locally before opening the pull request, and no others. A push to `main` always runs all four, so `main` is tested in full after every merge. For a full run of a change before it merges, push it to a `ci/**` branch or start the workflow by hand (`gh workflow run ci.yml --ref <branch>`).
+Run the same suites locally before opening the pull request, and no others. A push to `main` always runs all four, so `main` is tested in full after every merge. Each commit on `main` keeps its own run: a later merge does not cancel an earlier merge's run. For a full run of a change before it merges, push it to a `ci/**` branch or start the workflow by hand (`gh workflow run ci.yml --ref <branch>`).
 
 `gate` is the last job and the only check branch protection requires. It passes when every suite the change needs ran and passed. A needed suite that was skipped, cancelled or never started fails it, so a skipped job cannot let a pull request merge.
 
