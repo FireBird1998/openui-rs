@@ -6,5 +6,12 @@
         <activity
             android:name="dev.openui.compose.LiveProgramActivity"
             android:exported="false" />
+        <!-- The activity LandscapeFormTest draws the signup form in, in
+             landscape and resized for the real keyboard. -->
+        <activity
+            android:name="dev.openui.compose.LandscapeActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>
