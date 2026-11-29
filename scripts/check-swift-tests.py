@@ -252,7 +252,20 @@ RUN_TIMEOUT = 10 * 60
 # The whole gate, discovery, every invocation and cleanup included: one budget
 # for the package, not one per invocation. It is kept apart from RUN_TIMEOUT
 # so a test can shorten one without the other.
-GATE_TIMEOUT = RUN_TIMEOUT
+#
+# Derived from GitHub's runners, not chosen: the slowest green swift/OpenUINative
+# gate on main took 567 s from discovery to its last summary (run 46250649907,
+# 711e396e), plus 22 s for the display probe before it, so about 590 s. Run
+# 46262285951 (fe30d550, red at the old 600 s budget) ran the same tests 1.2 to
+# 1.65 times slower on another runner; 1.5 times 590 s is about 885 s, so 900 s.
+# The other green runs it was measured against: 46215583386 (491 s),
+# 46219488218 (470 s) and 46252058544 (485 s). Redo the sum from the gate's own
+# per-invocation lines (below) when the package grows. RUN_TIMEOUT, each
+# invocation's own limit, is unchanged: no invocation has come near it.
+GATE_TIMEOUT = 15 * 60
+# The gate warns in its log, without failing, once a package uses this share of
+# GATE_TIMEOUT, so drift shows before a run goes red.
+BUDGET_WARNING_SHARE = 0.8
 CLEANUP_RESERVE = 1
 
 
@@ -750,9 +763,28 @@ def check_package(package, options, token_check):
         signal.signal(signal.SIGALRM, handler)
 
 
+def budget_report(package, started, stream=sys.stdout, token_check=None):
+    """Warns, without failing, when a package has used most of GATE_TIMEOUT."""
+    used = time.monotonic() - started
+    if used >= BUDGET_WARNING_SHARE * GATE_TIMEOUT:
+        report(f"Swift test gate: WARNING: {package} used {used:.0f}s, {used / GATE_TIMEOUT:.0%} of its "
+               f"{GATE_TIMEOUT:g}s budget (the warning starts at {BUDGET_WARNING_SHARE:.0%}); see GATE_TIMEOUT "
+               f"in scripts/check-swift-tests.py", stream, token_check)
+
+
+def invocation_report(label, started, gate_started, token_check=None):
+    """Logs one invocation's time and the package's share of GATE_TIMEOUT so far."""
+    now = time.monotonic()
+    elapsed, used = now - started, now - gate_started
+    report(f"Swift test gate: {label} took {elapsed:.0f}s, {elapsed / GATE_TIMEOUT:.0%} of the "
+           f"{GATE_TIMEOUT:g}s package budget ({used:.0f}s, {used / GATE_TIMEOUT:.0%}, used so far)",
+           sys.stdout, token_check)
+
+
 def run_gate(package, command, token_check, running=None):
     if running is None:
         running = {}
+    gate_started = time.monotonic()
     try:
         running.update(label=f"{package} test discovery", started=time.monotonic())
         status, output = run_swift([*command, "list"], f"{package} test discovery", DISCOVERY_TIMEOUT,
@@ -790,7 +822,9 @@ def run_gate(package, command, token_check, running=None):
             except IncompleteRun as error:
                 report(f"Swift test gate: INCOMPLETE: {error}", sys.stderr, token_check)
                 incomplete = True
+                invocation_report(label, running["started"], gate_started, token_check)
                 continue
+            invocation_report(label, running["started"], gate_started, token_check)
             try:
                 optional = frame_skips_after_run(display, names)
                 run_skips = {name: reason for name, reason in run_skips.items() if name not in optional}
@@ -808,6 +842,7 @@ def run_gate(package, command, token_check, running=None):
                 report(f"Swift test gate: INCOMPLETE: {where}{error} (runner exit {status})", sys.stderr, token_check)
                 incomplete = True
         running.clear()
+    budget_report(package, gate_started, sys.stdout, token_check)
     if incomplete:
         return 1
     status = next((status for _, status, _ in outcomes if status), 0)

@@ -452,11 +452,15 @@ sys.exit(gate([root]))
         result = self.run_gate(events, package=CHAT_PACKAGE, output="OAuth reply: synthetic-access-123")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(TOKEN_WARNING, result.stderr)
-        self.assertIn(f"OAuth reply: {REDACTION}Swift test gate: complete", result.stdout)
+        # The redacted tail is flushed before the gate's next line, which is
+        # now the invocation's timing line rather than the summary line.
+        self.assertIn(f"OAuth reply: {REDACTION}Swift test gate: ", result.stdout)
+        self.assertNotIn("synthetic-access", result.stdout)
 
         result = self.run_gate(events, package=CHAT_PACKAGE, output="pending: synthetic-refresh-")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("pending: synthetic-refresh-Swift test gate: complete", result.stdout)
+        self.assertIn("pending: synthetic-refresh-Swift test gate: ", result.stdout)
+        self.assertIn("Swift test gate: complete 2/2", result.stdout)
 
     def test_chat_gate_redacts_timeout_tail(self):
         # A raw tail would clip the prefix and leave digits that a second
@@ -793,6 +797,38 @@ sys.exit(gate([root]))
                     self.assertEqual(result.returncode, 1, result.stdout)
                     self.assertIn(f"INCOMPLETE: {target}: ", result.stderr)
                     self.assertIn(message, result.stderr)
+
+    def test_each_invocation_logs_its_time_and_share_of_the_package_budget(self):
+        result = self.menu_run((), per_target={INTELLIGENT_UI: {"sleep": 1}})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for target in (NATIVE, STALL_RUN, INTELLIGENT_UI):
+            self.assertRegex(result.stdout, rf"Swift test gate: \S+ {target} took [0-9]+s, [0-9]+% of the "
+                                            rf"900s package budget \([0-9]+s, [0-9]+%, used so far\)\n")
+        ui = re.search(rf"{INTELLIGENT_UI} took ([0-9]+)s", result.stdout)
+        self.assertGreaterEqual(int(ui.group(1)), 1)
+        self.assertNotIn("WARNING", result.stdout + result.stderr)
+        self.assertTrue(result.stdout.strip().splitlines()[-1].startswith("Swift test gate: complete "))
+
+    def test_a_package_past_eighty_percent_of_its_budget_warns_without_failing(self):
+        gate = runpy.run_path(str(SCRIPT))
+        budget_report = gate["budget_report"]
+        budget_report.__globals__["GATE_TIMEOUT"] = 100.0
+        for used, warns in [(79.0, False), (80.5, True), (99.0, True)]:
+            with self.subTest(used=used), tempfile.TemporaryFile("w+") as out:
+                budget_report("swift/Example", time.monotonic() - used, out)
+                out.seek(0)
+                text = out.read()
+                if warns:
+                    self.assertRegex(text, r"^Swift test gate: WARNING: swift/Example used [0-9]+s, [0-9]+% of its "
+                                           r"100s budget \(the warning starts at 80%\)")
+                else:
+                    self.assertEqual(text, "")
+        # The warning is only a log line: with the share at 0 every run
+        # warns, and the gate still passes.
+        result = self.menu_run((), overrides={"BUDGET_WARNING_SHARE": 0.0})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"Swift test gate: WARNING: \S+ used [0-9]+s, [0-9]+% of its 900s budget")
+        self.assertTrue(result.stdout.strip().splitlines()[-1].startswith("Swift test gate: complete "))
 
     def test_gate_deadline_names_the_running_invocation(self):
         result = self.menu_run((), per_target={INTELLIGENT_UI: {"sleep": 5}},
