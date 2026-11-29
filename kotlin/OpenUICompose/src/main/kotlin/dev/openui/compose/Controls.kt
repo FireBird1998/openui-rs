@@ -1,6 +1,7 @@
 package dev.openui.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -66,16 +67,24 @@ internal val LocalForm: ProvidableCompositionLocal<FormDrawing?> = staticComposi
  * event handler included, propagates as it would from the app's own call.
  */
 @Stable
-internal class ControlCall(private val live: LiveProgram?, private val scope: CoroutineScope) {
-    private var running by mutableStateOf(false)
-
-    val enabled: Boolean get() = live == null || (!live.isBlocked && !running)
+internal class ControlCall(
+    private val live: LiveProgram?,
+    private val scope: CoroutineScope,
+    /**
+     * Whether this control's own call is in flight. Remembered by the
+     * control, outside the ControlCall (as #264's is), so a new live program
+     * arriving while a click still runs makes a new ControlCall that is
+     * still disabled until that click returns.
+     */
+    private val busy: MutableState<Boolean>,
+) {
+    val enabled: Boolean get() = live == null || (!live.isBlocked && !busy.value)
 
     /** Makes [call] with the live program, if there is one and the control is [enabled]; otherwise nothing. */
     fun launch(call: suspend (LiveProgram) -> Unit) {
         val live = live ?: return
         if (!enabled) return
-        running = true
+        busy.value = true
         live.failure = null
         scope.launch {
             try {
@@ -83,7 +92,7 @@ internal class ControlCall(private val live: LiveProgram?, private val scope: Co
             } catch (refused: OpenUIException) {
                 live.failure = refused
             } finally {
-                running = false
+                busy.value = false
             }
         }
     }
@@ -94,5 +103,6 @@ internal class ControlCall(private val live: LiveProgram?, private val scope: Co
 internal fun rememberControlCall(): ControlCall {
     val live = LocalLiveProgram.current
     val scope = rememberCoroutineScope()
-    return remember(live, scope) { ControlCall(live, scope) }
+    val busy = remember { mutableStateOf(false) }
+    return remember(live, scope) { ControlCall(live, scope, busy) }
 }
