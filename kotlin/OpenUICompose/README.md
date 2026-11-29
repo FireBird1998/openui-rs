@@ -70,11 +70,14 @@ wrapper and fallback hooks keep their normal precedence.
 |---|---|
 | `BarChart(labels, series, variant?, xLabel?, yLabel?, height?)` | Grouped by default. `stacked` stacks positive and negative values on their respective sides of zero. |
 | `LineChart(labels, series, variant?, xLabel?, yLabel?, height?)` | Smooth by default (`natural`). Also accepts `linear` and midpoint `step`. |
-| `PieChart(labels, values, variant?, appearance?)` | Pie by default. `donut` opens the centre and `semiCircular` draws the upper half. Accepts legacy `Slice(category, value)` elements in the first argument without values, or a library definition with a named `slices` prop. |
+| `PieChart(labels, values, variant?, appearance?)` | Pie by default. `donut` opens the centre and `semiCircular` draws the upper half. Accepts legacy `Slice(category, value)` elements in the first argument without values (when the library's first prop admits them: a string-typed one has them pruned), or a library definition with a named `slices` prop. |
 
 For example, `BarChart(["Mon","Tue"], [Series("Sales",[3,7])])` draws
-the same data as `BarChart(["day","Sales"], [["Mon",3],["Tue",7]])`.
-The latter is the query-result form in react-ui's `buildChartData`. Its
+the same data as `BarChart(["day","Sales"], $rows)` with `$rows` holding
+`[["Mon",3],["Tue",7]]`. The latter is the query-result form in react-ui's
+`buildChartData`. Written as a literal in a prop declared as Series, those
+rows are pruned by the core's validation, as upstream's validation prunes
+them; from state or a tool result they arrive whole. Its
 first column supplies category labels and its remaining column names
 supply series. The chart consumes the evaluated elements. Its drawing
 works the same when the core got those arrays from an MCP result.

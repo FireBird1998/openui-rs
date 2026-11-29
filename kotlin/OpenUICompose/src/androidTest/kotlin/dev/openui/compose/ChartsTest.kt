@@ -50,15 +50,15 @@ class ChartsTest {
 
     @After fun dispose() = live.dispose()
 
-    private fun draw(source: String, guardRowReads: Boolean = false) {
+    private fun draw(source: String, guardRowReads: Boolean = false, program: LiveProgram = live) {
         compose.mainClock.autoAdvance = false
-        compose.onMain { live.show(source) }
+        compose.onMain { program.show(source) }
         compose.setContent {
             MaterialTheme(colorScheme = scheme.value) {
                 if (guardRowReads) {
-                    val root = live.root
+                    val root = program.root
                     if (root != null) ElementView(remember(root) { withCheckedRows(root) })
-                } else ElementView(live)
+                } else ElementView(program)
             }
         }
     }
@@ -110,12 +110,23 @@ class ChartsTest {
     }
 
     @Test fun sliceElementsUseTheSameLegendAndItsColoursFollowThemeChanges() {
-        draw("""root = PieChart([Slice("Small", 2), Slice("Big", 8)])""")
-        plot("Pie chart, 2 slices")
-        assertEquals(scheme.value.primary, textColor("Big: 8"))
-        compose.runOnIdle { scheme.value = darkColorScheme(primary = Color(0xffffb4ab)) }
-        compose.mainClock.advanceTimeByFrame()
-        assertEquals(scheme.value.primary, textColor("Big: 8"))
+        // The core prunes array items that don't match their schema, as upstream's
+        // validation does, so Slice elements in a string-typed labels prop never
+        // arrive. A library that names a slices prop gets them whole.
+        val slices = LiveProgram(createLibrary(listOf(
+            defineComponent("PieChart", "", listOf(PropDefinition("slices", PropType.array(PropType.component("Slice"))))),
+            defineComponent("Slice", "", listOf(PropDefinition("category", PropType.string), PropDefinition("value", PropType.number))),
+        )))
+        try {
+            draw("""root = PieChart([Slice("Small", 2), Slice("Big", 8)])""", program = slices)
+            plot("Pie chart, 2 slices")
+            assertEquals(scheme.value.primary, textColor("Big: 8"))
+            compose.runOnIdle { scheme.value = darkColorScheme(primary = Color(0xffffb4ab)) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(scheme.value.primary, textColor("Big: 8"))
+        } finally {
+            slices.dispose()
+        }
     }
 
     @Test fun groupedBarsDescribeNegativeAndMissingValuesAndCanHideASeries() {
@@ -133,7 +144,10 @@ class ChartsTest {
     }
 
     @Test fun emptyCategoryStillDrawsAndCanBeSelectedByItsPosition() {
-        draw("""root = BarChart(["day","Cost"], [["Mon",7],[null,9]])""")
+        // Rows arrive as a query's or tool's do, through state: the core prunes literal
+        // rows from a Series-typed prop, as upstream's validation does.
+        draw("""${'$'}rows = [["Mon",7],[null,9]]
+root = BarChart(["day","Cost"], ${'$'}rows)""")
         plot("Grouped bar chart, 2 categories, 1 series")
         clickText("Category 2")
         compose.onNodeWithText("Cost: 9").assertIsDisplayed()
