@@ -959,14 +959,64 @@ sys.exit(gate([root]))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(f'{name} must skip with reason "{self.HIDDEN}" or "{self.OCCLUDED}"', result.stderr)
 
-    def test_a_shown_probe_window_or_github_runs_the_fullscreen_test(self):
+    def test_a_shown_probe_window_runs_the_fullscreen_test_locally_and_on_github(self):
         name = self.OCCLUSION_TESTS[0]
-        for options in [{"occluded": False}, {"occluded": True, "github": True}]:
+        for options in [{"occluded": False}, {"occluded": False, "github": True}]:
             with self.subTest(options=options):
                 self.assertEqual(self.menu_run((), **options).returncode, 0)
                 for reason in [self.OCCLUDED, self.HIDDEN]:
                     result = self.menu_run((), cancels=(name,), reasons={name: reason}, **options)
                     self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_github_with_an_occluded_probe_window_accepts_only_the_listed_occlusion_cancel(self):
+        name = self.OCCLUSION_TESTS[0]
+        result = self.menu_run((), cancels=(name,), reasons={name: self.OCCLUDED}, occluded=True, github=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("(GitHub Actions: only the occlusion fact is used)", result.stdout)
+        self.assertIn("the window server keeps occluded a probe window", result.stdout)
+        # Only the occlusion reason, not the hidden-page one or another.
+        for reason in [self.HIDDEN, self.ASLEEP, self.OCCLUDED + "."]:
+            with self.subTest(reason=reason):
+                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True, github=True)
+                self.assertEqual(result.returncode, 1, result.stdout)
+        # The allowance is required by the probe's verdict: running instead fails.
+        result = self.menu_run((), occluded=True, github=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"missing=['{name}']", result.stderr)
+
+    def test_github_occlusion_excuses_no_other_skip_or_cancel(self):
+        name = self.OCCLUSION_TESTS[0]
+        other = self.FRAME_TESTS[0]
+        self.assertNotEqual(other, name)
+        reasons = {name: self.OCCLUDED, other: self.OCCLUDED}
+        result = self.menu_run((), cancels=(name, other), reasons=reasons, occluded=True, github=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"unexpected=['{other}']", result.stderr)
+        for skips, skip_reasons in [(self.MINIMISE_TESTS, {n: self.REFUSED for n in self.MINIMISE_TESTS}),
+                                    (self.DISPLAY_TESTS[:1], {})]:
+            with self.subTest(skips=skips):
+                result = self.menu_run(skips, cancels=(name,), reasons={name: self.OCCLUDED, **skip_reasons},
+                                       occluded=True, minimises=False, github=True)
+                self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_an_occlusion_cancel_named_only_by_its_known_issue_is_read(self):
+        name = self.OCCLUSION_TESTS[0]
+        names = (*self.NATIVE_TESTS, "ordinary()", STALL_NAME)
+        tests = native_ids(names)
+        test = next(t for t in tests if t.endswith("/" + name))
+        issue = event("issueRecorded", test)
+        issue["payload"]["messages"] = [{"text": "Issue recorded"}, {"text": self.OCCLUDED}]
+        issue["payload"]["issue"] = {"isKnown": True}
+        records = finished(*(t for t in tests if t != test)) + [
+            issue, event("testCancelled", test), event("testEnded", test, f"Test {name} was cancelled after 3.764 seconds.")]
+        for options in [{"github": True}, {}]:
+            with self.subTest(options=options):
+                result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
+                                       package=NATIVE_PACKAGE, occluded=True, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
+                               package=NATIVE_PACKAGE, occluded=False, github=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
 
     def test_an_asleep_display_with_an_occluded_window_names_the_sleep(self):
         asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
@@ -1057,9 +1107,12 @@ sys.exit(gate([root]))
         result = self.menu_run((), screen="present")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("after the run"), 1)
-        for github in [True]:
-            result = self.menu_run((), screen="present", github=github)
-            self.assertNotIn("macOS display", result.stdout)
+        # On GitHub the probe runs once, for the occlusion fact only.
+        result = self.menu_run((), screen="present", github=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("macOS display"), 1)
+        self.assertIn("(GitHub Actions: only the occlusion fact is used)", result.stdout)
+        self.assertNotIn("after the run", result.stdout)
 
     def real_cancel_run(self, reword=None, extra=(), **options):
         """The real cancel records for the three Carousel frame tests, with

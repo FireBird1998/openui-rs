@@ -59,6 +59,11 @@ OCCLUDED_WINDOW_REASON = "the test window is occluded, so WebKit gives its page 
 HIDDEN_PAGE_REASON = "WebKit reports the page hidden, so it gives it no transient activation"
 OCCLUSION_SKIP_REASONS = frozenset({OCCLUDED_WINDOW_REASON, HIDDEN_PAGE_REASON})
 OCCLUSION_TESTS = ("closingTheWindowDuringFullscreenReleasesThePlayer()",)
+# GitHub's macOS runner keeps the test window occluded too (run 46211296549).
+# There the gate still allows no skip, except exactly these tests with exactly
+# these reasons, and only when the same run's probe says "occluded". If the
+# probe window shows, they must run and pass.
+GITHUB_OCCLUSION_ALLOWANCE = (("closingTheWindowDuringFullscreenReleasesThePlayer()", OCCLUDED_WINDOW_REASON),)
 MENU_TESTS = (
     "pickingFromItsMenuWritesItsBinding()", "pickingInAFormWritesItsField()",
     "aSelectsRulesAreChecked()", "selectingTheAlreadySelectedValueDoesNotApplyItsTransform()",
@@ -407,7 +412,8 @@ def display_facts(when=""):
 
 
 def expected_skips(package, tests):
-    """Map each test that must skip to its skip reason; also return the display probed (None if not probed)."""
+    """Map each test that must skip to its skip reason; also return the display probed (None if not probed,
+    or on GitHub Actions, where the probe is used only for the occlusion allowance)."""
     lists = PACKAGE_DISPLAY_TESTS.get(Path(package).resolve())
     if lists is None:
         return {}, None
@@ -418,7 +424,12 @@ def expected_skips(package, tests):
         if names[name] != 1:
             raise IncompleteRun(f"expected {name} exactly once in the test inventory, found {names[name]}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        return {}, None
+        # Probe only a package with an occlusion allowance to decide.
+        if not occlusion_tests:
+            return {}, None
+        _, _, _, occlusion = display_facts(" (GitHub Actions: only the occlusion fact is used)")
+        allowance = {name: reason for name, reason in GITHUB_OCCLUSION_ALLOWANCE if name in occlusion_tests}
+        return (allowance if occlusion == "occluded" else {}), None
     screen, _, minimise, occlusion = display_facts()
     skips = {name: MINIMISE_SKIP_REASON for name in minimise_tests} if minimise == "refuses" else {}
     if occlusion == "occluded":
@@ -535,6 +546,7 @@ def audit(tests, events, required_skips, token_check=None, filtered_out_targets=
     reasons = {}
     known = collections.defaultdict(list)
     cancels = set()
+    cancel_texts = collections.defaultdict(list)
     for line in events:
         record = json.loads(line)
         if token_check:
@@ -553,6 +565,7 @@ def audit(tests, events, required_skips, token_check=None, filtered_out_targets=
             test = event["testID"].rsplit("/", 1)[0]
             if kind != "issueRecorded":
                 cancels.add(test)
+                cancel_texts[test] += [message["text"] for message in event.get("messages", [])]
             elif event.get("issue", {}).get("isKnown"):
                 known[test] += [message["text"] for message in event["messages"]]
         elif kind in {"testEnded", "testSkipped"}:
@@ -564,15 +577,21 @@ def audit(tests, events, required_skips, token_check=None, filtered_out_targets=
             finished[test] += 1
             name = test.split(".", 1)[1].rsplit("/", 1)[-1]
             if kind == "testEnded":
-                stated = [match.group(2) for match in map(CANCELLED.match, (m["text"] for m in event["messages"]))
+                # The reason is read from testEnded's text, from a testCancelled
+                # event's own messages, or from a known issue the test recorded
+                # naming it before it cancelled.
+                texts = [m["text"] for m in event["messages"]] + cancel_texts[test]
+                stated = [match.group(2) for match in map(CANCELLED.search, texts)
                           if match and match.group(1) == name]
                 if test in cancels or stated:
                     skipped[name] += 1
-                    reason = next((text for text in stated + known[test] if text in CANCEL_REASONS), None)
+                    reason = next((text for text in stated + cancel_texts[test] + known[test]
+                                   if text in CANCEL_REASONS), None)
                     reasons[name] = reason
                     if reason is None:
                         problems.append(f"{name} was cancelled without a recognised reason "
-                                        f"(expected one of {sorted(CANCEL_REASONS)})")
+                                        f"(expected one of {sorted(CANCEL_REASONS)}; "
+                                        f"saw {texts + known[test]!r})")
                 continue
             skipped[name] += 1
             prefix = f"Test {name} skipped: "
