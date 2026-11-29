@@ -74,7 +74,7 @@ because a Swift `String` can't hold a lone UTF-16 unit.
 Swift's `extractMcpToolResult` returns U+FFFD for a JSON-escaped lone
 surrogate in a value or tool-reported error because Swift `String` cannot
 represent a lone UTF-16 unit.
-[Swift reader](swift/OpenUINative/Sources/OpenUINative/JSON.swift#L169) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
+[Swift test](swift/OpenUINative/Tests/OpenUINativeTests/MessageTests.swift#L39) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
 
 For `{"structuredContent":1e400}`, lang-core delivers `Infinity`. A program
 that concatenates `"Max: "` with the query result draws `"Max: Infinity"`.
@@ -807,12 +807,12 @@ and [the plain-data form](docs/library-definition.md).
 `LibraryDefinition::from_json` refuses a repeated prop name, while a
 `LibraryDefinition` built directly as a Rust struct gives it the last value
 in the first occurrence's position, as a JavaScript object does.
-[Duplicate-prop review](https://github.com/FireBird1998/openui-rs/issues/146)
+[Test](crates/openui-lang/tests/library_definition.rs#L212) · [Duplicate-prop review](https://github.com/FireBird1998/openui-rs/issues/146)
 
 `check_references` can refuse a missing component reference in a definition
 that a later component of the same name would hide in upstream's component
 record.
-[Reference-check review](https://github.com/FireBird1998/openui-rs/issues/146#issuecomment-7066648431)
+[Test](crates/openui-lang/tests/library_definition.rs#L658) · [Reference-check review](https://github.com/FireBird1998/openui-rs/issues/146#issuecomment-7066648431)
 
 A library definition can produce a schema deeper than 128 JSON levels,
 which `ComponentLibrary::new` refuses when it reads the schema back as text.
@@ -2120,7 +2120,7 @@ that second visit; it was considered and not done.
 Two threads dropping the last two strong owners of a very deep shared
 value at the same time can still free it recursively if both observe two
 strong owners before either releases its reference.
-[Drop review](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7147581628) · [Decision](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7247735457)
+[Commit 7305770](https://github.com/FireBird1998/openui-rs/commit/7305770a84fed7aafec780923fc0d29b91af518a) · [Review of #242](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7147581628) · [Decision](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7247735457)
 
 If a delivery does not fit the snapshot's room (every reader's copy of the
 result, and every error, must fit the result-size limit together), a result
