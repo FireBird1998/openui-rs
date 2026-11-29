@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,17 +106,32 @@ internal fun OpenUIText(
     val lastShort = remember { arrayOfNulls<String>(1) }
     if (text.length <= longTextFrom) {
         lastShort[0] = text
-        if (oneLine) {
-            Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        } else {
-            // This library's own text (ItemKind.Text), which a container may
-            // ask its minimum width. Inside the caller's modifier, so a layout
-            // id the caller sets still holds.
-            Text(text, modifier.layoutId(ItemKind.Text), color = color, style = style)
-        }
+        // The font it resolves to, read here: a font that loads late (async or
+        // downloadable) makes a new text node, so the container it is in
+        // measures it again, at its new width. Compose's text node lays itself
+        // out again in the new font, but its container, which asked its
+        // minimum width before the font loaded, is not told.
+        val resolver = LocalFontFamilyResolver.current
+        val weight = style.fontWeight ?: FontWeight.Normal
+        val fontStyle = style.fontStyle ?: FontStyle.Normal
+        val font = remember(resolver, style.fontFamily, weight, fontStyle) { resolver.resolve(style.fontFamily, weight, fontStyle) }
+        key(font.value) { ShortText(text, style, modifier, color, oneLine) }
     } else {
         // A long text lays itself out at the width it is given, its minimum found on its worker.
         LongText(text, style, modifier.layoutId(ItemKind.Text), color, lastShort[0])
+    }
+}
+
+/** A text of [longTextFrom] units or fewer: Material 3's `Text`. */
+@Composable
+private fun ShortText(text: String, style: TextStyle, modifier: Modifier, color: Color, oneLine: Boolean) {
+    if (oneLine) {
+        Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+    } else {
+        // This library's own text (ItemKind.Text), which a container may
+        // ask its minimum width. Inside the caller's modifier, so a layout
+        // id the caller sets still holds.
+        Text(text, modifier.layoutId(ItemKind.Text), color = color, style = style)
     }
 }
 
