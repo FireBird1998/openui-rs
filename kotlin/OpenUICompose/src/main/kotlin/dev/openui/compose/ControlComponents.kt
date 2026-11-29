@@ -104,8 +104,9 @@ private fun buttonSize(word: String): ButtonSize = when (word) {
  * `destructive`. A click runs [LiveProgram.click], with the form it is drawn
  * in, so a primary button checks that form's fields first, as upstream's
  * does; the errors go to the form drawing for its fields to show. It is
- * disabled with no live program, while the live program [LiveProgram.isBlocked]
- * (upstream's `disabled={isStreaming}`), and while its own click runs.
+ * disabled while the live program [LiveProgram.isBlocked] (upstream's
+ * `disabled={isStreaming}`) and while its own click runs ([ControlCall]).
+ * Drawn with no live program it is enabled and a tap does nothing.
  */
 private fun button(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     val label = props.text("label")

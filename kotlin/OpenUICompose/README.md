@@ -63,10 +63,14 @@ to the form drawing for its fields to show (`Controls.kt`, the contract the
 Form drawing keeps). A Button is disabled while the live program
 `isBlocked` (streaming, or a response bundle that hasn't settled), as
 upstream's `disabled={isStreaming}`, so a person never meets a Blocked
-refusal; while its own click is still running, so one press runs one action;
-and when it is drawn with no live program (`ElementView(element)` on its
-own). A refusal of a click (a drawing a new program replaced, a disposed
-live program) is kept in `LiveProgram.failure`, not thrown into the app. A
+refusal; and while its own click is still running, so one press runs one
+action (a difference, below). Drawn with no live program
+(`ElementView(element)` on its own) it is enabled, as OpenUINative's, and a
+tap does nothing: nothing is sent, no host event reaches the app and no
+failure is kept, as OpenUINative's action returns when it has no live
+program. A refusal of a click (a drawing a new program replaced, a disposed
+live program) is kept in `LiveProgram.failure` (public, `OpenUIException?`,
+the Kotlin form of OpenUINative's `failure`), not thrown into the app. A
 click whose form check is still running when its button leaves the screen
 is cancelled with it and runs nothing; one that has begun its turn in the
 core finishes (ADR 0020).
@@ -348,6 +352,13 @@ shown, not in what a program means.
   spills.
 - **A Tag's label longer than 4,096 units** wraps instead of being cut with
   an ellipsis: one line that long would be laid out on the main thread.
+- **A Button is disabled while its own click runs.** Upstream's button
+  stays enabled, but its form check runs synchronously inside the click
+  handler, so the click has returned before a second one can arrive. Here
+  the check runs off the main thread (a form's patterns are matched on the
+  library's thread), so the button is disabled until its click returns;
+  otherwise a second tap could start a second submit while the first is
+  still being checked. A double tap sends once.
 - **Button sizes and colours.** Upstream's four sizes and its accent and
   destructive tokens have no Material 3 equivalent; the sizes are the
   heights and label styles in the table above, the accent is the theme's

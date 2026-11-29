@@ -21,8 +21,12 @@ import kotlinx.coroutines.launch
 
 /**
  * The live program `ElementView(live)` draws, for the base components that
- * act on it; null when an element is drawn on its own (`ElementView(element)`),
- * and then they draw disabled.
+ * act on it; null when an element is drawn on its own (`ElementView(element)`).
+ * A Button is then enabled and a tap on it does nothing, as OpenUINative's
+ * (`.disabled(!(live?.acceptsInteractions ?? true))`, and its action's
+ * `guard let live ... else { return }`): nothing is sent, no host event
+ * reaches an app, and no failure is kept, since there is no live program to
+ * keep one.
  */
 internal val LocalLiveProgram: ProvidableCompositionLocal<LiveProgram?> = staticCompositionLocalOf { null }
 
@@ -42,15 +46,18 @@ internal val LocalForm: ProvidableCompositionLocal<FormDrawing?> = staticComposi
 
 /**
  * One drawn control's calls into its live program, as OpenUINative's
- * `acceptsInteractions` and `attempt`: the control is [enabled] only with a
- * live program that is not blocked (streaming, or a bundle not settled:
- * upstream disables its controls then, Live.swift's `acceptsInteractions`),
- * and not while the control's own call is still running, so one press runs
- * one action. Text fields (Input, TextArea, #264) don't use it: every
- * keystroke is a call, and disabling the field while one runs would drop its
- * focus and the keyboard's composition, so they are disabled only with no live
- * program or while it is blocked, and keep a refusal in [LiveProgram.failure]
- * themselves. A call is made on the composition's main-thread scope, so it
+ * `acceptsInteractions` and `attempt`: the control is [enabled] unless its
+ * live program is blocked (streaming, or a bundle not settled: upstream
+ * disables its controls then, Live.swift's `acceptsInteractions`) or the
+ * control's own call is still running, so one press runs one action. With no
+ * live program it is enabled and [launch] does nothing, as OpenUINative's.
+ * Disabling it while its own call runs is not upstream's: upstream's form
+ * check runs synchronously inside the click, so a second click can't arrive
+ * before the first returns; here the check runs off the main thread, and
+ * staying enabled would let a second press submit in between. Text fields
+ * (Input, TextArea, #264) don't use it: every keystroke is a call, and
+ * disabling the field while one runs would drop its focus and the keyboard's
+ * composition, so they keep a refusal in [LiveProgram.failure] themselves. A call is made on the composition's main-thread scope, so it
  * ends with the control: one whose check is still running when the control
  * leaves the screen is cancelled and runs nothing, and one that has started
  * its turn in the core finishes it (ADR 0020). A typed refusal (stale,
@@ -62,9 +69,9 @@ internal val LocalForm: ProvidableCompositionLocal<FormDrawing?> = staticComposi
 internal class ControlCall(private val live: LiveProgram?, private val scope: CoroutineScope) {
     private var running by mutableStateOf(false)
 
-    val enabled: Boolean get() = live != null && !live.isBlocked && !running
+    val enabled: Boolean get() = live == null || (!live.isBlocked && !running)
 
-    /** Makes [call] with the live program, if the control is [enabled]; otherwise nothing. */
+    /** Makes [call] with the live program, if there is one and the control is [enabled]; otherwise nothing. */
     fun launch(call: suspend (LiveProgram) -> Unit) {
         val live = live ?: return
         if (!enabled) return
