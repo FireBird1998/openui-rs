@@ -236,9 +236,14 @@ MainActor.assumeIsolated {
 # only pool threads those three reads). Every test target the package declares
 # must be listed here; the audit proves each declared test ran exactly once,
 # in its own invocation.
+# NativeTestWatchdogTests runs alone for the same reason: each of its eight
+# exit tests holds one or two pool threads in blocking reads of its child's
+# output (and back channel) for 3-18 s while the child runs, so two that
+# overlap could block the parallel run's whole pool on that runner (#254).
 NATIVE_RUNS = (
     ("OpenUINativeTests", None, ()),
     ("OpenUINativeTests", "MainThreadStallTests", ("--no-parallel",)),
+    ("OpenUINativeTests", "NativeTestWatchdogTests", ("--no-parallel",)),
     ("OpenUIIntelligentUITests", None, ("--no-parallel",)),
 )
 DISCOVERY_TIMEOUT = 15 * 60

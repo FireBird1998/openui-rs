@@ -2757,6 +2757,20 @@ which the log doesn't yet time separately.
 `scripts/check-viewer.sh` applies it to OpenUINative, the viewer, the chat app
 and the component gallery, and checks the other packages even if the native tests fail.
 
+`NativeTestWatchdogTests` (OpenUINativeTests) also runs on its own (#254),
+so OpenUINative has four invocations, not three: the parallel
+`OpenUINativeTests` run skips both `MainThreadStallTests` and
+`NativeTestWatchdogTests`, and `NativeTestWatchdogTests` runs alone with
+`--no-parallel` after `MainThreadStallTests` and before
+`OpenUIIntelligentUITests`. Eight of its nine tests are exit tests. Each one's
+parent holds one or two Swift concurrency threads in blocking reads of its
+child's output and back channel for 3-18 s. On GitHub's 3-core runner, two
+that overlapped could block the parallel run's whole pool, as the stall test
+did. Run serially on a development Mac, the suite took 82.6 s. That figure
+comes from this Mac, not the runner, and the 15-minute budget the package
+shares now includes it. The same audit applies: each test of the suite must
+finish in its own invocation and in no other.
+
 `OpenUIIntelligentUITests` runs serially because its suites share one main
 actor. In parallel, most of a test's reported time was queueing behind other
 tests for that actor, not its own work. On GitHub's runner (runs 46073653498
