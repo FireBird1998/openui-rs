@@ -329,11 +329,16 @@ root = BarChart(["day",""], ${'$'}rows)""")
     }
 
     @Test fun theLabelInkCheckCatchesAClipPlantedOverHalfTheScreen() {
-        val category = "Northern region quarterly revenue total"
+        val category = "Northern region quarterly revenue total for the whole year"
         draw("""root = BarChart(["$category"], [Series("Net",[4])])""")
         plot("Grouped bar chart, 1 category, 1 series")
         val whole = compose.onNodeWithText(category, useUnmergedTree = true).fetchSemanticsNode()
-        assertTrue("the label crosses the middle", whole.unclippedBoundsInRoot().right > rootWidth() / 2)
+        // The end window inkAtBothEnds reads (the last 15% of the first line) lies wholly past the middle.
+        val firstLine = whole.textLayout()
+        val start = whole.unclippedBoundsInRoot().left
+        val lineEnd = start + firstLine.getLineRight(0)
+        val window = start + firstLine.getLineLeft(0) + (firstLine.getLineRight(0) - firstLine.getLineLeft(0)) * 0.85f
+        assertTrue("the label's end window ($window..$lineEnd) is past the middle", window > rootWidth() / 2)
         assertTrue("unclipped, the label has ink at both ends", inkAtBothEnds(whole))
         draw("""root = BarChart(["$category"], [Series("Net",[4])])""", host = Host(halfClip = true))
         plot("Grouped bar chart, 1 category, 1 series")
