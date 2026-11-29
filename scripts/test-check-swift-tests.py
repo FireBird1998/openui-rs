@@ -369,6 +369,11 @@ sys.exit(gate([root]))
                 packages[package] = ("\n".join(tests), event_log(records))
             swift.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\n"
                              "if 'build' in sys.argv: sys.exit(0)\n"
+                             "if '--driver-mode=swiftc' in sys.argv:\n"
+                             "    program = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                             "    program.write_text('#!/bin/sh\\nexec ' + repr(str(Path(__file__).resolve())) + ' -e probe\\n')\n"
+                             "    program.chmod(0o755)\n"
+                             "    sys.exit(0)\n"
                              "if '-e' in sys.argv: print('present unlocked minimises shows'); sys.exit(0)\n"
                              f"{FAKE_RUN}\n"
                              f"packages = {packages!r}\n"
@@ -500,7 +505,7 @@ sys.exit(gate([root]))
     def run_gate(self, events, status=0, inventory=f"{ONE}\n{TWO}\n", package="example",
                  screen="present", locked=False, minimises=True, occluded=False, probe=None, github=False, output="", stderr="",
                  discovery_stderr="", read_size=None, hang=False, log=None, also=None, options=(), per_target=None,
-                 overrides=None, probe_after=None):
+                 overrides=None, probe_after=None, probe_build_status=0, probe_sleep=0):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             swift = directory / "swift"
@@ -513,10 +518,19 @@ sys.exit(gate([root]))
             # probe_after answers every display probe after the first, as a
             # display that changes during the run does.
             swift.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\nimport time\n"
+                             "if '--driver-mode=swiftc' in sys.argv:\n"
+                             "    builds = Path(__file__).with_name('probe-builds')\n"
+                             "    builds.write_text(str(int(builds.read_text()) + 1 if builds.exists() else 1))\n"
+                             f"    if {probe_build_status!r}: sys.exit({probe_build_status!r})\n"
+                             "    program = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+                             "    program.write_text('#!/bin/sh\\nexec ' + repr(str(Path(__file__).resolve())) + ' -e probe\\n')\n"
+                             "    program.chmod(0o755)\n"
+                             "    sys.exit(0)\n"
                              "if '-e' in sys.argv:\n"
                              "    probes = Path(__file__).with_name('probes')\n"
                              "    seen = int(probes.read_text()) if probes.exists() else 0\n"
                              "    probes.write_text(str(seen + 1))\n"
+                             f"    time.sleep({probe_sleep!r})\n"
                              f"    print({probe!r} if seen == 0 or {probe_after is None!r} else {probe_after!r})\n"
                              "    sys.exit(0)\n"
                              f"{FAKE_RUN}\n"
@@ -1022,6 +1036,32 @@ sys.exit(gate([root]))
         asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
         result = self.menu_run(self.FRAME_TESTS, screen="asleep", occluded=True, reasons=asleep)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_probe_is_built_once_and_its_build_and_answers_are_timed_in_the_log(self):
+        result = self.menu_run((), screen="present")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("display probe built in"), 1)
+        self.assertEqual(result.stdout.count("display probe answered in"), 2)
+        self.assertFalse(any("-e" in argv for argv in result.invocations), result.invocations)
+        result = self.menu_run((), screen="present", github=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("display probe built in"), 1)
+        self.assertEqual(result.stdout.count("display probe answered in"), 1)
+
+    def test_a_probe_that_cannot_answer_on_github_fails_the_gate_and_allows_no_cancel(self):
+        name = self.OCCLUSION_TESTS[0]
+        cancel = {"cancels": (name,), "reasons": {name: self.OCCLUDED}, "occluded": True, "github": True}
+        result = self.menu_run((), probe_build_status=1, **cancel)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("could not build the macOS display probe (exit 1)", result.stderr)
+        self.assertFalse(any("--event-stream-output-path" in argv for argv in result.invocations))
+        result = self.menu_run((), probe_sleep=3, overrides={"DISPLAY_PROBE_TIMEOUT": 1}, **cancel)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("timed out after 1s waiting for the macOS display probe", result.stderr)
+        self.assertFalse(any("--event-stream-output-path" in argv for argv in result.invocations))
+        result = self.menu_run((), probe="present unlocked minimises", **cancel)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("could not determine whether a macOS display is available", result.stderr)
 
     def test_the_minimise_tests_must_be_distinguishable_in_discovery(self):
         for names in [self.DISPLAY_TESTS, self.DISPLAY_TESTS + self.MINIMISE_TESTS * 2]:

@@ -8,6 +8,7 @@ runs on its own (see NATIVE_RUNS); other packages run in one.
 """
 import collections
 from contextlib import nullcontext
+import atexit
 import ctypes
 import json
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 import re
 import select
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -163,11 +165,22 @@ PACKAGE_OCCLUSION_TESTS = {NATIVE_PACKAGE: OCCLUSION_TESTS}
 # third matches WindowMinimise: whether AppKit minimises a small probe window
 # once the window server shows it. The fourth says whether that probe window
 # was shown unoccluded within a second ("shows") or stayed occluded.
+# The probe is compiled once per gate run and then run as a program, and it
+# names each stage on standard error with its time, so a slow or stuck stage
+# shows in the log (run 46214604486: `swift -e` gave no answer in 30 s on
+# GitHub's runner, which had never run it before).
 DISPLAY_PROBE = """
 import AppKit
 final class Counter: NSObject { var ticks = 0; @objc func tick(_ link: CADisplayLink) { ticks += 1 } }
+let probeStart = Date()
+func stage(_ name: String) {
+    let seconds = String(format: "%.2f", Date().timeIntervalSince(probeStart))
+    FileHandle.standardError.write(Data("display probe: \\(name) at \\(seconds)s\\n".utf8))
+}
+stage("started")
 MainActor.assumeIsolated {
     _ = NSApplication.shared
+    stage("application created")
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     let lock = (session?["CGSSessionScreenIsLocked"] as? Bool) == true ? "locked" : "unlocked"
     var screen = "present"
@@ -187,6 +200,7 @@ MainActor.assumeIsolated {
     } else {
         screen = "absent"
     }
+    stage("screen \\(screen)")
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 48, height: 48),
                           styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -194,14 +208,17 @@ MainActor.assumeIsolated {
     let shown = Date(timeIntervalSinceNow: 1)
     while !window.occlusionState.contains(.visible), Date() < shown { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
     let occlusion = window.occlusionState.contains(.visible) ? "shows" : "occluded"
+    stage("probe window \\(occlusion)")
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
     window.miniaturize(nil)
     let deadline = Date(timeIntervalSinceNow: 3)
     while !window.isMiniaturized, Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
     let minimise = window.isMiniaturized ? "minimises" : "refuses"
+    stage("probe window \\(minimise) a minimise")
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.close()
     print(screen, lock, minimise, occlusion)
+    stage("answered")
 }
 """
 # OpenUINative runs one `swift test` per test target, each filtered to its
@@ -226,6 +243,9 @@ NATIVE_RUNS = (
 )
 DISCOVERY_TIMEOUT = 15 * 60
 DISPLAY_PROBE_TIMEOUT = 30
+# Building the probe is a separate step with its own budget, inside the gate's
+# deadline. Locally it takes 0.4 s, or 3.2 s with an empty module cache.
+DISPLAY_PROBE_BUILD_TIMEOUT = 180
 # Each `swift test` invocation's own deadline. While it equals GATE_TIMEOUT,
 # the gate deadline, which starts earlier, always fires first.
 RUN_TIMEOUT = 10 * 60
@@ -396,9 +416,33 @@ def runner_names(tests):
     return collections.Counter(test.split(".", 1)[1].rsplit("/", 1)[-1] for test in tests)
 
 
+_display_probe = []
+
+
+def display_probe():
+    """Build DISPLAY_PROBE once per gate run; return the program's path."""
+    if _display_probe:
+        return _display_probe[0]
+    directory = Path(tempfile.mkdtemp(prefix="swift-test-gate-probe-"))
+    atexit.register(shutil.rmtree, directory, True)
+    source = directory / "main.swift"
+    source.write_text(DISPLAY_PROBE)
+    program = directory / "display-probe"
+    started = time.monotonic()
+    status, _ = run_swift(["swift", "--driver-mode=swiftc", str(source), "-o", str(program)],
+                          "the macOS display probe to build", DISPLAY_PROBE_BUILD_TIMEOUT)
+    if status or not program.exists():
+        raise IncompleteRun(f"could not build the macOS display probe (exit {status})")
+    report(f"Swift test gate: display probe built in {time.monotonic() - started:.1f}s", sys.stdout)
+    _display_probe.append(program)
+    return program
+
+
 def display_facts(when=""):
     """Run DISPLAY_PROBE: (screen, lock, minimise, occlusion), reported on one line."""
-    status, output = run_swift(["swift", "-e", DISPLAY_PROBE], "the macOS display probe", DISPLAY_PROBE_TIMEOUT)
+    started = time.monotonic()
+    status, output = run_swift([str(display_probe())], "the macOS display probe", DISPLAY_PROBE_TIMEOUT)
+    report(f"Swift test gate: display probe answered in {time.monotonic() - started:.1f}s", sys.stdout)
     facts = output.split()
     if (status or len(facts) != 4 or facts[0] not in {"absent", "asleep", "present"}
             or facts[1] not in {"locked", "unlocked"} or facts[2] not in {"minimises", "refuses"}
