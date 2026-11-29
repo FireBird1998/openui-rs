@@ -2,6 +2,9 @@ package dev.openui.compose
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,14 +42,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.CollectionItemInfo
+import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.verticalScrollAxisRange
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
@@ -55,6 +66,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonNull
 
@@ -399,6 +412,21 @@ private class RowLines {
 }
 
 /**
+ * A table's scrolling within itself, used only along a side on which the
+ * whole table is too big to be laid out ([tallestInline]): rows whose
+ * heights add up past it in an unbounded height, or columns whose widths add
+ * up past it. Compose refuses a layout past 2^24 - 1 pixels in either
+ * direction, so such a table is the window's size on that side and scrolls
+ * through all of it, as a tall container does (FlexBox); nothing is cut.
+ */
+private class GridScroll {
+    var x by mutableFloatStateOf(0f)
+    var y by mutableFloatStateOf(0f)
+    var rangeX by mutableFloatStateOf(0f)
+    var rangeY by mutableFloatStateOf(0f)
+}
+
+/**
  * The header and rows [start] to [end] of [columns], as one layout: each
  * column as wide as its widest cell, each row as tall as its tallest, and
  * the columns widened in proportion to fill the width it is given.
@@ -411,7 +439,22 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
     val density = LocalDensity.current
     // A text longer than a Material Text is laid out on one line is laid out
     // by LongText, which wraps; it is given the window's width to wrap in.
-    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val window = LocalWindowInfo.current.containerSize
+    val windowWidth = window.width
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val scroll = remember { GridScroll() }
+    // A drag's delta moves the content; the offset grows toward the end
+    // (leftward content in a left-to-right table, rightward in a right-to-left one).
+    val scrollX = rememberScrollableState { delta ->
+        val old = scroll.x
+        scroll.x = (old + if (rtl) delta else -delta).coerceIn(0f, scroll.rangeX)
+        if (rtl) scroll.x - old else old - scroll.x
+    }
+    val scrollY = rememberScrollableState { delta ->
+        val old = scroll.y
+        scroll.y = (old - delta).coerceIn(0f, scroll.rangeY)
+        old - scroll.y
+    }
     val rows = end - start
     val cellPadding = 12.dp
     val cells = ArrayList<@Composable () -> Unit>()
@@ -447,17 +490,37 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
             .clip(shape)
             .horizontalScroll(rememberScrollState()),
     ) {
+        var chain: Modifier = Modifier.semantics { collectionInfo = CollectionInfo(rows + 1, columns.size) }
+        if (scroll.rangeX > 0f || scroll.rangeY > 0f) {
+            chain = chain
+                .semantics {
+                    if (scroll.rangeX > 0f) horizontalScrollAxisRange = ScrollAxisRange(value = { scroll.x }, maxValue = { scroll.rangeX })
+                    if (scroll.rangeY > 0f) verticalScrollAxisRange = ScrollAxisRange(value = { scroll.y }, maxValue = { scroll.rangeY })
+                    scrollBy { x, y ->
+                        val oldX = scroll.x
+                        val oldY = scroll.y
+                        scroll.x = (oldX + x).coerceIn(0f, scroll.rangeX)
+                        scroll.y = (oldY + y).coerceIn(0f, scroll.rangeY)
+                        scroll.x != oldX || scroll.y != oldY
+                    }
+                }
+                .scrollable(scrollX, Orientation.Horizontal, enabled = scroll.rangeX > 0f)
+                .scrollable(scrollY, Orientation.Vertical, enabled = scroll.rangeY > 0f)
+                .drawWithContent { clipRect { this@drawWithContent.drawContent() } }
+        }
         Layout(
             contents = cells,
-            modifier = Modifier
-                .semantics { collectionInfo = CollectionInfo(rows + 1, columns.size) }
+            modifier = chain
                 .drawBehind {
                     val tops = lines.tops
                     val stroke = density.density
+                    val offset = scroll.y
                     for (i in 1 until tops.size - 1) {
+                        val top = tops[i] - offset
+                        if (top > size.height || tops[i + 1] - offset < 0f) continue
                         // Every other body row tinted, as upstream's `nth-child(even)`.
-                        if (i % 2 == 0) drawRect(tint, Offset(0f, tops[i].toFloat()), Size(size.width, (tops[i + 1] - tops[i]).toFloat()))
-                        drawRect(line, Offset(0f, tops[i].toFloat()), Size(size.width, stroke))
+                        if (i % 2 == 0) drawRect(tint, Offset(0f, top), Size(size.width, (tops[i + 1] - tops[i]).toFloat()))
+                        drawRect(line, Offset(0f, top), Size(size.width, stroke))
                     }
                 },
         ) { measurables, constraints ->
@@ -472,10 +535,17 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
                 widths[i % count] = maxOf(widths[i % count], p.width)
                 heights[i / count] = maxOf(heights[i / count], p.height)
             }
-            val natural = widths.sum()
-            val width = maxOf(natural, constraints.minWidth)
-            if (width > natural && natural > 0) {
-                val extra = width - natural
+            // Summed as Longs: columns or rows past Compose's bound would overflow an Int sum.
+            val natural = widths.fold(0L) { sum, w -> sum + w }
+            val tooWide = natural > tallestInline
+            val width = if (tooWide) {
+                // The width it is shown in (the box's, as upstream's `width: 100%`), and it scrolls itself.
+                (if (constraints.minWidth > 0) constraints.minWidth else windowWidth).coerceIn(1, tallestInline)
+            } else {
+                maxOf(natural.toInt(), constraints.minWidth)
+            }
+            if (!tooWide && width > natural && natural > 0) {
+                val extra = width - natural.toInt()
                 var given = 0
                 for (c in 0 until count) {
                     val share = if (c == count - 1) extra - given else (extra.toLong() * widths[c] / natural).toInt()
@@ -483,16 +553,43 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
                     given += share
                 }
             }
+            val total = heights.fold(0L) { sum, h -> sum + h }
+            val tooTall = !constraints.hasBoundedHeight && total > tallestInline
+            val height = when {
+                tooTall -> window.height.coerceIn(1, tallestInline)
+                else -> constraints.constrainHeight(total.coerceAtMost(largestLayout.toLong()).toInt())
+            }
+            // Row tops as Longs would be exact past 2^31; each row is at most
+            // tallestInline and a page holds eleven, so Ints hold them.
             val tops = IntArray(rows + 2)
             for (r in 0..rows) tops[r + 1] = tops[r] + heights[r]
-            lines.tops = tops
-            lines.width = width
-            layout(width, tops[rows + 1]) {
-                var x = 0
+            val rangeX = if (tooWide) (natural - width).toFloat() else 0f
+            val rangeY = if (tooTall) (total - height).toFloat() else 0f
+            layout(width, height) {
+                // Written while placing, not while measuring, as FlexBox does.
+                lines.tops = tops
+                lines.width = width
+                if (rangeX != scroll.rangeX) {
+                    scroll.rangeX = rangeX
+                    scroll.x = scroll.x.coerceIn(0f, rangeX)
+                }
+                if (rangeY != scroll.rangeY) {
+                    scroll.rangeY = rangeY
+                    scroll.y = scroll.y.coerceIn(0f, rangeY)
+                }
+                val offsetX = scroll.x.toLong()
+                val offsetY = scroll.y.toInt()
+                var x = 0L
                 placeables.forEachIndexed { i, p ->
                     val c = i % count
-                    if (c == 0) x = 0
-                    p.place(x, tops[i / count])
+                    if (c == 0) x = 0L
+                    // Relative: a right-to-left table puts its first column on
+                    // the right, as a browser's table in a `dir="rtl"` page does.
+                    val at = x - offsetX
+                    // A cell wholly outside the view is placed just outside it, so
+                    // no position past what an Int holds is asked of Compose.
+                    val shownX = at.coerceIn(-p.width.toLong() - 1, width.toLong() + 1).toInt()
+                    p.placeRelative(shownX, tops[i / count] - offsetY)
                     x += widths[c]
                 }
             }
