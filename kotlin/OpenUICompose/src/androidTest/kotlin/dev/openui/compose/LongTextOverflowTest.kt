@@ -122,11 +122,23 @@ class LongTextOverflowTest {
     @Test
     fun aLongTextKeepsTheMinimumItsWorkerFoundAndDrawsInsideItsBox() {
         val text = longText(268_000)
-        // In one Card, so the strip between it and zz is that Card's surface
-        // on any screen (beside a second Card, a 320 px screen put that Card's
-        // edge in the strip).
-        val source = "root = Card([Stack([TextContent(\"$text\"), TextContent(\"zz\")], \"row\")])"
-        for ((name, drawing) in listOf("unwrapped" to ElementDrawing(), "Box" to boxWrapper)) {
+        longTextBeforeZz(text, "root = Card([Stack([TextContent(\"$text\"), TextContent(\"zz\")], \"row\")])", "in a Card")
+    }
+
+    /**
+     * The same in tree 1's shape, as the round-5 review drew it: the row in
+     * the first of two growing Cards in a row, short of room, so the row
+     * spills out of its Card toward the second.
+     */
+    @Test
+    fun aLongTextInTree1sShapeKeepsTheMinimumItsWorkerFoundAndDrawsInsideItsBox() {
+        val text = longText(268_000)
+        longTextBeforeZz(text, "root = Stack([Card([Stack([TextContent(\"$text\"), TextContent(\"zz\")], \"row\")]), Card([TextContent(\"x\")])], \"row\")", "in tree 1's shape")
+    }
+
+    private fun longTextBeforeZz(text: String, source: String, scene: String) {
+        for ((wrapping, drawing) in listOf("unwrapped" to ElementDrawing(), "Box" to boxWrapper)) {
+            val name = "$scene $wrapping"
             layouts.clear()
             found.clear()
             val heartbeat = MainHeartbeat().also(heartbeats::add)
@@ -150,7 +162,10 @@ class LongTextOverflowTest {
             val pieces = layouts.last().second
             val strip = Rect(rect.left + box, rect.top, zz.rect.left, rect.top + 400f)
             val inkBetween = compose.inkIn(strip)
-            Log.i("OpenUICompose", "LongTextOverflowTest row $name: heartbeat ${heartbeat.longestGapMs} ms, min $min, box $box, laid ${pieces.first().layout.width}, inkBetween $inkBetween, zz lefts $zzLefts, $zz")
+            val cards = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+                .fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
+            val x = compose.onAllNodesWithText("x", useUnmergedTree = true).fetchSemanticsNodes().map { it.unclippedBoundsInRoot() }
+            Log.i("OpenUICompose", "LongTextOverflowTest row $name: heartbeat ${heartbeat.longestGapMs} ms, min $min, box $box, laid ${pieces.first().layout.width}, text $rect, strip $strip, inkBetween $inkBetween, zz lefts $zzLefts, $zz, cards $cards, x $x")
             assertTrue("$name: the main thread was held ${heartbeat.longestGapMs} ms, under 1000", heartbeat.longestGapMs < 1_000)
             assertTrue("$name: its box $box is at least the minimum its worker found, $min", box >= min && min > 0)
             assertTrue("$name: laid out at its box's width", pieces.all { it.layout.width == box })
