@@ -122,15 +122,16 @@ internal fun numberCell(value: PropValue?): Double {
     return word.toDoubleOrNull() ?: 0.0
 }
 
-internal fun prepareCartesian(element: Element, hidden: Set<String>): PreparedChart? {
-    val table = readTable(element) ?: return null
-    if (table.labels.isEmpty()) return null
+internal fun prepareCartesian(element: Element, hidden: Set<String>): PreparedChart {
     val bar = element.typeName == "BarChart"
     val variant = when (val word = element.prop("variant").scalarText()) {
         "stacked" -> if (bar) word else "natural"
         "step", "linear" -> if (bar) "grouped" else word
         else -> if (bar) "grouped" else "natural"
     }
+    val kind = variant.replaceFirstChar(Char::uppercase) + if (bar) " bar chart" else " line chart"
+    val table = readTable(element)
+    if (table == null || table.labels.isEmpty()) return EmptyChart("$kind, no categories to draw")
     val visible = table.series.indices.filter { table.series[it].name !in hidden }
     val max = visible.maxOfOrNull { i -> table.series[i].values.values.maxOfOrNull(::abs) ?: 0.0 } ?: 0.0
     // Keep Vico's tick/stack arithmetic in range even for the ends of the Double domain.

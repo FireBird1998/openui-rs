@@ -22,7 +22,7 @@ private class Slice(val label: String, val value: Double, val position: Int) {
 }
 private class Sector(val colorIndex: Int, val start: Float, val sweep: Float)
 
-internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart? {
+internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart {
     val labels = element.items("labels")
     val values = element.items("values")
     val slices = if (labels.isNotEmpty() && values.isNotEmpty()) {
@@ -37,9 +37,11 @@ internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart? {
                 numberCell(slice.prop("value")), i)
         }
     }.sortedByDescending { it.value }
-    if (slices.isEmpty()) return null
     val donut = element.prop("variant").scalarText() == "donut"
     val semi = element.prop("appearance").scalarText() == "semiCircular"
+    val kind = if (donut) "donut" else "pie"
+    val title = if (semi) "Semicircular $kind" else kind.replaceFirstChar(Char::uppercase)
+    if (slices.isEmpty()) return EmptyChart("$title chart, no slices to draw")
     val visible = slices.filter { it.label !in hidden }
     // Divide before summing: two finite sectors of Double.MAX_VALUE still make two halves.
     val unbounded = visible.any { !it.value.isFinite() }
@@ -54,10 +56,14 @@ internal fun preparePie(element: Element, hidden: Set<String>): PreparedChart? {
             angle += sweep
         }
     }
-    val kind = if (donut) "donut" else "pie"
-    val title = if (semi) "Semicircular $kind" else kind.replaceFirstChar(Char::uppercase)
     val count = if (visible.size == 1) "1 slice" else "${visible.size} slices"
-    return Pie(slices, sectors, donut, semi, hidden, "$title chart, $count", unbounded,
+    // Say what is drawn: a slice that isn't positive stays in the legend with no arc.
+    val drawn = when (sectors.size) {
+        visible.size -> ""
+        0 -> ", none drawn"
+        else -> ", ${sectors.size} drawn"
+    }
+    return Pie(slices, sectors, donut, semi, hidden, "$title chart, $count$drawn", unbounded,
         visible.distinctBy { it.label }.size)
 }
 
@@ -67,7 +73,9 @@ private class Pie(
 ) : PreparedChart {
     @Composable
     override fun Draw(colors: List<Color>, toggle: (String) -> Unit) {
-        Canvas(Modifier.fillMaxWidth().height(defaultPlotHeight.dp).semantics { contentDescription = description }) {
+        // No arc to draw: the summary is shown in place of an empty canvas.
+        if (sectors.isEmpty()) OpenUIText(description, MaterialTheme.typography.labelMedium)
+        else Canvas(Modifier.fillMaxWidth().height(defaultPlotHeight.dp).semantics { contentDescription = description }) {
             val radius = minOf(size.width / 2, if (semi) size.height else size.height / 2)
             val cy = if (semi) (size.height + radius) / 2 else size.height / 2
             val thickness = radius * 0.4f

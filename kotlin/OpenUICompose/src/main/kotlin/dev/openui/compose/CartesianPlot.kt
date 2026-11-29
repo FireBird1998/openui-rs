@@ -16,20 +16,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberBottom
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberStart
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLine
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
 import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
 import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
 import com.patrykandpatrick.vico.compose.common.component.rememberLineComponent
 import com.patrykandpatrick.vico.compose.common.fill
@@ -37,13 +37,18 @@ import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 import com.patrykandpatrick.vico.core.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.core.cartesian.CartesianMeasuringContext
 import com.patrykandpatrick.vico.core.cartesian.Scroll
+import com.patrykandpatrick.vico.core.cartesian.Zoom
 import com.patrykandpatrick.vico.core.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.core.cartesian.axis.VerticalAxis
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianChartModel
 import com.patrykandpatrick.vico.core.cartesian.data.CartesianValueFormatter
+import com.patrykandpatrick.vico.core.cartesian.data.ColumnCartesianLayerModel
 import com.patrykandpatrick.vico.core.cartesian.data.LineCartesianLayerModel
 import com.patrykandpatrick.vico.core.cartesian.layer.ColumnCartesianLayer
 import com.patrykandpatrick.vico.core.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.core.cartesian.layer.MutableCartesianLayerDimensions
+import com.patrykandpatrick.vico.core.common.MeasuringContext
+import com.patrykandpatrick.vico.core.common.component.TextComponent
 import com.patrykandpatrick.vico.core.common.data.ExtraStore
 
 internal class CartesianPlot(
@@ -67,8 +72,11 @@ internal class CartesianPlot(
         append(if (bar) " bar chart, " else " line chart, ")
         append(labels.size)
         append(if (labels.size == 1) " category, " else " categories, ")
-        append(visible.size)
-        append(" series")
+        // Say what is drawn: with no series there is no plot, only the categories.
+        if (visible.isEmpty()) append("no series to draw") else {
+            append(visible.size)
+            append(" series")
+        }
     }
 
     private fun categoryName(index: Int): String = labels[index].ifEmpty { "Category ${index + 1}" }
@@ -89,9 +97,7 @@ internal class CartesianPlot(
             OpenUIText(if (unbounded) "Chart contains an infinite value" else description, typography.labelMedium)
         }
         if (xTitle.isNotEmpty()) OpenUIText(xTitle, typography.labelMedium)
-        val window = LocalWindowInfo.current.containerSize.width
-        // Before the window is measured its size reads zero; that is no bound.
-        val width = if (window > 0) with(LocalDensity.current) { window.toDp() } else Dp.Infinity
+        val width = windowWidth()
         LazyRow(Modifier.fillMaxWidth()) {
             items(labels.size) { i ->
                 OpenUIText(categoryName(i), typography.labelMedium, Modifier.widthIn(max = width).selectable(
@@ -108,11 +114,13 @@ internal class CartesianPlot(
 
     @Composable
     private fun Plot(data: CartesianChartModel, colors: List<Color>, selected: Int) {
+        val axisLabel = rememberAxisLabelComponent()
+        val ticks = remember(this, axisLabel) { TickLabels(labels.size, ::categoryName, axisLabel) }
         val layer = if (bar) {
             val strokes = colors.map { rememberLineComponent(fill(it), columnWidth.dp) }
             val provider = remember(strokes, this) { ColumnCartesianLayer.ColumnProvider.series(styles(strokes)) }
-            remember(provider, variant) {
-                FixedWidthColumns(provider, if (variant == "stacked") ColumnCartesianLayer.MergeMode.Stacked else grouped)
+            remember(provider, variant, ticks) {
+                FixedWidthColumns(provider, if (variant == "stacked") ColumnCartesianLayer.MergeMode.Stacked else grouped, ticks)
             }
         } else {
             val connector = remember(variant) {
@@ -128,40 +136,35 @@ internal class CartesianPlot(
                 LineCartesianLayer.rememberLine(LineCartesianLayer.LineFill.single(fill(it)),
                     pointConnector = connector, pointProvider = dot)
             }
-            remember(lines, this) { SequentialLines(individualLines, IndexedLines(styles(lines))) }
+            remember(lines, this, ticks) { SequentialLines(individualLines, IndexedLines(styles(lines)), ticks) }
         }
-        val windowWidth = LocalWindowInfo.current.containerSize.width
-        val x = remember(this, windowWidth) {
-            CartesianValueFormatter { _, v, _ ->
+        val x = remember(ticks) {
+            CartesianValueFormatter { context, v, _ ->
                 val index = v.toInt()
                 // Vico also formats candidate ticks during measurement and requires a
                 // nonempty result. Leave an out-of-domain tick visually blank.
-                if (index !in labels.indices) return@CartesianValueFormatter " "
-                val label = categoryName(index)
-                // A label longer in characters than the window is wide in pixels cannot serve
-                // as an axis tick. The category strip still gives its full text and value.
-                if (label.length > windowWidth) (index + 1).toString() else label
+                if (index !in labels.indices) " " else ticks.text(context, index)
             }
         }
         val y = remember(scale) { CartesianValueFormatter { _, v, _ -> chartNumber(v * scale) } }
-        val window = LocalWindowInfo.current.containerSize.height
-        val viewportHeight = with(LocalDensity.current) { window.toDp() }
-        // A height that isn't positive would draw nothing: the plot keeps its default.
-        // An unmeasured window (zero) is no bound.
-        val wanted = height?.takeIf { it > 0.0 } ?: defaultPlotHeight
-        val plotHeight = (if (window > 0) wanted.coerceAtMost(viewportHeight.value.toDouble()) else wanted).toFloat().dp
+        // Never shorter than OpenUINative's 180-point minimum, so a small or rounding height
+        // never draws an empty plot; never taller than the window. ChartColumn then gives the
+        // category strip and legend their room first.
+        val wanted = (height ?: defaultPlotHeight).coerceAtMost(windowHeight().value.toDouble())
+        val plotHeight = wanted.coerceAtLeast(defaultPlotHeight).toFloat().dp
         val scroll = rememberVicoScrollState()
+        // Zooming out past the content's own width would narrow the ticks below their labels.
+        val zoom = rememberVicoZoomState(initialZoom = remember { Zoom.max(Zoom.fixed(), Zoom.Content) },
+            minZoom = remember { Zoom.max(Zoom.fixed(), Zoom.Content) })
         LaunchedEffect(scroll, selected) { scroll.scroll(Scroll.Absolute.x(selected.toDouble(), bias = 0.5f)) }
         CartesianChartHost(
             scrollState = scroll,
+            zoomState = zoom,
             chart = rememberCartesianChart(layer, getXStep = { 1.0 },
-                // A tick label's width doesn't pad the plot: a long first or last category
-                // would otherwise push its own bar out of the viewport. The selector has it whole.
-                bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = x,
-                    itemPlacer = remember { HorizontalAxis.ItemPlacer.aligned(addExtremeLabelPadding = false) }),
+                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, valueFormatter = x),
                 startAxis = VerticalAxis.rememberStart(valueFormatter = y)),
             model = data,
-            modifier = Modifier.fillMaxWidth().height(plotHeight).semantics {
+            modifier = Modifier.layoutId(PlotSlot).fillMaxWidth().height(plotHeight).semantics {
                 contentDescription = description
                 stateDescription = categoryName(selected)
             },
@@ -195,8 +198,15 @@ private class IndexedLines(val styles: List<LineCartesianLayer.Line>) : LineCart
 }
 
 private class SequentialLines(
-    val series: List<LineCartesianLayerModel>, val styles: IndexedLines,
+    val series: List<LineCartesianLayerModel>, val styles: IndexedLines, val ticks: TickLabels,
 ) : LineCartesianLayer(lineProvider = styles) {
+    override fun updateDimensions(
+        context: CartesianMeasuringContext, dimensions: MutableCartesianLayerDimensions, model: LineCartesianLayerModel,
+    ) {
+        super.updateDimensions(context, dimensions, model)
+        dimensions.ensureValuesAtLeast(ticks.slot(context), 0f, 0f, 0f, 0f)
+    }
+
     override fun drawInternal(context: CartesianDrawingContext, model: LineCartesianLayerModel) {
         try {
             for (i in series.indices) {
@@ -215,8 +225,16 @@ private const val columnWidth = 12f
 internal const val defaultPlotHeight = 180.0
 private const val groupGap = 4f
 
-private class FixedWidthColumns(provider: ColumnCartesianLayer.ColumnProvider, mode: ColumnCartesianLayer.MergeMode) :
-    ColumnCartesianLayer(columnProvider = provider, mergeMode = { mode }) {
+private class FixedWidthColumns(
+    provider: ColumnCartesianLayer.ColumnProvider, mode: ColumnCartesianLayer.MergeMode, val ticks: TickLabels,
+) : ColumnCartesianLayer(columnProvider = provider, mergeMode = { mode }) {
+    override fun updateDimensions(
+        context: CartesianMeasuringContext, dimensions: MutableCartesianLayerDimensions, model: ColumnCartesianLayerModel,
+    ) {
+        super.updateDimensions(context, dimensions, model)
+        dimensions.ensureValuesAtLeast(ticks.slot(context), 0f, 0f, 0f, 0f)
+    }
+
     override fun CartesianMeasuringContext.getCumulatedThickness(count: Int): Float = count * columnWidth.pixels
 
     override fun CartesianMeasuringContext.getColumnCollectionWidth(
@@ -224,3 +242,48 @@ private class FixedWidthColumns(provider: ColumnCartesianLayer.ColumnProvider, m
     ): Float = if (mergeMode == ColumnCartesianLayer.MergeMode.Stacked) columnWidth.pixels
         else getCumulatedThickness(entryCollectionSize) + (entryCollectionSize - 1) * groupGap.pixels
 }
+
+/**
+ * The category axis's tick texts, chosen by their width as Vico measures them with the
+ * axis's own label. A category shows its name when that fits across the plot; otherwise
+ * its one-based position (the category selector keeps the whole name). Every tick slot is
+ * at least as wide as the widest shown tick, so Vico never narrows or clips one; the plot
+ * pans instead. Measured once per category for each text scale and plot width.
+ */
+internal class TickLabels(
+    private val count: Int, private val name: (Int) -> String, private val label: TextComponent,
+) {
+    private var scale = Float.NaN
+    private var across = Float.NaN
+    private var shownName = BooleanArray(0)
+    private var widest = 0f
+
+    private fun measure(context: MeasuringContext) {
+        val textScale = context.spToPx(1f)
+        val width = context.canvasBounds.width()
+        if (textScale == scale && width == across) return
+        scale = textScale
+        across = width
+        shownName = BooleanArray(count)
+        widest = 0f
+        for (i in 0 until count) {
+            val full = label.getWidth(context, name(i))
+            // An unmeasured plot (zero wide) is no bound yet.
+            shownName[i] = width <= 0f || full <= width
+            widest = maxOf(widest, if (shownName[i]) full else label.getWidth(context, (i + 1).toString()))
+        }
+    }
+
+    fun text(context: MeasuringContext, index: Int): String {
+        measure(context)
+        return if (shownName[index]) name(index) else (index + 1).toString()
+    }
+
+    /** The narrowest tick slot that holds every shown tick, with a gap between neighbours. */
+    fun slot(context: MeasuringContext): Float {
+        measure(context)
+        return widest + context.dpToPx(tickGap)
+    }
+}
+
+private const val tickGap = 8f
