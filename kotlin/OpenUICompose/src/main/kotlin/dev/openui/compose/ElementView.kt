@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.dp
 
 /**
@@ -46,16 +47,18 @@ private fun LiveTree(live: LiveProgram, modifier: Modifier) {
         count = notices.size + if (root != null) 1 else 0,
         spec = FlexSpec(row = false, gap = 0.dp, align = "stretch", justify = "start", wrap = false),
         modifier = modifier,
+        // The root's element, so a container knows it behind an app's wrapper (OwnMin).
+        element = { if (it >= notices.size) root else null },
     ) { index ->
         if (index < notices.size) LimitNotice(notices[index]) else root?.let { ElementView(it) }
     }
 }
 
-/** A Material 3 notice that what is shown is not the whole program. */
+/** A Material 3 notice that what is shown is not the whole program: this library's own, a container to the column it is in. */
 @Composable
 private fun LimitNotice(text: String) {
     Surface(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        Modifier.layoutId(ItemKind.Container(0)).fillMaxWidth().padding(bottom = 8.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         shape = MaterialTheme.shapes.small,
     ) {
@@ -104,8 +107,11 @@ public class ElementDrawing(
      * component whose props it can't draw. The default is the component's
      * name in an outlined box, so nothing is dropped silently.
      */
-    public val fallback: @Composable (Element) -> Unit = { UnknownElement(it, Modifier) },
+    public val fallback: @Composable (Element) -> Unit = defaultFallback,
 )
+
+/** The default fallback, [UnknownElement]: this library's own text, which a container knows behind an app's wrapper (OwnMin). */
+internal val defaultFallback: @Composable (Element) -> Unit = { UnknownElement(it, Modifier) }
 
 /** The [ElementDrawing] that `ElementView` draws with: the default one unless an app provides its own. */
 public val LocalElementDrawing: ProvidableCompositionLocal<ElementDrawing> =

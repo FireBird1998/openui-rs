@@ -134,8 +134,13 @@ private class SelfScroll {
  * unbreakable run (only by a container of this library's: behind an app's
  * wrapper the text is the wrapper's to size, see the README).
  *
- * Anything without one is a layout this library doesn't own: an app's
- * component, a defined composable, an app's wrapper, an app's fallback. It
+ * Everything this library draws carries one ([BaseComponent]). An app's
+ * wrapper around this library's element is the app's node, but the item is
+ * still the element: its kind and minimum come from the element ([OwnMin]),
+ * so it is laid out as it is unwrapped.
+ *
+ * Anything else without one is a layout this library doesn't own: an app's
+ * component, a defined composable, an app's fallback. It
  * is never asked its intrinsic sizes, since Compose refuses them for any
  * layout that subcomposes (a `LazyRow`, a `BoxWithConstraints`: "Asking for
  * intrinsic measurements of SubcomposeLayout layouts is not supported"), so
@@ -218,6 +223,12 @@ internal fun FlexBox(
     val heights = remember(count) { Array(count) { mutableIntStateOf(0) } }
     val scroll = remember { SelfScroll() }
     val growing = BooleanArray(count) { grows(it) }
+    // Behind an app's wrapper, each item's element, whose kind and
+    // min-content OwnMin works out in measure for this tree only; the
+    // outermost container names the tree's root.
+    val (ownMin, outermost) = currentOwnMin()
+    val elements: Array<Element?>? = if (ownMin != null) Array(count) { element(it) } else null
+    val rootKey: Any? = if (outermost) owner ?: elements?.firstOrNull { it != null } else null
     val gapPx = with(density) { spec.gap.roundToPx() }
     val padPx = with(density) { spec.padding.roundToPx() }
     val scrolling = rememberScrollableState { delta ->
@@ -245,11 +256,11 @@ internal fun FlexBox(
         contents = List(count) { index ->
             @Composable {
                 val drawn = element(index)
-                CompositionLocalProvider(LocalStretch provides drawn?.let { Stretch(it, heights[index]) }) { item(index) }
+                CompositionLocalProvider(LocalStretch provides drawn?.let { Stretch(it, heights[index]) }, LocalOwnMin provides ownMin) { item(index) }
             }
         },
         modifier = chain,
-        measurePolicy = FlexPolicy(spec, growing, heights, gapPx, padPx, windowHeight, scroll),
+        measurePolicy = FlexPolicy(spec, growing, heights, gapPx, padPx, windowHeight, scroll, ownMin, elements, rootKey),
     )
 }
 
@@ -302,9 +313,24 @@ private class FlexPolicy(
     private val pad: Int,
     private val windowHeight: Int,
     private val scroll: SelfScroll,
+    private val ownMin: OwnMin?,
+    private val elements: Array<Element?>?,
+    private val rootKey: Any?,
 ) : MultiContentMeasurePolicy {
-    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult =
-        MeasurePass.run { measureFlex(measurables, constraints) }
+    /** Item [item]'s element as OwnMin works it out; null without a wrapper or for an item that is not an element. */
+    private fun own(item: Int): Own? = elements?.getOrNull(item)?.let { ownMin?.of(it) }
+
+    /** [node]'s kind: its own layout id, or, for a node this library doesn't own (an app's wrapper), its element's. */
+    private fun kindAt(node: IntrinsicMeasurable, item: Int): ItemKind? = kindOf(node) ?: own(item)?.kind
+
+    /** [node]'s min-content: asked of this library's own node; behind a wrapper, from its element, never asked of the wrapper. */
+    private fun minAt(node: IntrinsicMeasurable, item: Int): Int =
+        if (kindOf(node) != null) node.minIntrinsicWidth(Constraints.Infinity) else own(item)?.min ?: 0
+
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        ownMin?.refresh(this, layoutDirection, rootKey)
+        return MeasurePass.run { measureFlex(measurables, constraints) }
+    }
 
     /**
      * The narrowest this container lays its content out without spilling:
@@ -313,15 +339,16 @@ private class FlexPolicy(
      */
     override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int =
         MeasurePass.run {
+            ownMin?.refresh(this, layoutDirection, rootKey)
             if (scroll.minPass == MeasurePass.id && scroll.minHeight == height) return@run scroll.minWidth
             var widest = 0
             var sum = 0
             var count = 0
-            measurables.forEach { nodes ->
+            measurables.forEachIndexed { item, nodes ->
                 nodes.forEach { node ->
                     // A Tag shrinks; a layout this library doesn't own is not asked ([ItemKind]).
-                    val kind = kindOf(node)
-                    val min = if (kind == null || kind == ItemKind.Clips) 0 else node.minIntrinsicWidth(Constraints.Infinity)
+                    val kind = kindAt(node, item)
+                    val min = if (kind == null || kind == ItemKind.Clips) 0 else minAt(node, item)
                     widest = maxOf(widest, min)
                     sum += min
                     count++
@@ -352,7 +379,7 @@ private class FlexPolicy(
         val mins = IntArray(children.size)
         if (boundedWidth) {
             children.forEachIndexed { i, child ->
-                val kind = kindOf(child.measurable)
+                val kind = kindAt(child.measurable, child.item)
                 val needed = when {
                     kind == null || kind == ItemKind.Clips -> false
                     spec.row -> !grows[child.item]
@@ -360,7 +387,7 @@ private class FlexPolicy(
                     else -> true
                 }
                 // A container a column stretches is still as wide as its padding.
-                mins[i] = if (needed) child.measurable.minIntrinsicWidth(Constraints.Infinity) else (kind as? ItemKind.Container)?.floor ?: 0
+                mins[i] = if (needed) minAt(child.measurable, child.item) else (kind as? ItemKind.Container)?.floor ?: 0
             }
         }
         // At least the item's minimum width, from [room].
@@ -374,8 +401,8 @@ private class FlexPolicy(
             val stretch = spec.align == "stretch" && boundedWidth
             var used = 0
             children.forEachIndexed { i, child ->
-                val maxHeight = if (innerHeight == Constraints.Infinity) Constraints.Infinity else (innerHeight - used).coerceAtLeast(0)
                 val width = atLeast(i, innerWidth)
+                val maxHeight = if (innerHeight == Constraints.Infinity) Constraints.Infinity else (innerHeight - used).coerceAtLeast(0)
                 child.placeable = child.measurable.measure(Constraints(if (stretch) width else 0, width, 0, maxHeight))
                 used += child.placeable.height + if (i > 0) gap else 0
             }
@@ -410,7 +437,7 @@ private class FlexPolicy(
             var line = ArrayList<Child>()
             var x = 0
             for (child in children) {
-                val basis = if (grows[child.item]) (kindOf(child.measurable) as? ItemKind.Container)?.floor ?: 0 else child.placeable.width
+                val basis = if (grows[child.item]) (kindAt(child.measurable, child.item) as? ItemKind.Container)?.floor ?: 0 else child.placeable.width
                 if (spec.wrap && line.isNotEmpty() && lineWidth != Constraints.Infinity && x + gap + basis > lineWidth) {
                     lines.add(line)
                     line = ArrayList()
@@ -436,7 +463,7 @@ private class FlexPolicy(
                             // share may be narrower than its content, which
                             // spills; but not than its padding (border-box).
                             val share = free / growers.size + if (k < free % growers.size) 1 else 0
-                            val width = maxOf(share, (kindOf(child.measurable) as? ItemKind.Container)?.floor ?: 0)
+                            val width = maxOf(share, (kindAt(child.measurable, child.item) as? ItemKind.Container)?.floor ?: 0)
                             child.measurable.measure(Constraints(width, width, 0, innerHeight))
                         }
                     }

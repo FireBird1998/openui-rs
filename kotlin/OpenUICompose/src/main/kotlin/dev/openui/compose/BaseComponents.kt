@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -29,26 +30,66 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
+ * A component this library draws: what draws an element of it ([draw], null
+ * when its props can't be drawn, and then the fallback draws it), and what it
+ * is to the container it sits in ([own]: the kind its drawn node carries and
+ * its min-content), worked out from the element alone so a container knows it
+ * behind an app's wrapper too ([OwnMin]). Every component this library draws
+ * carries a kind (#262 round 5): a container asks its minimum width only of
+ * what has one, and a column gives what has none (an app's layout) a bound.
+ */
+internal class BaseComponent(
+    val draw: (Element) -> (@Composable (Modifier) -> Unit)?,
+    val own: OwnMin.(Element) -> Own,
+)
+
+/**
+ * The layout and text components: TextContent, Stack, Card, CardHeader,
+ * Callout, TextCallout and Tag. Each declares its kind here: text
+ * ([ItemKind.Text]), a container as wide as its padding at least
+ * ([ItemKind.Container]), or a Tag, which shrinks and cuts ([ItemKind.Clips]).
+ */
+private val layoutFamily: Map<String, BaseComponent> = mapOf(
+    "TextContent" to BaseComponent({ textContent(PropReader(it)) }, { ownText(this, PropReader(it)) }),
+    "Stack" to BaseComponent({ stack(PropReader(it), it, card = null) }, { ownStack(this, PropReader(it), card = null) }),
+    "Card" to BaseComponent(
+        { stack(PropReader(it), it, card = PropReader(it).keyword("variant", "card")) },
+        { ownStack(this, PropReader(it), card = PropReader(it).keyword("variant", "card")) },
+    ),
+    "CardHeader" to BaseComponent({ cardHeader(PropReader(it), it) }, { ownCardHeader(this, PropReader(it)) }),
+    "Callout" to BaseComponent({ callout(PropReader(it), it) }, { ownCallout(this, PropReader(it)) }),
+    "TextCallout" to BaseComponent({ callout(PropReader(it), it) }, { ownCallout(this, PropReader(it)) }),
+    "Tag" to BaseComponent({ tag(PropReader(it)) }, { PropReader(it).text("text"); Own(ItemKind.Clips, 0) }),
+)
+
+/**
+ * Every component this library draws, by name: each family's map. This is
+ * the one place a family of components is added (#263's and #264's, when
+ * they land, add theirs to this list), and each of its components declares
+ * its kind there; `ComponentKindTest` draws every component listed here and
+ * fails for one whose node carries no kind, or another kind than it declares.
+ */
+internal val baseComponents: Map<String, BaseComponent> = listOf(
+    layoutFamily,
+).fold(emptyMap<String, BaseComponent>()) { all, family -> all + family }
+
+/**
  * The base component that draws [element], or null when this library has
  * none of its name or can't draw its props (then the fallback draws it).
  * The props are read here, before anything is drawn, as OpenUINative's
  * `NativeComponents.view` reads them.
  */
-internal fun baseComponent(element: Element): (@Composable (Modifier) -> Unit)? {
-    val props = PropReader(element)
-    return try {
-        when (element.typeName) {
-            "TextContent" -> textContent(props)
-            "Stack" -> stack(props, element, card = null)
-            "Card" -> stack(props, element, card = props.keyword("variant", "card"))
-            "CardHeader" -> cardHeader(props, element)
-            "Callout", "TextCallout" -> callout(props, element)
-            "Tag" -> tag(props)
-            else -> null
-        }
-    } catch (_: Unusable) {
-        null
-    }
+internal fun baseComponent(element: Element): (@Composable (Modifier) -> Unit)? = try {
+    baseComponents[element.typeName]?.draw?.invoke(element)
+} catch (_: Unusable) {
+    null
+}
+
+/** [element]'s kind and min-content as its base component draws it; null when none draws it (its props can't be drawn included). */
+internal fun baseOwn(scope: OwnMin, element: Element): Own? = try {
+    baseComponents[element.typeName]?.own?.invoke(scope, element)
+} catch (_: Unusable) {
+    null
 }
 
 /**
@@ -142,23 +183,33 @@ private fun TextPiece?.unlessEmpty(): TextPiece? = this?.takeUnless { it is Text
 
 // Text and layout
 
+/** TextContent's style for its `size` word. */
+private fun textStyleOf(size: String, typography: Typography): TextStyle = when (size) {
+    "small" -> typography.bodyMedium
+    "large" -> typography.titleLarge
+    "small-heavy" -> typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+    "large-heavy" -> typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+    else -> typography.bodyLarge
+}
+
 private fun textContent(props: PropReader): @Composable (Modifier) -> Unit {
     val text = props.text("text")
     val size = props.keyword("size", "default")
     return { modifier ->
-        val typography = MaterialTheme.typography
-        val style = when (size) {
-            "small" -> typography.bodyMedium
-            "large" -> typography.titleLarge
-            "small-heavy" -> typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-            "large-heavy" -> typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
-            else -> typography.bodyLarge
-        }
         // As wide as its text; a column that stretches its items (the
         // default) makes it as wide as the column, as upstream's block does.
-        PieceText(text, style, modifier)
+        PieceText(text, textStyleOf(size, MaterialTheme.typography), modifier)
     }
 }
+
+/** [piece]'s min-content in [style], as [PieceText] draws it. */
+private fun OwnMin.pieceMin(piece: TextPiece, style: TextStyle): Int = when (piece) {
+    is TextPiece.Literal -> text(piece.text, style)
+    is TextPiece.Dynamic -> text(piece.text, style.copy(fontStyle = FontStyle.Italic))
+}
+
+private fun ownText(scope: OwnMin, props: PropReader): Own =
+    Own(ItemKind.Text, scope.pieceMin(props.text("text"), textStyleOf(props.keyword("size", "default"), scope.typography)))
 
 /** The space a `gap` word stands for, as OpenUINative spaces it. */
 private fun gapOf(word: String): Dp = when (word) {
@@ -180,8 +231,7 @@ private fun gapOf(word: String): Dp = when (word) {
  * the free space (`flex: 1`) while anything else keeps its own width. A
  * Card is always the full width it is given.
  */
-private fun stack(props: PropReader, element: Element, card: String?): @Composable (Modifier) -> Unit {
-    val children = props.list("children")
+private fun stackSpec(props: PropReader, card: String?): FlexSpec {
     val row = props.keyword("direction", "column") == "row"
     val gap = gapOf(props.keyword("gap", "m"))
     val align = props.keyword("align", "stretch")
@@ -192,7 +242,13 @@ private fun stack(props: PropReader, element: Element, card: String?): @Composab
         "clear" -> 4.dp
         else -> 16.dp
     }
-    val spec = FlexSpec(row, gap, align, justify, wrap, padding, fullWidth = card != null)
+    return FlexSpec(row, gap, align, justify, wrap, padding, fullWidth = card != null)
+}
+
+private fun stack(props: PropReader, element: Element, card: String?): @Composable (Modifier) -> Unit {
+    val children = props.list("children")
+    val spec = stackSpec(props, card)
+    val row = spec.row
     fun child(index: Int): Element? = (children[index] as? PropValue.ElementValue)?.element
     return { modifier ->
         val colors = MaterialTheme.colorScheme
@@ -216,6 +272,28 @@ private fun stack(props: PropReader, element: Element, card: String?): @Composab
         }
         if (surface != null) CompositionLocalProvider(LocalContentColor provides colors.onSurface, content) else content()
     }
+}
+
+/**
+ * A Stack's or Card's min-content, as its container measures it
+ * ([FlexBox]'s minimum width): its items' minimums side by side with the
+ * gaps in a row that doesn't wrap, the widest otherwise, and its padding.
+ */
+private fun ownStack(scope: OwnMin, props: PropReader, card: String?): Own {
+    val spec = stackSpec(props, card)
+    var sum = 0
+    var widest = 0
+    var count = 0
+    for (item in props.list("children")) {
+        val min = scope.itemMin(item) ?: continue
+        sum += min
+        widest = maxOf(widest, min)
+        count++
+    }
+    val gap = scope.px(spec.gap)
+    val pad = scope.px(spec.padding)
+    val content = if (spec.row && !spec.wrap) sum + gap * (count - 1).coerceAtLeast(0) else widest
+    return Own(ItemKind.Container(2 * pad), content + 2 * pad)
 }
 
 /** A list item: an element drawn as an element, text as text, null as nothing, anything else summarised. */
@@ -249,6 +327,12 @@ private fun cardHeader(props: PropReader, element: Element): @Composable (Modifi
             }
         }
     }
+}
+
+private fun ownCardHeader(scope: OwnMin, props: PropReader): Own {
+    val title = props.optionalText("title").unlessEmpty()?.let { scope.pieceMin(it, scope.typography.titleMedium) } ?: 0
+    val subtitle = props.optionalText("subtitle").unlessEmpty()?.let { scope.pieceMin(it, scope.typography.bodyMedium) } ?: 0
+    return Own(ItemKind.Container(0), maxOf(title, subtitle))
 }
 
 // Callouts and tags
@@ -312,6 +396,8 @@ private fun calloutLook(typeName: String, variant: String?): String = if (typeNa
  * does this; with neither text, it is drawn empty, as upstream draws it.
  * TalkBack reads it as one item, with the status as its state.
  */
+private val calloutPadding = 12.dp
+
 private fun callout(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     val look = calloutLook(element.typeName, (props.value("variant") as? PropValue.Scalar)?.json?.takeIf(JsonPrimitive::isString)?.content)
     val texts = listOfNotNull(props.optionalText("title").unlessEmpty()?.let { it to true }, props.optionalText("description").unlessEmpty()?.let { it to false })
@@ -321,7 +407,7 @@ private fun callout(props: PropReader, element: Element): @Composable (Modifier)
         CompositionLocalProvider(LocalContentColor provides tone.content) {
             FlexBox(
                 count = texts.size,
-                spec = FlexSpec(row = false, gap = 2.dp, align = "stretch", justify = "start", wrap = false, padding = 12.dp, fullWidth = true),
+                spec = FlexSpec(row = false, gap = 2.dp, align = "stretch", justify = "start", wrap = false, padding = calloutPadding, fullWidth = true),
                 modifier = modifier.semantics(mergeDescendants = true) { if (status != null) stateDescription = status },
                 surface = BoxSurface(tone.container, MaterialTheme.shapes.medium, border = tone.accent),
                 owner = element,
@@ -331,6 +417,13 @@ private fun callout(props: PropReader, element: Element): @Composable (Modifier)
             }
         }
     }
+}
+
+private fun ownCallout(scope: OwnMin, props: PropReader): Own {
+    val pad = scope.px(calloutPadding)
+    val title = props.optionalText("title").unlessEmpty()?.let { scope.pieceMin(it, scope.typography.titleSmall) } ?: 0
+    val description = props.optionalText("description").unlessEmpty()?.let { scope.pieceMin(it, scope.typography.bodyMedium) } ?: 0
+    return Own(ItemKind.Container(2 * pad), maxOf(title, description) + 2 * pad)
 }
 
 /**
@@ -380,6 +473,9 @@ private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
 
 // The fallback
 
+/** The default fallback's padding beside its name. */
+internal val unknownPadding = 8.dp
+
 /** The default fallback: the component's name in an outlined box, so nothing is dropped silently. */
 @Composable
 internal fun UnknownElement(element: Element, modifier: Modifier) {
@@ -388,7 +484,7 @@ internal fun UnknownElement(element: Element, modifier: Modifier) {
         MaterialTheme.typography.labelMedium,
         modifier
             .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = unknownPadding, vertical = 4.dp),
         MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
