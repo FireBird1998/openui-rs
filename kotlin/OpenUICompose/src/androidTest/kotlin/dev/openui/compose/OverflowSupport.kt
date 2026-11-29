@@ -21,7 +21,8 @@ import androidx.compose.ui.unit.dp
  * Tree 1: two growing Cards in a row; the first holds a row of three words
  * wider together than the Card, which spill out of it toward the second
  * Card (the known hidden-ink case: the spill lies under the next Card's
- * surface until #317).
+ * opaque surface until #317 removes the default Card's surface; CSS paints
+ * it above that background, CSS 2.1 Appendix E).
  */
 const val tree1 = "root = Stack([Card([Stack([TextContent(\"Alphabetical\"), TextContent(\"Bravissimo\"), TextContent(\"Charleston\")], \"row\")]), Card([TextContent(\"x\")])], \"row\")"
 val tree1Row = listOf("Alphabetical", "Bravissimo", "Charleston")

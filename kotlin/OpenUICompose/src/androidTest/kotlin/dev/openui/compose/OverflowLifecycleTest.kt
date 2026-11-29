@@ -154,7 +154,9 @@ class OverflowLifecycleTest {
                 Log.i("OpenUICompose", "OverflowLifecycleTest $scene $step: $drawn moved-ink=$ink")
                 assertTrue("$scene $step: $word keeps its minimum ${minOf(word)}: $drawn", drawn.box >= minOf(word))
                 // Tree 1's third word lies wholly under the next Card on a
-                // small screen (the hidden-ink case, README): laid out, not seen.
+                // small screen (the hidden-ink case, README): laid out, not
+                // seen, until #317 removes the default Card's surface; then
+                // its ink is asked for again.
                 if (!(word == "Charleston" && drawn.rect.left >= nextCardLeft())) assertTrue("$scene $step: $word's ink", ink > 0)
             }
         }
