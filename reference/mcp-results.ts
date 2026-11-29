@@ -65,6 +65,8 @@ for (const [name, value] of [
 add('JSON text retains JS key order and duplicate semantics', content(text('{"z":0,"9":9,"2":2,"z":3,"__proto__":5}')));
 add('lone surrogate in text', content(text('\ud800')));
 add('lone surrogate in error', error(text('\udfff')));
+// Bypass add's JSON.stringify so the input handed to JSON.parse contains the raw unit.
+cases.push(['raw lone surrogate in response text', '{"content":[{"type":"text","text":"\ud800"}]}']);
 add('surrogate pair joined into plain text', content(text('\ud83d'), text('\ude00')));
 add('surrogate pair joined inside JSON text', content(text('"\ud83d'), text('\ude00"')));
 add('escaped and raw surrogate halves form a JSON text value', content(text('"\\ud83d'), text('\ude00"')));

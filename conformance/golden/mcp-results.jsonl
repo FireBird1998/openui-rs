@@ -57,6 +57,7 @@
 {"name":"JSON text retains JS key order and duplicate semantics","input":"{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"z\\\":0,\\\"9\\\":9,\\\"2\\\":2,\\\"z\\\":3,\\\"__proto__\\\":5}\"}]}","outcome":{"value":{"2":2,"9":9,"z":3,"__proto__":5}}}
 {"name":"lone surrogate in text","input":"{\"content\":[{\"type\":\"text\",\"text\":\"\\ud800\"}]}","outcome":{"value":"\ud800"}}
 {"name":"lone surrogate in error","input":"{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"\\udfff\"}]}","outcome":{"error":"\udfff"}}
+{"name":"raw lone surrogate in response text","input":"{\"content\":[{\"type\":\"text\",\"text\":\"\ud800\"}]}","outcome":{"value":"\ud800"}}
 {"name":"surrogate pair joined into plain text","input":"{\"content\":[{\"type\":\"text\",\"text\":\"\\ud83d\"},{\"type\":\"text\",\"text\":\"\\ude00\"}]}","outcome":{"value":"😀"}}
 {"name":"surrogate pair joined inside JSON text","input":"{\"content\":[{\"type\":\"text\",\"text\":\"\\\"\\ud83d\"},{\"type\":\"text\",\"text\":\"\\ude00\\\"\"}]}","outcome":{"value":"😀"}}
 {"name":"escaped and raw surrogate halves form a JSON text value","input":"{\"content\":[{\"type\":\"text\",\"text\":\"\\\"\\\\ud83d\"},{\"type\":\"text\",\"text\":\"\\ude00\\\"\"}]}","outcome":{"value":"😀"}}

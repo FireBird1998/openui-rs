@@ -1462,9 +1462,14 @@ Gradle (9.4, `GRADLE` or the wrapper distribution in `~/.gradle`) then runs, in 
   | `buildMessage`, content and context | Written as upstream writes it | `writer-lone-surrogate-body` |
   | `buildMessage`, attribute key or value | The core's `InvalidAttribute` (upstream's `URIError`) | `writer-lone-surrogate-value`, `writer-lone-surrogate-key` |
   | `buildActionUserMessage` | As `buildMessage` for content and context (its label, form state and context) | none recorded; `LoneSurrogateTest` |
-  | `extractMcpToolResult`, raw in the text | Kept, as upstream's `JSON.parse` keeps it; halves in two text parts join into a pair (ruled on #266) | none recorded raw; `LoneSurrogateTest` restates `lone surrogate in text`, `lone surrogate in error` and the joined-pair cases raw |
+  | `extractMcpToolResult`, raw in the text | Kept, as upstream's `JSON.parse` keeps it; halves in two text parts join into a pair (ruled on #266) | `raw lone surrogate in response text` (since #297); `LoneSurrogateTest` also restates `lone surrogate in text`, `lone surrogate in error` and the joined-pair cases raw |
   | `extractMcpToolResult`, a `\ud800` escape | Kept, as upstream keeps it | `lone surrogate in text`, `lone surrogate in error` |
   | `LiveProgram.run` and `click`, the message | Sent as given, every unit kept in the event | none recorded; `FormsAndActionsTest` |
+
+  As of #297, `McpToolResultTest.everyRecordedResponseGivesUpstreamsOutcome`
+  checks 73 cases (48 values, 15 tool-reported errors, 10 refusals), including
+  `raw lone surrogate in response text` for the raw input in the table above.
+  [Upstream fixture](conformance/golden/mcp-results.jsonl)
 
   At every entry point a real scalar in U+10F800 to U+10FFFF is read as the lone surrogate it stands for in the core, as in every binding (CONFORMANCE.md, "Message format").
 - `assembleRelease`: the library's `.aar`, with the core for the chosen ABI.

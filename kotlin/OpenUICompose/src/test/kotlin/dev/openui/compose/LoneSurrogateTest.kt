@@ -158,15 +158,16 @@ class LoneSurrogateTest {
     /**
      * A raw lone surrogate in an MCP response is kept, as upstream's
      * `JSON.parse` keeps it (ruled on #266). Upstream's generator,
-     * reference/mcp-results.ts, records the escaped form only:
+     * reference/mcp-results.ts, records the escaped forms:
      * line 66, `add('lone surrogate in text', content(text('\ud800')))`,
      * gives the value "\ud800"; line 67, `add('lone surrogate in error',
-     * error(text('\udfff')))`, the error "\udfff"; and line 69,
+     * error(text('\udfff')))`, the error "\udfff"; and line 71,
      * `add('surrogate pair joined inside JSON text', content(text('"\ud83d'),
      * text('\ude00"')))`, the value "😀". `JSON.stringify` writes each
      * lone unit there as its escape, and `JSON.parse` reads the raw unit as
      * the same string, so upstream's value for the raw response is the
-     * recorded one.
+     * recorded one. Since #297 it also records one raw case, line 69,
+     * `raw lone surrogate in response text`, which McpToolResultTest checks.
      */
     @Test
     fun anMcpResponsesRawLoneSurrogateIsKeptAsUpstreamKeepsIt() = runBlocking<Unit> {

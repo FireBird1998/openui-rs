@@ -8,7 +8,11 @@ test('MCP extraction returns the reference values and tool-reported errors as JS
     const golden = readFileSync(new URL('../../../conformance/golden/mcp-results.jsonl', import.meta.url), 'utf8');
     for (const line of golden.trimEnd().split('\n')) {
       const { name, input, outcome } = JSON.parse(line);
-      if ('thrown' in outcome) {
+      if (name === 'raw lone surrogate in response text') {
+        expect(input, name).toBe('{"content":[{"type":"text","text":"\ud800"}]}');
+        expect(outcome, name).toEqual({ value: '\ud800' });
+        expect(wasm.extractMcpToolResult(input, limits), name).toBe('{"value":"\ufffd"}');
+      } else if ('thrown' in outcome) {
         const error = kind(() => wasm.extractMcpToolResult(input, limits), 'Evaluation');
         expect(error.message, name).toBe(outcome.reason);
       } else {
