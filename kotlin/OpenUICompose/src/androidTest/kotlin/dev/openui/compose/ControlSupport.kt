@@ -3,9 +3,11 @@ package dev.openui.compose
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.lightColorScheme
@@ -88,6 +90,12 @@ class ControlsViewModel : ViewModel() {
     }
 }
 
+/** The colour scheme [ControlsActivity] composes with, which the tests read their expected colours from. */
+val controlsScheme = lightColorScheme()
+
+/** The test tag of [ControlsActivity]'s scrolling column, which the tests scroll by its own node. */
+const val controlsColumnTag = "controls-column"
+
 /** An activity drawing its view model's live program, forms drawn by [TestForm]. */
 class ControlsActivity : ComponentActivity() {
     lateinit var model: ControlsViewModel
@@ -98,11 +106,14 @@ class ControlsActivity : ComponentActivity() {
         model = ViewModelProvider(this)[ControlsViewModel::class.java]
         setContentView(ComposeView(this).apply {
             setContent {
-                MaterialTheme(colorScheme = lightColorScheme()) {
+                MaterialTheme(colorScheme = controlsScheme) {
                     CompositionLocalProvider(LocalElementDrawing provides testFormDrawing) {
                         // In a scrolling column, as an app shows a response: on a small
                         // screen (GitHub's 320x640) the table's pager lies below the fold.
-                        Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(model.live) } }
+                        // Inside the safe drawing area, as an app draws: on API 35 and
+                        // later the window is drawn edge to edge, and without this the
+                        // tab row lay under the status bar, out of a person's sight.
+                        Surface { Column(Modifier.safeDrawingPadding().testTag(controlsColumnTag).verticalScroll(rememberScrollState())) { ElementView(model.live) } }
                     }
                 }
             }
