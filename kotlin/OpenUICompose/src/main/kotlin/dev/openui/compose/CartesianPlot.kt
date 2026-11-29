@@ -162,7 +162,12 @@ internal class CartesianPlot(
             scrollState = scroll,
             zoomState = zoom,
             chart = rememberCartesianChart(layer, getXStep = { 1.0 },
-                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, valueFormatter = x),
+                // Vico lets a first or last tick label take twice its distance to the edge of
+                // the scalable content: half a slot of scalable padding at each end gives it a
+                // whole slot. Its own extreme-label padding is unscalable, which narrows that
+                // and ellipsized a wide single tick on a 320-pixel screen.
+                bottomAxis = HorizontalAxis.rememberBottom(label = axisLabel, valueFormatter = x,
+                    itemPlacer = remember { HorizontalAxis.ItemPlacer.aligned(addExtremeLabelPadding = false) }),
                 startAxis = VerticalAxis.rememberStart(valueFormatter = y)),
             model = data,
             modifier = Modifier.layoutId(PlotSlot).fillMaxWidth().height(plotHeight).semantics {
@@ -205,7 +210,8 @@ private class SequentialLines(
         context: CartesianMeasuringContext, dimensions: MutableCartesianLayerDimensions, model: LineCartesianLayerModel,
     ) {
         super.updateDimensions(context, dimensions, model)
-        dimensions.ensureValuesAtLeast(ticks.slot(context), 0f, 0f, 0f, 0f)
+        val slot = ticks.slot(context)
+        dimensions.ensureValuesAtLeast(slot, slot / 2, slot / 2, 0f, 0f)
     }
 
     override fun drawInternal(context: CartesianDrawingContext, model: LineCartesianLayerModel) {
@@ -233,7 +239,8 @@ private class FixedWidthColumns(
         context: CartesianMeasuringContext, dimensions: MutableCartesianLayerDimensions, model: ColumnCartesianLayerModel,
     ) {
         super.updateDimensions(context, dimensions, model)
-        dimensions.ensureValuesAtLeast(ticks.slot(context), 0f, 0f, 0f, 0f)
+        val slot = ticks.slot(context)
+        dimensions.ensureValuesAtLeast(slot, slot / 2, slot / 2, 0f, 0f)
     }
 
     override fun CartesianMeasuringContext.getCumulatedThickness(count: Int): Float = count * columnWidth.pixels
@@ -280,7 +287,7 @@ internal class TickLabels(
         return if (shownName[index]) name(index) else (index + 1).toString()
     }
 
-    /** The narrowest tick slot that holds every shown tick, with a gap between neighbours. */
+    /** The narrowest tick slot that holds every shown tick, with a gap between neighbours; half of it pads each end. */
     fun slot(context: MeasuringContext): Float {
         measure(context)
         return widest + context.dpToPx(tickGap)
