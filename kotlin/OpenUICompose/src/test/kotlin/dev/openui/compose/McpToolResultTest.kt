@@ -41,9 +41,9 @@ class McpToolResultTest {
             }
             assertEquals(name, jsJson(outcome), jsJson(actual))
         }
-        // All 72 recorded cases: 47 values, 15 tool-reported errors, 10 thrown.
-        assertEquals(72, lines.size)
-        assertEquals(47, values)
+        // All 73 recorded cases: 48 values, 15 tool-reported errors, 10 thrown.
+        assertEquals(73, lines.size)
+        assertEquals(48, values)
         assertEquals(15, reported)
         assertEquals(10, thrown)
     }

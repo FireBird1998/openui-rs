@@ -5,8 +5,10 @@ import OpenUIFFI
 /// evaluated tool name and arguments in, the tool's result out. `arguments`
 /// is nil when the program gave none (undefined). Throw `ToolProviderError`
 /// to choose the failure; any other error is a failed call with the error's
-/// description. The closure runs off the main actor, once per call, and many
-/// calls can be in flight at once. Nothing times it out: a call that never
+/// description. The driver invokes the closure off the main actor once per call.
+/// The app chooses the actor or executor for its provider work, and the driver
+/// awaits the closure directly.
+/// Many calls can be in flight at once. Nothing times it out: a call that never
 /// returns leaves its query loading while its registration stays active. An
 /// app that wants a timeout applies it here (ADR 0013).
 public typealias ToolProvider = @Sendable (_ toolName: String, _ arguments: JSONValue?) async throws -> JSONValue

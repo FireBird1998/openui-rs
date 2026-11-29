@@ -26,6 +26,18 @@ Give each outcome exactly one of these fields. Optional `delayMs` waits a whole 
 
 Calls to the same tool share one cursor across all argument values. Each call reserves an outcome before waiting for its delay, so another call can finish first. Each reservation advances the cursor up to the last outcome, which repeats. Pausing queries cancels calls in flight and leaves the cursors in place. After resume, the next call takes the outcome at that tool’s cursor, which already accounts for every outcome reserved before the pause. Loading the program into a fresh runtime restarts the sequences.
 
+The Viewer accepts an empty script (`{}`), so every call returns
+`tool-not-found` with an empty list of available tools.
+
+The Viewer reads and parses the entire tool script file on the main actor
+without a file size cap (a 30 MB import blocked the sheet for about four
+seconds in review).
+[Review](https://github.com/FireBird1998/openui-rs/issues/110)
+
+The Viewer test `everyCorpusAndBenchmarkProgramPreservesMainDrawing` requires
+a local `main` branch because its baseline reads source with `git show main:<path>`.
+[Comparison script](Checks/compare-native-rendering.py)
+
 ## Try the News Desk
 
 1. Watch the first headline load and the desk fail. The Queries pane shows statement values, loading and refetching IDs, and errors. Choose **Retry failed queries** to see “Desk connected”.

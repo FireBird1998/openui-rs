@@ -60,6 +60,22 @@ fails. The helper refuses with a depth-limit error as soon as that parse
 crosses the depth limit, even when the remaining text would make the JSON
 invalid.
 
+Reading an 8 MiB MCP response peaked at 323–532 MB in the #102 review with
+repeated numbers, empty arrays, or objects in an ignored field.
+[Measurement](https://github.com/FireBird1998/openui-rs/issues/102)
+
+The MCP fixture now has 73 cases, including a raw U+D800 in a response
+text part that upstream and OpenUICompose keep, the Rust helper stores
+as U+10F800, the native export writes as `\ud800`, and the WebAssembly
+helper replaces with U+FFFD at its UTF-8 boundary. Swift has no raw case,
+because a Swift `String` can't hold a lone UTF-16 unit.
+[Recorded case](conformance/golden/mcp-results.jsonl) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
+
+Swift's `extractMcpToolResult` returns U+FFFD for a JSON-escaped lone
+surrogate in a value or tool-reported error because Swift `String` cannot
+represent a lone UTF-16 unit.
+[Swift reader](swift/OpenUINative/Sources/OpenUINative/JSON.swift#L169) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
+
 For `{"structuredContent":1e400}`, lang-core delivers `Infinity`. A program
 that concatenates `"Max: "` with the query result draws `"Max: Infinity"`.
 The standalone binding helper writes `{"value":null}`. Forwarding that text
@@ -722,6 +738,10 @@ JavaScript's exact UTF-16 units directly to JSON, which preserves real scalars
 in the reserved range as well as lone units. Both bindings encode the
 Cloud script names as a JSON array.
 
+The session charges each Cloud script name its UTF-8 length plus four bytes
+against `max_json_bytes`, including empty names.
+[Byte-boundary test](crates/openui-session/tests/script_names.rs) · [Decision](https://github.com/FireBird1998/openui-rs/issues/115#issuecomment-7247735942)
+
 The reference adapter calls the unchanged MIT renderer source using
 the pinned lang-core message reader. The cases start with inputs from the
 renderer's tests. The golden compares the exact UTF-16 path's serialized
@@ -784,6 +804,20 @@ five-character push and at finish.
 [ADR 0017](docs/adr/0017-library-definition-lives-where-upstream-puts-it.md)
 and [the plain-data form](docs/library-definition.md).
 
+`LibraryDefinition::from_json` refuses a repeated prop name, while a
+`LibraryDefinition` built directly as a Rust struct gives it the last value
+in the first occurrence's position, as a JavaScript object does.
+[Duplicate-prop review](https://github.com/FireBird1998/openui-rs/issues/146)
+
+`check_references` can refuse a missing component reference in a definition
+that a later component of the same name would hide in upstream's component
+record.
+[Reference-check review](https://github.com/FireBird1998/openui-rs/issues/146#issuecomment-7066648431)
+
+A library definition can produce a schema deeper than 128 JSON levels,
+which `ComponentLibrary::new` refuses when it reads the schema back as text.
+[Schema-depth tests](crates/openui-ffi/tests/library_schemas.rs) · [Depth review](https://github.com/FireBird1998/openui-rs/issues/146#issuecomment-7070060443)
+
 | Upstream | Port | Evidence |
 | --- | --- | --- |
 | `defineComponent`, `createLibrary`, and zod-derived schemas and signatures | The core builds the schema and spec from plain data. Swift authors supply typed props, groups and a root. | [Definition goldens](conformance/golden/library-definitions.json), [Swift declaration and drawing tests](swift/OpenUINative/Tests/OpenUINativeTests/ComponentDefinitionTests.swift) |
@@ -826,6 +860,10 @@ certificates. Requests use no referrer, cookies, credential store or response
 cache. On macOS, CFNetwork supplies identifying defaults when User-Agent or
 Accept-Language is unset. The loader sends `User-Agent: Image` and
 `Accept-Language: *` on every hop.
+
+An HTTP 404 response with a decodable picture body draws that picture, as a
+browser's `img` does.
+[Loader test](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PhotoLoaderTests.swift#L63) · [Upstream Photo](https://github.com/thesysdev/openui/blob/7b7a519/packages/libraries/intelligent-ui/src/components/Photo/Photo.tsx#L54) · [HTML image processing](https://html.spec.whatwg.org/multipage/images.html#processing-model) · [Decision](https://github.com/FireBird1998/openui-rs/issues/250#issuecomment-7247738365)
 
 ImageIO decodes supported AVIF, BMP, GIF, HEIF, ICO, JPEG, JPEG 2000,
 JPEG XL, PNG, TIFF and WebP images. GIF, APNG, WebP and HEICS animate when
@@ -2067,6 +2105,22 @@ than the bound is checked for JSON validity and for being `null` (the
 reader's own error, from its first token); the rest of its MCP shape is not
 read, and it is too large, as the extraction helper refuses a response longer
 than the limit.
+
+The result walk remembers each distinct shared body, costing about 129 MB
+of additional memory (1.8 times the value's 72 MB) in the review's
+million-body measurement.
+[Measurement](https://github.com/FireBird1998/openui-rs/issues/125#issuecomment-7066367039)
+
+The walk visits children depth-first, not shallowest-first. So it can
+cut a shared body on depth first, then visit it again when it reaches that
+body by a shorter path with more room. A shallowest-first walk would avoid
+that second visit; it was considered and not done.
+[Traversal test](crates/openui-runtime/tests/result_limits.rs) · [Decision](https://github.com/FireBird1998/openui-rs/issues/125)
+
+Two threads dropping the last two strong owners of a very deep shared
+value at the same time can still free it recursively if both observe two
+strong owners before either releases its reference.
+[Drop review](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7147581628) · [Decision](https://github.com/FireBird1998/openui-rs/issues/106#issuecomment-7247735457)
 
 If a delivery does not fit the snapshot's room (every reader's copy of the
 result, and every error, must fit the result-size limit together), a result
