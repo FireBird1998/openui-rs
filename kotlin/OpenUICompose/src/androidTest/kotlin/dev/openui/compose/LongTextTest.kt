@@ -13,7 +13,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.Typography
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -62,6 +69,7 @@ class LongTextTest {
         shown.forEach(LiveProgram::dispose)
         LongTextProbe.laidOut = null
         LongTextProbe.fault = null
+        LongTextProbe.beforeLayout = null
     }
 
     /** That a long text was laid out, and never on the main thread. */
@@ -358,8 +366,13 @@ class LongTextTest {
         assertTrue(compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty())
     }
 
+    /**
+     * After every push of a stream, before the longer text is laid out, a
+     * long text is on screen and it is the last one laid out or a newer one:
+     * what was drawn stays drawn while the next layout is made.
+     */
     @Test
-    fun aLongTextGrowingWhileItStreamsIsAlwaysDrawnAndEndsWhole() {
+    fun aLongTextGrowingWhileItStreamsStaysDrawnAfterEveryPushAndEndsWhole() {
         val written = words(100_000)
         val text = evaluated(written)
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
@@ -369,23 +382,193 @@ class LongTextTest {
         }
         val heartbeat = MainHeartbeat().also(heartbeats::add)
         heartbeat.start()
-        var drawnBefore = false
-        // Twenty pushes, each a twentieth more.
+        fun drawnLength(): Int = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+            .flatMap { node -> node.config[SemanticsProperties.Text] }.maxOfOrNull { it.text.length } ?: 0
+        // Twenty pushes, each a twentieth more; the first is drawn before the next comes.
+        var drawn = 0
         for (step in 1..20) {
             val so = prefix + written.substring(0, written.length * step / 20)
             compose.onMain { live.show(so, streaming = true) }
-            if (step > 1) {
-                // What was drawn stays drawn while the longer text is laid out.
-                drawnBefore = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
-                    .any { node -> node.config[SemanticsProperties.Text].any { it.text.length > longTextFrom } } || drawnBefore
+            if (step == 1) {
+                assertTrue(compose.framesUntil { drawnLength() > longTextFrom })
+            } else {
+                val now = drawnLength()
+                assertTrue("after push $step a long text is drawn ($now units), not less than before ($drawn)", now > longTextFrom && now >= drawn)
             }
+            drawn = drawnLength()
         }
         compose.onMain { live.show(prefix + written + suffix, streaming = false) }
         assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
         heartbeat.stop()
         Log.i("OpenUICompose", "LongTextTest: streamed ${text.length} units, main thread's longest gap ${heartbeat.longestGapMs} ms")
-        assertTrue("a text was on screen while the stream grew", drawnBefore)
         assertLaidOutOffTheMainThread()
         assertTrue("held ${heartbeat.longestGapMs} ms", heartbeat.longestGapMs < mainThreadBackstopMs)
+    }
+
+    /**
+     * A text that grows past [longTextFrom] while it streams moves from a
+     * Material `Text` to a long text's layout, made on a worker: until that
+     * layout is ready, the short text it was stays drawn. The worker is held
+     * back so the frames in between are seen.
+     */
+    @Test
+    fun aTextGrowingPastTheLongTextLengthStaysDrawnUntilItsLongLayoutIsReady() {
+        val short = "word ".repeat(longTextFrom / 5)
+        val long = short + "more ".repeat(400)
+        assertTrue(short.length <= longTextFrom && long.length > longTextFrom)
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) { Surface { ElementView(live) } }
+        }
+        compose.onMain { live.show(prefix + short + suffix) }
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes().isNotEmpty() })
+        val release = java.util.concurrent.CountDownLatch(1)
+        LongTextProbe.beforeLayout = { release.await(30, java.util.concurrent.TimeUnit.SECONDS) }
+        try {
+            compose.onMain { live.show(prefix + long + suffix) }
+            repeat(5) {
+                compose.mainClock.advanceTimeByFrame()
+                val nodes = compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes()
+                assertTrue("frame $it while the long layout is held: the short text is still drawn", nodes.isNotEmpty())
+                val bounds = nodes.first().boundsInRoot
+                assertTrue("at a size: $bounds", bounds.width > 0f && bounds.height > 0f)
+            }
+        } finally {
+            release.countDown()
+            LongTextProbe.beforeLayout = null
+        }
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(long)).fetchSemanticsNodes().isNotEmpty() })
+        assertTrue("and then not the short one", compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes().isEmpty())
+    }
+
+    /**
+     * A long text given no width (twenty Cards deep, where their padding has
+     * used up the screen's) is laid out at its minimum width, its widest
+     * word, and drawn there, spilling out of the Card around it, rather than
+     * never laid out: before #262's last round a long text laid out only at
+     * a width above 0.
+     */
+    @Test
+    fun aLongTextGivenNoWidthIsLaidOutAtItsMinimumWidthAndDrawn() {
+        val written = words(6_000)
+        val text = evaluated(written)
+        var inner = "TextContent(\"$written\")"
+        repeat(20) { inner = "Card([$inner])" }
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        runBlocking { live.show("root = $inner") }
+        assertFalse(live.depthLimited || live.sizeLimited)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) { Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } } }
+        }
+        assertTrue("drawn whole", compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
+        compose.mainClock.advanceTimeByFrame()
+        val pieces = layouts.last().second
+        val widest = pieces.maxOf { it.minWidth }
+        assertTrue("its minimum width is its widest word: $widest", widest > 0f)
+        assertTrue("laid out at least that wide", pieces.all { it.layout.width >= widest })
+        val bounds = compose.onNode(hasWholeText(text)).fetchSemanticsNode().boundsInRoot
+        assertTrue("drawn at its minimum width or more: $bounds", bounds.width >= widest && bounds.height > 0f)
+        // Ink in its place: the Cards' surfaces end well left of it, so what is
+        // painted there is its text.
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        var ink = 0
+        for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(pixels.width)) {
+            for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(pixels.height)) {
+                if (pixels[x, y].luminance() < 0.5f) ink++
+            }
+        }
+        assertTrue("text is painted where it is: $ink pixels", ink > 50)
+    }
+
+    /**
+     * The theme's text sizes in em and sp, which only an sp size converts to
+     * pixels through the density (an em size threw "Only Sp can convert to
+     * Px" from a long text before #262's last round): a long text's size,
+     * letter spacing and line height are what a Material `Text` in the same
+     * style draws, read from Compose's own text measurer.
+     */
+    @Test
+    fun aLongTextInAThemeSizedInEmIsDrawnAtTheSizeAMaterialTextIs() {
+        val styles = listOf(
+            TextStyle(fontSize = 1.5.em),
+            TextStyle(fontSize = 1.5.em, lineHeight = 2.em, letterSpacing = 0.05.em),
+            TextStyle(fontSize = 1.5.em, lineHeight = 30.sp, letterSpacing = 1.sp),
+            TextStyle(fontSize = 20.sp, lineHeight = 1.5.em, letterSpacing = 0.1.em),
+        )
+        val text = "word ".repeat(999) + "four"
+        assertEquals(4_999, text.length)
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        runBlocking { live.show(prefix + text + suffix) }
+        var measurer: androidx.compose.ui.text.TextMeasurer? = null
+        var current by mutableStateOf(styles.first())
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(), typography = Typography(bodyLarge = current)) {
+                measurer = rememberTextMeasurer()
+                Surface { ElementView(live) }
+            }
+        }
+        styles.forEach { style ->
+            layouts.clear()
+            current = style
+            assertTrue(
+                "$style: laid out and drawn whole",
+                compose.framesUntil { layouts.isNotEmpty() && compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() },
+            )
+            val layout = layouts.last().second.first().layout
+            // Width of a run on one line: the font size and the letter spacing.
+            val run = "MMMMMMMMMMMMMMMMMMMM"
+            val material = measurer!!.measure(run, style, softWrap = false).size.width
+            val ours = android.text.Layout.getDesiredWidth(run, layout.paint)
+            assertEquals("$style: one line's width as Material's", material.toFloat(), ours, 1.5f)
+            // Line height, where the style sets one: three lines as Material spaces them.
+            if (style.lineHeight != TextUnit.Unspecified) {
+                val lines = measurer!!.measure("a\na\na", style)
+                val materialLine = lines.getLineTop(2) - lines.getLineTop(1)
+                val ourLine = (layout.getLineTop(2) - layout.getLineTop(1)).toFloat()
+                assertEquals("$style: line height as Material's", materialLine, ourLine, 1.5f)
+            }
+        }
+    }
+
+    /**
+     * Unicode's rule P2 skips what is inside an isolate when it looks for a
+     * paragraph's first strong character, and so does Android's first-strong
+     * heuristic: every piece of a paragraph cut into pieces is laid out in
+     * the direction that heuristic gives the whole paragraph, with an
+     * isolate (LRI, RLI, FSI to its PDI, nested, or with no PDI) first.
+     */
+    @Test
+    fun aParagraphStartingWithAnIsolateTakesItsDirectionFromWhatFollowsTheIsolate() {
+        val shalom = "\u05E9\u05DC\u05D5\u05DD "
+        val lri = "\u2066"
+        val rli = "\u2067"
+        val fsi = "\u2068"
+        val pdi = "\u2069"
+        val inputs = listOf(
+            "RLI Hebrew PDI then Latin" to rli + shalom + pdi + " " + "hello ".repeat(1000),
+            "LRI Latin PDI then Hebrew" to lri + "hello" + pdi + " " + shalom.repeat(1000),
+            "FSI Hebrew PDI then Latin" to fsi + shalom + pdi + " " + "hello ".repeat(1000),
+            "FSI Latin PDI then Hebrew" to fsi + "hello" + pdi + " " + shalom.repeat(1000),
+            "nested isolates then Hebrew" to lri + rli + shalom + pdi + "hello" + pdi + " " + shalom.repeat(1000),
+            "an isolate with no PDI" to rli + shalom + "hello ".repeat(1000),
+            "a PDI with no isolate, then Hebrew" to pdi + shalom.repeat(1000) + "hello",
+        )
+        val laid = piecesOf(inputs.map { it.second })
+        inputs.zip(laid).forEach { (input, pieces) ->
+            val (name, text) = input
+            assertTrue("$name is cut into pieces", pieces.size > 1)
+            val expected = if (android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)) {
+                android.text.Layout.DIR_RIGHT_TO_LEFT
+            } else {
+                android.text.Layout.DIR_LEFT_TO_RIGHT
+            }
+            pieces.forEachIndexed { i, piece ->
+                assertEquals("$name: piece $i in the direction Android gives the paragraph", expected, piece.layout.getParagraphDirection(0))
+            }
+            assertDrawnWhole(text, pieces)
+        }
     }
 }

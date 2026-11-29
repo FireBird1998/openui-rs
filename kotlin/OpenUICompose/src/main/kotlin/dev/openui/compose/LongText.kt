@@ -3,7 +3,6 @@ package dev.openui.compose
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
-import java.text.BreakIterator
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
@@ -24,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -32,8 +30,13 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -49,16 +52,20 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.constrainHeight
-import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import java.text.BreakIterator
+import kotlin.coroutines.coroutineContext
+import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 /**
  * Text from at most this many UTF-16 units is drawn by Material 3's `Text`,
@@ -74,14 +81,34 @@ internal const val longTextFrom: Int = 4096
  * [text] in [style], in [color] (or the style's, or the content colour).
  * Text up to [longTextFrom] units is a Material 3 `Text`; longer text, which
  * a model can send up to the core's program size limit, is [LongText], so
- * laying it out never holds the main thread.
+ * laying it out never holds the main thread. [oneLine] puts a Material `Text`
+ * on one line cut with an ellipsis (a Tag's label, as upstream's); a longer
+ * text still wraps, since one line that long would be laid out on the main
+ * thread.
+ *
+ * A text that grows past [longTextFrom] while it streams keeps showing its
+ * last short form until its first long layout is ready, so it is never blank
+ * in between.
  */
 @Composable
-internal fun OpenUIText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+internal fun OpenUIText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    oneLine: Boolean = false,
+) {
+    // The last text drawn short, read only here: not state, nothing recomposes on it.
+    val lastShort = remember { arrayOfNulls<String>(1) }
     if (text.length <= longTextFrom) {
-        Text(text, modifier, color = color, style = style)
+        lastShort[0] = text
+        if (oneLine) {
+            Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        } else {
+            Text(text, modifier, color = color, style = style)
+        }
     } else {
-        LongText(text, style, modifier, color)
+        LongText(text, style, modifier, color, lastShort[0])
     }
 }
 
@@ -163,30 +190,28 @@ private fun pieceEnd(text: String, starts: IntArray, index: Int): Int {
 }
 
 /**
- * The direction of the paragraph of [text] that starts at [from]: its first
- * strong character's, as Android and Unicode decide a paragraph's (rule
- * P2), or [rtlDefault]'s when it has none before its end.
+ * The direction of the paragraph of [text] that starts at [from] (up to the
+ * next line break, as `StaticLayout` splits paragraphs): its first strong
+ * character's, skipping what is inside an isolate (LRI, RLI or FSI up to its
+ * matching PDI, or to the paragraph's end when none matches), as Unicode's
+ * rule P2 says; or [rtlDefault]'s when it has none. Decided by the same
+ * first-strong heuristic each piece is laid out with, so a piece laid out
+ * with this direction's mark agrees with the paragraph laid out whole.
  */
-private fun paragraphRtl(text: String, from: Int, rtlDefault: Boolean): Boolean {
-    var i = from
-    while (i < text.length) {
-        val c = text.codePointAt(i)
-        if (c == '\n'.code) break
-        when (Character.getDirectionality(c)) {
-            Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
-            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
-        }
-        i += Character.charCount(c)
-    }
-    return rtlDefault
+internal fun paragraphRtl(text: String, from: Int, rtlDefault: Boolean): Boolean {
+    var end = from
+    while (end < text.length && text[end].code != '\n'.code) end++
+    val heuristic = if (rtlDefault) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR
+    return heuristic.isRtl(text, from, end - from)
 }
 
 /**
  * One piece of a long text laid out: its [text] (the source's units, from
  * [start]), the invisible [mark] laid out before it to give a paragraph cut
  * across pieces its own direction, the line break left out after it, where
- * it starts in the whole, and its layout. When Android could not lay the
- * piece out, [failed] is true and [layout] says so in words, in its place.
+ * it starts in the whole, its layout, and its minimum width ([minWidthOf]).
+ * When Android could not lay the piece out, [failed] is true and [layout]
+ * says so in words, in its place.
  */
 internal class Piece(
     val text: String,
@@ -195,18 +220,21 @@ internal class Piece(
     val top: Int,
     val layout: StaticLayout,
     val failed: Boolean,
+    val minWidth: Float,
 )
 
 /**
  * What the tests watch: each layout made, the thread it was made on and its
- * pieces; and a fault to plant in one piece's layout. Not public API.
+ * pieces; a fault to plant in one piece's layout; and a call made on the
+ * worker before each layout starts, to hold one back. Not public API.
  */
 internal object LongTextProbe {
     @Volatile var laidOut: ((thread: Thread, pieces: List<Piece>) -> Unit)? = null
     @Volatile var fault: ((piece: String) -> Boolean)? = null
+    @Volatile var beforeLayout: (() -> Unit)? = null
 }
 
-/** A long text laid out at [width], piece by piece, on a worker; and the paint it draws with. */
+/** A long text laid out at [width], piece by piece, on a worker; the paint it draws with; and its [minWidth]. */
 private class Prepared(
     val text: String,
     val width: Int,
@@ -214,6 +242,7 @@ private class Prepared(
     val pieces: List<Piece>,
     val height: Int,
     val paint: TextPaint,
+    val minWidth: Int,
 )
 
 /** What a layout depends on, other than the width and the colour: a new one is made when it changes. */
@@ -226,19 +255,52 @@ private data class Typesetting(
 )
 
 /**
+ * A text's font size in pixels, as Compose's own text resolves it: in sp at
+ * the density, in em as a multiple of the size a new text paint starts with
+ * (Compose's paragraph multiplies its paint's size by it, with nothing set
+ * before), and 14 sp when unspecified (Compose's default). Only an sp size
+ * converts to pixels through the density; an em size passed to `toPx`
+ * throws.
+ */
+internal fun fontSizePx(size: TextUnit, density: Density): Float = when (size.type) {
+    TextUnitType.Sp -> with(density) { size.toPx() }
+    TextUnitType.Em -> TextPaint().textSize * size.value
+    else -> with(density) { 14.sp.toPx() }
+}
+
+/** A line height in whole pixels, rounded up as Compose's line height span rounds it: sp at the density, em of [sizePx]; 0 when unspecified. */
+internal fun lineHeightPx(lineHeight: TextUnit, sizePx: Float, density: Density): Int = when (lineHeight.type) {
+    TextUnitType.Sp -> ceil(with(density) { lineHeight.toPx() }).toInt()
+    TextUnitType.Em -> ceil(lineHeight.value * sizePx).toInt()
+    else -> 0
+}
+
+/** Letter spacing in em, as Android's paint takes it: sp converted at the density and divided by [sizePx]; 0 when unspecified. */
+internal fun letterSpacingEm(spacing: TextUnit, sizePx: Float, density: Density): Float = when (spacing.type) {
+    TextUnitType.Em -> spacing.value
+    TextUnitType.Sp -> if (sizePx > 0f) with(density) { spacing.toPx() } / sizePx else 0f
+    else -> 0f
+}
+
+/**
  * Text too long to lay out on the main thread in one go. It is cut into
  * pieces ([pieceStarts]), each laid out by Android's `StaticLayout` on a
- * worker for the width the text is given, one layout at a time per text and
- * the newest wanted (one no longer wanted stops at its next piece). A piece
- * that hasn't changed since the last layout at the same width is reused, so
- * a text that grows while streaming lays out only its end again. Until the
- * first layout is ready nothing is drawn; after that the last layout is
- * shown until the next is ready, so a growing text is never blank. Only the
- * lines in view in the window are drawn; the layout is of the whole text, so
- * nothing is cut. TalkBack is given the text drawn.
+ * worker for the width the text is given, but never narrower than its
+ * minimum width (its widest run with no place to break, as CSS's
+ * min-content): given less, the lines keep that width and spill out of the
+ * node, drawn, as a CSS text does. One layout at a time per text and the
+ * newest wanted (one no longer wanted stops at its next piece). A piece that
+ * hasn't changed since the last layout is reused, so a text that grows while
+ * streaming lays out only its end again. Until the first layout is ready,
+ * [placeholder] (the text's last short form, if it had one) is drawn as a
+ * Material `Text`; after that the last layout is shown until the next is
+ * ready, so a growing text is never blank. Only the lines in view in the
+ * window are drawn; the layout is of the whole text, so nothing is cut.
+ * TalkBack is given the text drawn, and, when it scrolls itself, its scroll
+ * in the same frame.
  */
 @Composable
-private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: Color) {
+private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: Color, placeholder: String?) {
     val density = LocalDensity.current
     val resolver = LocalFontFamilyResolver.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -252,26 +314,24 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     }
     val typeface = resolved.value as? Typeface
         ?: Typeface.create(Typeface.DEFAULT, weight.weight, fontStyle == FontStyle.Italic)
-    val fontSize = style.fontSize.takeIf(TextUnit::isSpecified) ?: 14.sp
-    val sizePx = with(density) { fontSize.toPx() }
-    val lineHeightPx = when (style.lineHeight.type) {
-        TextUnitType.Sp -> with(density) { style.lineHeight.toPx() }.toInt()
-        TextUnitType.Em -> (style.lineHeight.value * sizePx).toInt()
-        else -> 0
-    }
-    val letterSpacingEm = when (style.letterSpacing.type) {
-        TextUnitType.Em -> style.letterSpacing.value
-        TextUnitType.Sp -> with(density) { style.letterSpacing.toPx() } / sizePx
-        else -> 0f
-    }
-    val typesetting = Typesetting(typeface, sizePx, lineHeightPx, letterSpacingEm, rtl)
+    val sizePx = fontSizePx(style.fontSize, density)
+    val typesetting = Typesetting(
+        typeface,
+        sizePx,
+        lineHeightPx(style.lineHeight, sizePx, density),
+        letterSpacingEm(style.letterSpacing, sizePx, density),
+        rtl,
+    )
     val window = LocalWindowInfo.current.containerSize
 
     // A lane of its own: a layout waits for the one before it, and one
     // superseded while it waits never starts.
     val lane = remember { Dispatchers.Default.limitedParallelism(1) }
     var prepared by remember { mutableStateOf<Prepared?>(null) }
-    var width by remember { mutableIntStateOf(-1) }
+    // The width the text is given, -1 until measured: a new one starts a layout.
+    var wanted by remember { mutableIntStateOf(-1) }
+    // Whether its height is unbounded (a scrolling column, a lazy list's item).
+    var unbounded by remember { mutableStateOf(false) }
     // The part of the node in view in the window, in its own coordinates.
     var inView by remember { mutableStateOf(Rect.Zero) }
     // How far the text has scrolled within the node, when it is drawn in a
@@ -279,11 +339,11 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     var scrolled by remember { mutableFloatStateOf(0f) }
     var scrollRange by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(text, width, typesetting) {
-        if (width <= 0) return@LaunchedEffect
-        val wanted = width
+    LaunchedEffect(text, wanted, typesetting) {
+        if (wanted < 0) return@LaunchedEffect
+        val given = wanted
         val before = prepared
-        prepared = withContext(lane) { layoutOf(text, wanted, typesetting, before) }
+        prepared = withContext(lane) { layoutOf(text, given, typesetting, before) }
     }
 
     val scrolling = rememberScrollableState { delta ->
@@ -291,9 +351,11 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
         scrolled = (old - delta).coerceIn(0f, scrollRange)
         old - scrolled
     }
-    // Read here, so the semantics and the scrolling follow when they change.
+    // Read here, so the semantics and the scrolling follow when they change;
+    // whether it scrolls itself is decided from the layout, as the measure
+    // decides it, so TalkBack's scroll comes in the frame its text does.
     val shown = prepared
-    val scrollsItself = scrollRange > 0f
+    val scrollsItself = shown != null && unbounded && shown.height > tallestInline
     Layout(
         modifier = modifier
             .semantics {
@@ -308,7 +370,6 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                 }
             }
             .scrollable(scrolling, Orientation.Vertical, enabled = scrollsItself)
-            .clipToBounds()
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
                 inView = if (bounds.isEmpty) {
@@ -320,15 +381,22 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             .drawBehind {
                 val layout = prepared ?: return@drawBehind
                 val view = inView
-                if (view.isEmpty) return@drawBehind
+                if (view.height <= 0f) return@drawBehind
                 // Half a view more each way, so a scroll has the next lines
                 // drawn before the next position is known.
                 val margin = view.height / 2
                 val top = view.top - margin + scrolled
                 val bottom = view.bottom + margin + scrolled
                 val ink = drawColor.toArgb()
+                // The lines are as wide as the layout, wider than the node
+                // when it was given less than the text's minimum width: they
+                // spill out of it (to the left in a right-to-left layout), and
+                // only its height clips them.
+                val dx = if (layout.typesetting.rtl) size.width - layout.width else 0f
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
+                    native.save()
+                    native.clipRect(minOf(0f, dx), 0f, maxOf(size.width, dx + layout.width), size.height)
                     var index = firstPieceAt(layout.pieces, top)
                     while (index < layout.pieces.size && layout.pieces[index].top < bottom) {
                         val piece = layout.pieces[index]
@@ -336,29 +404,58 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                         // earlier layout draws with that layout's paint.
                         piece.layout.paint.color = ink
                         native.save()
-                        native.translate(0f, piece.top - scrolled)
+                        native.translate(dx, piece.top - scrolled)
                         // Draws only the lines the clip reaches.
-                        native.clipRect(0f, top - piece.top, size.width, bottom - piece.top)
+                        native.clipRect(0f, top - piece.top, layout.width.toFloat(), bottom - piece.top)
                         piece.layout.draw(native)
                         native.restore()
                         index++
                     }
+                    native.restore()
                 }
             },
-        content = {},
-        measurePolicy = MeasurePolicy { _, constraints ->
-            val w = if (constraints.hasBoundedWidth) constraints.maxWidth else window.width
-            // The width a layout is wanted for: a new one starts it.
-            if (w != width) width = w
-            val total = prepared?.height ?: 0
-            val tooTall = !constraints.hasBoundedHeight && total > tallestInline
-            val height = if (tooTall) window.height.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
-            val range = if (tooTall) (total - height).toFloat() else 0f
-            if (range != scrollRange) {
-                scrollRange = range
-                scrolled = scrolled.coerceIn(0f, range)
+        content = {
+            // Its last short form, until the first layout is ready.
+            if (shown == null && placeholder != null) Text(placeholder, color = color, style = style)
+        },
+        measurePolicy = object : MeasurePolicy {
+            override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+                val w = if (constraints.hasBoundedWidth) constraints.maxWidth else window.width
+                // The width a layout is wanted for: a new one starts it.
+                if (w != wanted) wanted = w
+                val isUnbounded = !constraints.hasBoundedHeight
+                if (isUnbounded != unbounded) unbounded = isUnbounded
+                val current = prepared
+                if (current == null && measurables.isNotEmpty()) {
+                    val short = measurables[0].measure(constraints)
+                    return layout(short.width, short.height) { short.place(0, 0) }
+                }
+                val total = current?.height ?: 0
+                val tooTall = isUnbounded && total > tallestInline
+                val height = if (tooTall) window.height.coerceIn(1, tallestInline) else constraints.constrainHeight(total)
+                val range = if (tooTall) (total - height).toFloat() else 0f
+                val width = if (constraints.hasBoundedWidth) w else maxOf(w, current?.width ?: 0)
+                return layout(width, height) {
+                    if (range != scrollRange) {
+                        scrollRange = range
+                        scrolled = scrolled.coerceIn(0f, range)
+                    }
+                }
             }
-            layout(w, height) {}
+
+            // Asked by a container before it gives the text a width: the
+            // layout's, never a measure (which would start a layout).
+            override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+                prepared?.minWidth ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0
+
+            override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
+                prepared?.width ?: measurables.firstOrNull()?.maxIntrinsicWidth(height) ?: 0
+
+            override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+                prepared?.height?.coerceAtMost(tallestInline) ?: measurables.firstOrNull()?.minIntrinsicHeight(width) ?: 0
+
+            override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+                prepared?.height?.coerceAtMost(tallestInline) ?: measurables.firstOrNull()?.maxIntrinsicHeight(width) ?: 0
         },
     )
 }
@@ -382,22 +479,57 @@ private fun firstPieceAt(pieces: List<Piece>, y: Float): Int {
 }
 
 /**
- * [text] laid out at [width], piece by piece, on the calling thread (a
- * worker), reusing [before]'s layout of a piece with the same text, mark,
- * width and typesetting. A paragraph cut across pieces is laid out in its
- * own direction in every piece ([paragraphRtl]). A piece Android fails to lay
- * out is shown as a line saying so, in its place, and the rest is drawn.
- * Stops, by throwing, at the next piece once its coroutine is cancelled.
+ * The minimum width of [text] in [paint], as CSS's min-content: the widest
+ * run between two places a line may break (ICU's line breaking, which
+ * Android's own uses), without the spaces that end it, which hang. One pass
+ * over the text, measuring each run once.
  */
-private suspend fun layoutOf(text: String, width: Int, typesetting: Typesetting, before: Prepared?): Prepared {
+internal fun minWidthOf(text: String, paint: TextPaint): Float {
+    val breaks = android.icu.text.BreakIterator.getLineInstance(paint.textLocale)
+    breaks.setText(text)
+    var widest = 0f
+    var start = breaks.first()
+    var end = breaks.next()
+    while (end != android.icu.text.BreakIterator.DONE) {
+        var last = end
+        while (last > start && Character.isWhitespace(text[last - 1].code)) last--
+        if (last > start) widest = maxOf(widest, android.text.Layout.getDesiredWidth(text, start, last, paint))
+        start = end
+        end = breaks.next()
+    }
+    return widest
+}
+
+/**
+ * [text] laid out at [given] width, but no narrower than its minimum width,
+ * piece by piece, on the calling thread (a worker), reusing [before]'s
+ * minimum width of a piece with the same text and typesetting, and its layout
+ * of one with the same text, mark, width and typesetting. A paragraph cut
+ * across pieces is laid out in its own direction in every piece
+ * ([paragraphRtl]). A piece Android fails to lay out is shown as a line
+ * saying so, in its place, and the rest is drawn. Stops, by throwing, at the
+ * next piece once its coroutine is cancelled.
+ */
+private suspend fun layoutOf(text: String, given: Int, typesetting: Typesetting, before: Prepared?): Prepared {
+    LongTextProbe.beforeLayout?.invoke()
     val thread = Thread.currentThread()
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = typesetting.sizePx
         typeface = typesetting.typeface
         letterSpacing = typesetting.letterSpacingEm
     }
-    val reusable = before?.takeIf { it.width == width && it.typesetting == typesetting }?.pieces
+    val sameType = before?.takeIf { it.typesetting == typesetting }?.pieces
     val starts = pieceStarts(text)
+    // Each piece's text and minimum width first: the width depends on them.
+    val texts = Array(starts.size) { text.substring(starts[it], pieceEnd(text, starts, it)) }
+    val mins = FloatArray(starts.size)
+    for (index in starts.indices) {
+        coroutineContext.ensureActive()
+        mins[index] = sameType?.getOrNull(index)?.takeIf { it.text == texts[index] }?.minWidth ?: minWidthOf(texts[index], paint)
+    }
+    val minWidth = ceil(mins.maxOrNull() ?: 0f).toInt()
+    val width = maxOf(given, minWidth, 1)
+    val reusable = before?.takeIf { it.width == width && it.typesetting == typesetting }?.pieces
     val pieces = ArrayList<Piece>(starts.size)
     var top = 0
     var paragraphStart = 0
@@ -414,20 +546,20 @@ private suspend fun layoutOf(text: String, width: Int, typesetting: Typesetting,
         val runsOn = removed.isEmpty() && index < starts.size - 1 && lastBreak < 0
         val mark = if (continues || runsOn) {
             val rtl = paragraphRtl ?: paragraphRtl(text, paragraphStart, typesetting.rtl).also { paragraphRtl = it }
-            if (rtl) "\u200F" else "\u200E"
+            if (rtl) "‏" else "‎"
         } else {
             ""
         }
-        val piece = text.substring(start, end)
+        val piece = texts[index]
         val kept = reusable?.getOrNull(index)?.takeIf { it.text == piece && it.mark == mark && !it.failed }
-        val laid = kept?.let { Piece(piece, mark, removed, top, it.layout, false) } ?: try {
+        val laid = kept?.let { Piece(piece, mark, removed, top, it.layout, false, mins[index]) } ?: try {
             if (LongTextProbe.fault?.invoke(piece) == true) throw IllegalStateException("planted")
-            Piece(piece, mark, removed, top, pieceLayout(mark + piece, width, typesetting, paint), false)
+            Piece(piece, mark, removed, top, pieceLayout(mark + piece, width, typesetting, paint), false, mins[index])
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             val words = "[${piece.length} characters here could not be laid out: ${e.javaClass.simpleName}]"
-            Piece(piece, mark, removed, top, pieceLayout(words, width, typesetting, paint), true)
+            Piece(piece, mark, removed, top, pieceLayout(words, width, typesetting, paint), true, mins[index])
         }
         pieces.add(laid)
         top += laid.layout.height
@@ -442,7 +574,7 @@ private suspend fun layoutOf(text: String, width: Int, typesetting: Typesetting,
     }
     coroutineContext.ensureActive()
     LongTextProbe.laidOut?.invoke(thread, pieces)
-    return Prepared(text, width, typesetting, pieces, top, paint)
+    return Prepared(text, width, typesetting, pieces, top, paint, minWidth)
 }
 
 /** The last line break in [text] from [start] up to [end], or -1; looks no further, so each piece costs its own length. */

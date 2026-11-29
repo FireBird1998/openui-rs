@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -112,17 +113,32 @@ private sealed interface TextPiece {
  * secondary text colour, as OpenUINative shows it.
  */
 @Composable
-private fun PieceText(piece: TextPiece, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified) {
+private fun PieceText(
+    piece: TextPiece,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    oneLine: Boolean = false,
+) {
     when (piece) {
-        is TextPiece.Literal -> OpenUIText(piece.text, style, modifier, color)
+        is TextPiece.Literal -> OpenUIText(piece.text, style, modifier, color, oneLine)
         is TextPiece.Dynamic -> OpenUIText(
             piece.text,
             style.copy(fontStyle = FontStyle.Italic),
             modifier,
             MaterialTheme.colorScheme.onSurfaceVariant,
+            oneLine,
         )
     }
 }
+
+/**
+ * The text, unless it is literally empty: upstream shows a title or
+ * description only when it is truthy (`title && ...`, Callout.tsx,
+ * TextCallout.tsx; `subtitle && ...`, CardHeader.tsx), and an empty string
+ * is not, so it draws no empty line.
+ */
+private fun TextPiece?.unlessEmpty(): TextPiece? = this?.takeUnless { it is TextPiece.Literal && it.text.isEmpty() }
 
 // Text and layout
 
@@ -222,7 +238,7 @@ private fun Item(value: PropValue) {
 }
 
 private fun cardHeader(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
-    val texts = listOfNotNull(props.optionalText("title")?.let { it to true }, props.optionalText("subtitle")?.let { it to false })
+    val texts = listOfNotNull(props.optionalText("title").unlessEmpty()?.let { it to true }, props.optionalText("subtitle").unlessEmpty()?.let { it to false })
     return { modifier ->
         FlexBox(texts.size, FlexSpec(row = false, gap = 2.dp, align = "stretch", justify = "start", wrap = false), modifier, owner = element) { index ->
             val (text, title) = texts[index]
@@ -298,7 +314,7 @@ private fun calloutLook(typeName: String, variant: String?): String = if (typeNa
  */
 private fun callout(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
     val look = calloutLook(element.typeName, (props.value("variant") as? PropValue.Scalar)?.json?.takeIf(JsonPrimitive::isString)?.content)
-    val texts = listOfNotNull(props.optionalText("title")?.let { it to true }, props.optionalText("description")?.let { it to false })
+    val texts = listOfNotNull(props.optionalText("title").unlessEmpty()?.let { it to true }, props.optionalText("description").unlessEmpty()?.let { it to false })
     return { modifier ->
         val tone = toneOf(look)
         val status = statusOf(look)
@@ -319,9 +335,12 @@ private fun callout(props: PropReader, element: Element): @Composable (Modifier)
 
 /**
  * Tag: a short label on the status's colours, with its icon element, if
- * any, drawn before it as any element is. TalkBack reads it as one item.
- * In a row it is as wide as its label, as upstream's; in a column that
- * stretches its items, as wide as the column, as upstream's flex box is.
+ * any, drawn before it as any element is. TalkBack reads it as one item,
+ * the whole label. In a row it is as wide as its label, as upstream's; in a
+ * column that stretches its items, as wide as the column, as upstream's flex
+ * box is. Never wider than it is given: upstream's tag is `max-width: 100%;
+ * overflow: hidden` with its label on one line cut with an ellipsis
+ * (tag.css), so a row may shrink it, and its label is cut the same way.
  */
 private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
     val text = props.text("text")
@@ -339,6 +358,7 @@ private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
         }
         Row(
             modifier
+                .layoutId(ItemKind.Clips)
                 .semantics(mergeDescendants = true) { if (status != null) stateDescription = status }
                 .background(tone.container, RoundedCornerShape(50))
                 .border(1.dp, tone.accent, RoundedCornerShape(50))
@@ -347,7 +367,13 @@ private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             icon?.let { ElementView(it) }
-            PieceText(text, style, color = if (variant == "neutral") LocalContentColor.current else tone.accent)
+            PieceText(
+                text,
+                style,
+                Modifier.weight(1f, fill = false),
+                color = if (variant == "neutral") LocalContentColor.current else tone.accent,
+                oneLine = true,
+            )
         }
     }
 }

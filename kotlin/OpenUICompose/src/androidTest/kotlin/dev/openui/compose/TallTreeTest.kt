@@ -264,6 +264,24 @@ class TallTreeTest {
         assertTrue("its first word is painted again", paintedIn(node.fetchSemanticsNode()) > 0)
     }
 
+    /**
+     * A text too tall to lay out whole offers TalkBack its scroll in the
+     * frame its text first appears in, not a frame later: both come from its
+     * layout (before #262's last round the scroll waited for a measure and a
+     * recomposition after the text, and a test that read them together raced).
+     */
+    @Test
+    fun aTallTextsScrollComesInTheFrameItsTextDoes() {
+        val lines = linesFor(0.6)
+        val text = "FIRST" + "\n".repeat(lines) + "LAST"
+        show("root = TextContent(\"FIRST" + "\\n".repeat(lines) + "LAST\")", lazy = true)
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
+        val config = compose.onNode(hasWholeText(text)).fetchSemanticsNode().config
+        assertTrue("its scroll range is there with its text", SemanticsProperties.VerticalScrollAxisRange in config)
+        assertTrue("and TalkBack's scroll action", SemanticsActions.ScrollBy in config)
+        assertTrue("through all of it: ${config[SemanticsProperties.VerticalScrollAxisRange].maxValue()}", config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > tallestInline)
+    }
+
     @Test
     fun twoTextsEachTallerThanHalfALayoutAreDrawn() {
         // The review's case: 222,222 line breaks each, 888,948 bytes of program.
