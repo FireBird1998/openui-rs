@@ -34,6 +34,16 @@ struct MessageTests {
             == .toolReported("first\nsecond"))
     }
 
+    /// A Swift String can't hold a lone UTF-16 unit, so a JSON-escaped lone
+    /// surrogate in a value or a tool-reported error comes back as U+FFFD.
+    @Test func readsAnEscapedLoneSurrogateInMcpResultsAsReplacement() async throws {
+        let core = Core()
+        #expect(try await core.extractMcpToolResult(#"{"structuredContent":"a\ud800b"}"#)
+            == .value(.string("a\u{FFFD}b")))
+        #expect(try await core.extractMcpToolResult(#"{"isError":true,"content":[{"type":"text","text":"a\udc00b"}]}"#)
+            == .toolReported("a\u{FFFD}b"))
+    }
+
     @Test(arguments: ["label", "form", "context", "markers", "emptyLabel", "emptyForm", "formAndContext"])
     func actionMessageMatchesRecordedUTF8(_ name: String) async throws {
         var root = URL(fileURLWithPath: #filePath)

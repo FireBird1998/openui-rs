@@ -205,6 +205,55 @@ fn props_come_in_javascript_order_whatever_order_they_are_listed_in() {
     );
 }
 
+/// A prop name given twice is refused when the definition is read from its
+/// JSON, but a definition built as a Rust struct with the name twice gives
+/// the prop its last value in its first place, as a JavaScript object does.
+#[test]
+fn a_prop_named_twice_is_refused_from_json_and_last_wins_in_first_place_as_a_struct() {
+    let twice = json!({"components": [{"name": "A", "description": "", "props": [
+        {"name": "x", "type": {"kind": "string"}},
+        {"name": "y", "type": {"kind": "number"}},
+        {"name": "x", "type": {"kind": "boolean"}}
+    ]}]});
+    match LibraryDefinition::from_json(&twice) {
+        Err(LibraryDefinitionError::Invalid { path, problem }) => {
+            assert_eq!(path, "components[0].props[2].name");
+            assert_eq!(problem, "duplicate prop \"x\"");
+        }
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+
+    // The same props built as the struct: read with a third name, then the
+    // public field renamed, so no `from_json` check sees the repeat.
+    let mut third = twice.clone();
+    third["components"][0]["props"][2]["name"] = json!("z");
+    let mut built = LibraryDefinition::from_json(&third).unwrap();
+    built.components[0].props[2].name = "x".to_owned();
+    let names: Vec<&str> = (built.components[0].props.iter())
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["x", "y", "x"]);
+    let built = create_library(built).unwrap();
+
+    // As a JavaScript object `{x: string, y: number, x: boolean}` is:
+    // `{x: boolean, y: number}`.
+    let object = define(
+        &json!({"components": [{"name": "A", "description": "", "props": [
+            {"name": "x", "type": {"kind": "boolean"}},
+            {"name": "y", "type": {"kind": "number"}}
+        ]}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        stringify_json(&built.to_json_schema()),
+        stringify_json(&object.to_json_schema())
+    );
+    assert_eq!(
+        stringify_json(&built.to_spec()),
+        stringify_json(&object.to_spec())
+    );
+}
+
 /// A group's fields come out as name, components, notes, whatever order the
 /// definition's JSON gives them in.
 #[test]
@@ -599,6 +648,26 @@ fn a_reference_to_a_name_that_is_not_a_component_is_refused() {
             }
             other => panic!("expected Invalid, got {other:?}"),
         }
+    }
+}
+
+/// The reference check walks every component, including one that a later
+/// component of the same name hides in upstream's component record, so a
+/// missing reference in the hidden one is refused.
+#[test]
+fn a_missing_reference_in_a_component_a_later_one_of_its_name_hides_is_refused() {
+    let definition = json!({"components": [
+        {"name": "A", "description": "hidden", "props": [
+            {"name": "x", "type": {"kind": "component", "name": "Missing"}}
+        ]},
+        {"name": "A", "description": "kept", "props": []}
+    ]});
+    match define(&definition).err().unwrap() {
+        LibraryDefinitionError::UnknownComponent { path, name } => {
+            assert_eq!(path, "components[0].props[0].type");
+            assert_eq!(name, "Missing");
+        }
+        other => panic!("expected UnknownComponent, got {other:?}"),
     }
 }
 
