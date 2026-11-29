@@ -399,6 +399,14 @@ shown, not in what a program means.
   block in a `<td>` stretches to its column's width; that would need each
   cell's intrinsic width, which the library doesn't ask of a layout it
   doesn't own (an app's component may subcompose).
+- **A Table in a host with a bounded height** (no scrolling parent) is laid
+  out at that height: it reports at most the height it is given, and rows
+  past it are placed beyond it, where the host draws or clips them. The
+  table scrolls itself vertically only in an unbounded height, and only
+  once its rows add up past what one Compose layout can hold; below that,
+  rows past the host's height are the host's to make reachable, by drawing
+  the table in a scrolling column or list. Sideways the table always
+  scrolls (inside its own box), and itself past Compose's bound.
 - **A table cell's long text.** A cell's text up to 4,096 units is on one
   line, as upstream's `nowrap`; a longer one is laid out off the main
   thread (see Long text), which wraps it at the window's width.
