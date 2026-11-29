@@ -421,6 +421,39 @@ class FunctionDefinitionTest {
     }
 
     @Test
+    fun aClickOrRunBackIntoTheLiveProgramRunningTheFunctionIsRefused() {
+        // #261's calls take their turns through the same guard as set (#269).
+        lateinit var live: LiveProgram
+        lateinit var drawn: Element
+        val refusals = mutableListOf<String>()
+        fun refused(call: suspend () -> Unit): JsonElement =
+            try {
+                runBlocking { call() }
+                JsonPrimitive("allowed")
+            } catch (error: OpenUIException) {
+                refusals += "${error.kind}: ${error.message}"
+                JsonPrimitive("refused")
+            }
+        val clickBack = defineFunction("ClickBack", "", emptyList()) { refused { live.click(drawn) } }
+        val runBack = defineFunction("RunBack", "", emptyList()) { refused { live.run("value", drawn, "m") } }
+        live = live(clickBack, runBack)
+        try {
+            bounded("a first show") { live.show("root = Box(1)") }
+            drawn = live.root!!
+            bounded("a show whose function clicks") { live.show("root = Box(@ClickBack())") }
+            assertEquals(JsonPrimitive("refused"), live.value)
+            bounded("a show whose function runs an action") { live.show("root = Box(@RunBack())") }
+            assertEquals(JsonPrimitive("refused"), live.value)
+            assertEquals(listOf("Worker: session already in use", "Worker: session already in use"), refusals)
+            // The live program goes on.
+            bounded("a set after them") { live.set("\$y", JsonPrimitive(2)) }
+            assertEquals(JsonPrimitive(2), live.value("\$y"))
+        } finally {
+            live.dispose()
+        }
+    }
+
+    @Test
     fun aFunctionMayCallAnotherLiveProgramButNotBackThroughIt() {
         lateinit var a: LiveProgram
         lateinit var b: LiveProgram
