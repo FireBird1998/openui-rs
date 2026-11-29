@@ -443,7 +443,13 @@ measurement and stays within the cap, a repeated completion is refused and
 changes nothing, and outstanding query calls never exceed two per query (one
 on the current key, one finishing on the previous key). Failures on a previous
 key or a mutation fired before disposal are discarded before admission. A
-failure on a current key is charged only to its readers (#192). A mutation can have
+failure on a current key is charged only to its readers (#192).
+`a_mutation_in_flight_at_pause_fails_once_and_its_late_outcome_is_ignored`
+in `paused_actions` (session) covers a paused session: a mutation in flight at
+pause that completes after resume is discarded the same way, whether its late
+payload is a success, a failure, malformed JSON or a failure past the size
+limit. The completion is accepted without reading the payload and changes
+nothing, and a second completion of the call is refused. A mutation can have
 several outstanding calls after renames, as upstream allows; a session caps
 pending managed calls globally at `maxContinuations` (default 64).
 `a_removed_mutation_discards_an_over_limit_failure_on_both_completion_paths`
@@ -451,7 +457,9 @@ retries a refused failure after removing the registration, both with the name
 absent and with a new call under the same name (#214).
 `a_removed_mutations_action_tail_runs_only_on_provider_success` checks the
 session action after a late success, a failure and an over-limit failure.
-The runtime tests also pin the depth error for nested host JSON objects, the exact failure-text charge across holders, and the empty-name count accepted for a missing tool on both completion paths (#193).
+The runtime tests also pin the depth error for nested host JSON objects, the
+exact failure-text charge across holders, and the empty-name count accepted
+for a missing tool on both completion paths (#193).
 The runtime tests cover withheld delivery errors, receipt recovery after reader evaluation errors or missing context, and query registration at the exact statement-id work limit (#194).
 `recreated_query_receipts` (runtime) replays #204's reproduction: a staged
 delivery that is neither finished nor dropped keeps a removed query's call
@@ -467,11 +475,10 @@ each run a similar sequence through their public API (`b` shares its key
 with a third query, so its failure text is refused after staging), and show
 that nothing they hold keeps the old calls alive (session and WebAssembly
 check the receipts) and the old result is discarded there too.
-`result_limits` (session) pins
-the line between a delivered `tool-error` and a refused outcome for outcome
-JSON, including text past the outcome bound, MCP responses and the peak
-allocation of refusing a 4 MiB result. The native and WebAssembly bindings
-each have a `result_limits` test for `maxCacheBytes`, and
+`result_limits` (session) pins the line between a delivered `tool-error` and a
+refused outcome for outcome JSON, including text past the outcome bound, MCP
+responses and the peak allocation of refusing a 4 MiB result. The native and
+WebAssembly bindings each have a `result_limits` test for `maxCacheBytes`, and
 `crates/openui-wasm/js/queries.test.ts` checks that the exported
 `RuntimeSession.withLimits` carries it. `scripts/check.sh` builds both
 WebAssembly packages, loads them through their guards and runs these package
