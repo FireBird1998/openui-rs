@@ -6,5 +6,11 @@
         <activity
             android:name="dev.openui.compose.LiveProgramActivity"
             android:exported="false" />
+        <!-- The activity ChartLifecycleTest turns, sends to the background
+             and closes, with its chart program in a view model. It handles
+             no configuration change itself, so turning recreates it. -->
+        <activity
+            android:name="dev.openui.compose.ChartActivity"
+            android:exported="false" />
     </application>
 </manifest>
