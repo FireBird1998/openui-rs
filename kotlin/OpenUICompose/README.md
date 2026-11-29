@@ -104,7 +104,9 @@ zero angular extent.
   to the plot. Its default height is 180 dp and explicit Cartesian heights
   fit within the Android window. If a tick label has more characters than
   the window has pixels across, its tick displays the one-based row number.
-  The category selector retains the entire label.
+  The category selector retains the entire label. An empty category gets a
+  positional label such as `Category 2` in the selector, on the axis and
+  in TalkBack. Vico requires a nonempty tick label.
 - Select a category to bring it into view and read its individual values.
   A scrolling legend exposes each series or slice to TalkBack with a name,
   numeric value and checked state. Tapping it toggles visibility. At least

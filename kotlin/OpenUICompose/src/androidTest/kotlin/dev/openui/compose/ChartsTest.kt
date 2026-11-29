@@ -132,6 +132,13 @@ class ChartsTest {
         plot("Grouped bar chart, 2 categories, 1 series")
     }
 
+    @Test fun emptyCategoryStillDrawsAndCanBeSelectedByItsPosition() {
+        draw("""root = BarChart(["day","Cost"], [["Mon",7],[null,9]])""")
+        plot("Grouped bar chart, 2 categories, 1 series")
+        clickText("Category 2")
+        compose.onNodeWithText("Cost: 9").assertIsDisplayed()
+    }
+
     @Test fun lineDrawsTabularMcpDataAndReplacesTheStreamingFrame() {
         draw("""${'$'}rows = []
 root = LineChart(["day","Cost","Tips"], ${'$'}rows, "step")""")

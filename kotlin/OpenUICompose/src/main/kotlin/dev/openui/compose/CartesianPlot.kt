@@ -70,6 +70,8 @@ internal class CartesianPlot(
         append(" series")
     }
 
+    private fun categoryName(index: Int): String = labels[index].ifEmpty { "Category ${index + 1}" }
+
     @Composable
     override fun Draw(colors: List<Color>, toggle: (String) -> Unit) {
         var selected by remember { mutableIntStateOf(0) }
@@ -86,7 +88,7 @@ internal class CartesianPlot(
         val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
         LazyRow(Modifier.fillMaxWidth()) {
             items(labels.size) { i ->
-                OpenUIText(labels[i], typography.labelMedium, Modifier.widthIn(max = width).selectable(
+                OpenUIText(categoryName(i), typography.labelMedium, Modifier.widthIn(max = width).selectable(
                     selected = selected == i, role = Role.Tab, onClick = { selected = i },
                 ).padding(horizontal = 10.dp, vertical = 8.dp))
             }
@@ -126,7 +128,10 @@ internal class CartesianPlot(
         val x = remember(this, windowWidth) {
             CartesianValueFormatter { _, v, _ ->
                 val index = v.toInt()
-                val label = labels.getOrNull(index).orEmpty()
+                // Vico also formats candidate ticks during measurement and requires a
+                // nonempty result. Leave an out-of-domain tick visually blank.
+                if (index !in labels.indices) return@CartesianValueFormatter " "
+                val label = categoryName(index)
                 // A label longer in characters than the window is wide in pixels cannot serve
                 // as an axis tick. The category strip still gives its full text and value.
                 if (label.length > windowWidth) (index + 1).toString() else label
@@ -146,7 +151,7 @@ internal class CartesianPlot(
             model = data,
             modifier = Modifier.fillMaxWidth().height(plotHeight).semantics {
                 contentDescription = description
-                stateDescription = labels[selected]
+                stateDescription = categoryName(selected)
             },
         )
     }
