@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -470,7 +470,18 @@ class LongTextTest {
         var shift by mutableStateOf(IntOffset.Zero)
         compose.setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
-                Surface { Column(Modifier.verticalScroll(rememberScrollState())) { Box(Modifier.offset { shift }) { ElementView(live) } } }
+                Surface {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Box(Modifier.layout { measurable, constraints ->
+                            val content = measurable.measure(constraints)
+                            layout(content.width, content.height) {
+                                // Draw in the parent's recording canvas. At 320 px wide,
+                                // an offset layer's recording bounds end at the text's start.
+                                content.placeRelative(shift.x, shift.y)
+                            }
+                        }) { ElementView(live) }
+                    }
+                }
             }
         }
         assertTrue("drawn whole", compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
@@ -481,11 +492,10 @@ class LongTextTest {
         assertTrue("laid out at least that wide", pieces.all { it.layout.width >= widest })
         // Where it is laid out, unclipped: twenty Cards' padding puts it at or
         // past the right edge of a small screen (320 px at density 1), where
-        // its clipped bounds are empty though it is drawn there.
+        // its clipped bounds are empty even when its layout is ready.
         val bounds = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
         assertTrue("laid out at its minimum width or more: $bounds", bounds.width >= widest && bounds.height > 0f)
-        // Ink in its place: the drawing moved (placement only) so the text's
-        // top left is on the screen; the Cards' surfaces end left of it.
+        // Move the measured drawing so the text's top left is in the capture.
         shift = IntOffset(-bounds.left.toInt(), -bounds.top.toInt())
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
