@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Swift core library draws `Button` with variant `"ghost"` as tertiary,
+  with no fill or visible border at rest. Unknown variants draw as primary
+  (#331).
+
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click

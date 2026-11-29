@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 @testable import OpenUINative
 import SwiftUI
+import SwiftTestSupport
 import Testing
 
 private func read(_ file: String) throws -> String {
@@ -14,6 +16,72 @@ private func importedLibrary(_ schema: String) async throws -> Library {
 }
 
 @Suite @MainActor struct ReactUIDrawingTests {
+    @Test(NativeTestWatchdog()) func ghostButtonDrawsWithTheTertiarySurface() async throws {
+        let ghost = try await buttonSurface("ghost")
+        let tertiary = try await buttonSurface("tertiary")
+        #expect(ghost.bounds == tertiary.bounds)
+        #expect(ghost.paintedPixels == 0)
+        #expect(tertiary.paintedPixels == 0)
+    }
+
+    @Test(NativeTestWatchdog()) func anUnknownButtonVariantDrawsWithThePrimarySurface() async throws {
+        let unknown = try await buttonSurface("unknown")
+        let primary = try await buttonSurface("primary")
+        #expect(unknown.bounds == primary.bounds)
+        #expect(unknown.pixels == primary.pixels)
+        #expect(primary.paintedPixels > 0)
+    }
+
+    private func buttonSurface(_ variant: String) async throws
+        -> (bounds: CGSize, pixels: Data, paintedPixels: Int) {
+        // The react-ui enum lists only the public variants. Preserve the
+        // actual value through parsing so this exercises the drawing fallback.
+        NativeTestWatchdog.beginWaiting("the core to load the Button test schema")
+        defer { NativeTestWatchdog.finishedWaiting() }
+        let core = Core()
+        let library = try await core.library(schema: liveSchema)
+        let source = #"root = Button("        ", null, "\#(variant)")"#
+        NativeTestWatchdog.waitingFor("the core to parse the \(variant) Button")
+        let step = try await core.parseOneShot(source, library: library)
+        let root = try #require(step.result.root)
+        let props = PropReader(element: root)
+        try #require(props.keyword("variant", "") == variant)
+
+        // A space-only label reserves room without painting glyphs. Any
+        // nontransparent pixel is from the style's fill, border or shadow.
+        // ImageRenderer substitutes a placeholder for the AppKit-backed
+        // borderless button. Capture the hosted view at its fitting size.
+        NativeTestWatchdog.waitingFor("AppKit to mount the \(variant) Button")
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: ElementView(element: root).fixedSize().padding(8))
+        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20000, y: -20000), size: host.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.colorSpace = .sRGB
+        window.contentView = host
+        defer {
+            NativeTestWatchdog.waitingFor("AppKit to close the \(variant) Button's window")
+            window.close()
+        }
+        NativeTestWatchdog.waitingFor("AppKit to lay out the \(variant) Button")
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        NativeTestWatchdog.waitingFor("AppKit to draw the \(variant) Button")
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        var paintedPixels = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let color = try #require(bitmap.colorAt(x: x, y: y))
+                if color.alphaComponent > 0 { paintedPixels += 1 }
+            }
+        }
+        let bounds = host.bounds.size
+        print("Button \(variant): \(bounds) pt padded, \(bitmap.pixelsWide)x\(bitmap.pixelsHigh) px, \(paintedPixels) painted pixels")
+        return (bounds, try #require(bitmap.representation(using: .png, properties: [:])), paintedPixels)
+    }
+
     @Test(arguments: ["react-ui", "bench"])
     func tableDrawsElementCellsAtTheirSourcePaths(_ schema: String) async throws {
         let react = schema == "react-ui"
