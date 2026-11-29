@@ -3,6 +3,7 @@ package dev.openui.compose
 import android.app.UiAutomation
 import android.view.Surface
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -78,7 +79,8 @@ class ControlsScreenTest {
         screen.onNode(hasText("Beta") and isTab).assertIsSelected()
         screen.onNodeWithText("row 11").assertIsDisplayed()
         screen.onNodeWithText("2 / 2").assertIsDisplayed()
-        drawnWithInk(screen, "after recreation", "row 11", "Send", "Beta")
+        drawnWithInk(screen, "after recreation", "row 11", "Beta")
+        labelHasInk(screen, "after recreation", "Send")
 
         // Turned to landscape and back: recreated twice, still Beta on page 2.
         for ((rotation, shown) in listOf(UiAutomation.ROTATION_FREEZE_90 to Surface.ROTATION_90, UiAutomation.ROTATION_FREEZE_0 to Surface.ROTATION_0)) {
@@ -89,7 +91,8 @@ class ControlsScreenTest {
             screen.waitForIdle()
             screen.onNode(hasText("Beta") and isTab).assertIsSelected()
             screen.onNodeWithText("2 / 2").assertIsDisplayed()
-            drawnWithInk(screen, "after rotation $rotation", "row 11", "Send", "Beta")
+            drawnWithInk(screen, "after rotation $rotation", "row 11", "Beta")
+            labelHasInk(screen, "after rotation $rotation", "Send")
         }
 
         // Pick Alpha, then recreate: it is still shown and still recorded, so its field stops the click.
@@ -108,7 +111,8 @@ class ControlsScreenTest {
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         screen.waitForIdle()
         screen.onNode(hasText("Alpha") and isTab).assertIsSelected()
-        drawnWithInk(screen, "back from the background", "Alpha", "Send")
+        drawnWithInk(screen, "back from the background", "Alpha")
+        labelHasInk(screen, "back from the background", "Send")
         screen.onNode(hasText("Beta") and isTab).performClick()
         screen.waitForIdle()
         screen.onNode(hasText("Send") and isButton).performClick()
@@ -117,7 +121,34 @@ class ControlsScreenTest {
     }
 }
 
-/** [texts] are drawn, each with dark ink (the light theme's text, or a filled button's surface) inside its own unclipped bounds. */
+/**
+ * How many pixels inside the unclipped bounds of the text [text] are of
+ * [colour] (each channel within 24 of it): a filled button's label is drawn
+ * in its content colour (`onPrimary`), so these are the label's own ink, told
+ * apart from the button's surface, and a label drawn transparent has none.
+ */
+internal fun labelInk(rule: ComposeTestRule, text: String, colour: androidx.compose.ui.graphics.Color): Int {
+    val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+    val bounds = rule.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+    val argb = colour.toArgb()
+    fun near(a: Int, b: Int, shift: Int) = kotlin.math.abs(((a shr shift) and 255) - ((b shr shift) and 255)) <= 24
+    var count = 0
+    for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(bitmap.height)) {
+        for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(bitmap.width)) {
+            val c = bitmap.getPixel(x, y)
+            if (near(c, argb, 16) && near(c, argb, 8) && near(c, argb, 0)) count++
+        }
+    }
+    return count
+}
+
+/** The filled button labelled [text], in the light theme, has its label's own ink (`onPrimary`), not only its surface. */
+internal fun labelHasInk(rule: ComposeTestRule, context: String, text: String) {
+    val scheme = androidx.compose.material3.lightColorScheme()
+    assertTrue("$text's label has ink of its colour $context", labelInk(rule, text, scheme.onPrimary) > 0)
+}
+
+/** [texts] are drawn, each with dark ink (the light theme's text) inside its own unclipped bounds. */
 internal fun drawnWithInk(rule: ComposeTestRule, context: String, vararg texts: String) {
     val bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
     for (text in texts) {
@@ -182,7 +213,8 @@ class ControlsReopenTest {
         compose.onNode(hasText("Alpha") and isTab).assertIsNotSelected()
         compose.onNodeWithText("1 / 2").assertIsDisplayed()
         compose.onNodeWithText("row 1").assertIsDisplayed()
-        drawnWithInk(compose, "after reopening", "row 1", "Beta", "Send")
+        drawnWithInk(compose, "after reopening", "row 1", "Beta")
+        labelHasInk(compose, "after reopening", "Send")
         var events: List<HostEvent> = emptyList()
         second.onActivity { events = it.model.events }
         compose.onNode(hasText("Send") and isButton).assertIsEnabled().performClick()

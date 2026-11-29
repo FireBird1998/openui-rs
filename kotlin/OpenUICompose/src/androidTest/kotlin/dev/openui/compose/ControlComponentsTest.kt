@@ -1,5 +1,21 @@
 package dev.openui.compose
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -835,4 +851,228 @@ class ControlComponentsTest {
         assertTrue("the next column starts after the Card", unclipped("end").left >= card.right)
         assertTrue("the text's start has ink", compose.inkIn(onScreen(text)) > 0)
     }
+
+    // Review round 2
+
+    @Test
+    fun aFilledButtonsLabelHasInkOfItsOwnColourAndAPlantedTransparentLabelHasNone() {
+        // The check ControlsScreenTest uses for "Send": pixels of the label's
+        // colour (onPrimary) inside the label text's bounds, not the surface.
+        val live = live()
+        compose.onMain { live.show("root = Buttons([Button(\"Send\")])") }
+        var plant by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                Surface {
+                    if (plant) {
+                        // A planted fault: the same Material button, its label transparent.
+                        Button(onClick = {}) { Text("Send", color = Color.Transparent) }
+                    } else {
+                        ElementView(live)
+                    }
+                }
+            }
+        }
+        settle()
+        val onPrimary = lightColorScheme().onPrimary
+        assertTrue("the library's label has its own ink", labelInk(compose, "Send", onPrimary) > 0)
+        plant = true
+        settle()
+        assertEquals("a transparent label has none, though its surface is drawn", 0, labelInk(compose, "Send", onPrimary))
+        assertTrue("the plant's surface is drawn", labelInk(compose, "Send", lightColorScheme().primary) > 0)
+    }
+
+    @Test
+    fun aButtonStaysDisabledUntilItsClickReturnsWhenANewLiveProgramArrivesMidClick() {
+        val first = live()
+        val second = live()
+        val gate = CompletableDeferred<Unit>()
+        val checking = CompletableDeferred<Unit>()
+        first.beforeCheck = {
+            checking.complete(Unit)
+            gate.await()
+        }
+        val form = "root = Form(\"f\", [Input(\"name\", \"Ada\", {required: true})], Buttons([Button(\"Send\", @ToAssistant(\"sent\"))]))"
+        compose.onMain { first.show(form) }
+        compose.onMain { second.show(form) }
+        var current by mutableStateOf(first)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                CompositionLocalProvider(LocalElementDrawing provides testFormDrawing) { Surface { ElementView(current) } }
+            }
+        }
+        settle()
+        button("Send").performClick()
+        until { checking.isCompleted }
+        current = second
+        settle()
+        button("Send").assertIsNotEnabled()
+        gate.complete(Unit)
+        until { events.isNotEmpty() }
+        button("Send").assertIsEnabled()
+        assertEquals(1, events.size)
+        button("Send").performClick()
+        until { events.size == 2 }
+    }
+
+    /** Draws [live] with a body text whose line height is known, in [host]: a scrolling column, the screen, or a box [width] wide; right to left with [rtl]. */
+    private fun drawTable(live: LiveProgram, scrolling: Boolean = false, rtl: Boolean = false, width: Dp? = null) {
+        val typography = Typography(bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 30.sp))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                MaterialTheme(colorScheme = lightColorScheme(), typography = typography) {
+                    Surface {
+                        when {
+                            scrolling -> Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) }
+                            width != null -> Box(Modifier.width(width)) { ElementView(live) }
+                            else -> ElementView(live)
+                        }
+                    }
+                }
+            }
+        }
+        settle()
+    }
+
+    /** Lines that make a body text about [share] of the tallest layout, at 30 sp a line. */
+    private fun linesFor(share: Double): Int {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        return (largestLayout * share / (30 * resources.displayMetrics.density * resources.configuration.fontScale)).toInt()
+    }
+
+    private fun scrollNodes(key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange>) =
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(key)).fetchSemanticsNodes()
+
+    private fun largestRange(key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange>): Float =
+        scrollNodes(key).maxOfOrNull { it.config[key].maxValue() } ?: 0f
+
+    /** Three long-text cells, each about 0.4 of the tallest layout: each fits, the three rows don't. */
+    private fun tallTable(): Pair<LiveProgram, List<String>> {
+        val lines = linesFor(0.4)
+        val texts = listOf("A", "B", "C").map { "$it start" + "\n".repeat(lines) + "$it end" }
+        val source = "root = Table([Col(\"Tall\", [" + texts.joinToString { "\"" + it.replace("\n", "\\n") + "\"" } + "])])"
+        val live = live()
+        compose.onMain { live.show(source) }
+        assertTrue("inside the core's size limit", !live.sizeLimited)
+        return live to texts
+    }
+
+    @Test
+    fun aTableWhoseRowsAddUpPastComposesLimitScrollsItselfThroughAllOfThemInAScrollingColumn() {
+        val (live, texts) = tallTable()
+        drawTable(live, scrolling = true)
+        until { texts.all { compose.onAllNodes(hasWholeText(it), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        assertTrue("the table scrolls through more than a layout can hold: ${largestRange(SemanticsProperties.VerticalScrollAxisRange)}",
+            largestRange(SemanticsProperties.VerticalScrollAxisRange) > largestLayout / 2)
+        assertTrue("the first cell's start has ink", compose.inkIn(onScreen(compose.onNode(hasWholeText(texts[0]), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot())) > 0)
+        // Scrolled to its end, the last cell's last line is on the screen, with ink.
+        repeat(2) {
+            scrollNodes(SemanticsProperties.VerticalScrollAxisRange).forEach { node ->
+                compose.onMain { node.config[SemanticsActions.ScrollBy].action?.invoke(0f, 1e9f) }
+            }
+            settle()
+        }
+        val last = compose.onNode(hasWholeText(texts[2]), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
+        val tail = onScreen(Rect(last.left, last.bottom - 60f, last.right, last.bottom))
+        assertTrue("the last line is on the screen: $last", tail.height > 0f)
+        assertTrue("the last line has ink: $tail", compose.inkIn(tail) > 0)
+    }
+
+    @Test
+    fun aTableWhoseRowsAddUpPastComposesLimitDrawsOnTheScreenWithNoScrollingParent() {
+        val (live, texts) = tallTable()
+        drawTable(live)
+        until { texts.all { compose.onAllNodes(hasWholeText(it), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText("Tall").assertIsDisplayed()
+        assertTrue("the first cell's start has ink", compose.inkIn(onScreen(compose.onNode(hasWholeText(texts[0]), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot())) > 0)
+    }
+
+    @Test
+    fun aTableWhoseColumnsAddUpPastComposesLimitScrollsItselfSidewaysToItsLastColumn() {
+        // 200 columns of 4,096 W (about 820 KB): each column fits, together they don't.
+        val wide = "W".repeat(4096)
+        val last = wide.dropLast(4) + "ZZZZ"
+        val source = "root = Table([" + (1..200).joinToString { "Col(\"c$it\", [\"${if (it == 200) last else wide}\"])" } + "])"
+        val live = live()
+        compose.onMain { live.show(source) }
+        assertTrue("inside the core's size limit", !live.sizeLimited)
+        drawTable(live)
+        compose.onNodeWithText("c1").assertIsDisplayed()
+        val range = largestRange(SemanticsProperties.HorizontalScrollAxisRange)
+        assertTrue("it scrolls sideways through more than a layout can hold: $range", range > largestLayout / 2)
+        val node = scrollNodes(SemanticsProperties.HorizontalScrollAxisRange).maxBy { it.config[SemanticsProperties.HorizontalScrollAxisRange].maxValue() }
+        compose.onMain { node.config[SemanticsActions.ScrollBy].action?.invoke(1e9f, 0f) }
+        settle()
+        // Its last column's text ends on the screen, with ink.
+        val text = unclipped(last)
+        val shown = onScreen(Rect(text.right - 60f, text.top, text.right, text.bottom))
+        assertTrue("the last cell's end is on the screen: $text", shown.width > 0f)
+        assertTrue("the last cell's end has ink", compose.inkIn(shown) > 0)
+    }
+
+    @Test
+    fun aRightToLeftTableMirrorsItsColumnsAsABrowsersTableDoes() {
+        val live = live()
+        compose.onMain { live.show("root = Table([Col(\"First\", [\"one\"]), Col(\"Second\", [\"two\"])])") }
+        var rtl by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                MaterialTheme(colorScheme = lightColorScheme()) { Surface { ElementView(live) } }
+            }
+        }
+        settle()
+        assertTrue("left to right, First is left of Second", unclipped("First").right <= unclipped("Second").left)
+        assertTrue(unclipped("one").right <= unclipped("two").left)
+        rtl = true
+        settle()
+        assertTrue("right to left, First is right of Second", unclipped("First").left >= unclipped("Second").right)
+        assertTrue(unclipped("one").left >= unclipped("two").right)
+        assertTrue("its cells have ink", compose.inkIn(onScreen(unclipped("one"))) > 0 && compose.inkIn(onScreen(unclipped("two"))) > 0)
+    }
+
+    /**
+     * A Card and a long text in a table 160 dp wide, left to right and right
+     * to left: the text is wider than the table and, scrolled sideways, both
+     * its ends are on the screen with ink at some scroll; nothing is cut.
+     */
+    private fun narrowColumn(rtl: Boolean) {
+        val long = (1..60).joinToString(" ") { "w$it" } + " last"
+        val live = live()
+        compose.onMain {
+            live.show("root = Table([Col(\"Cards\", [Card([TextContent(\"inside a card\")]), Card([TextContent(\"$long\")])]), Col(\"After\", [\"end 1\", \"end 2\"])])")
+        }
+        drawTable(live, rtl = rtl, width = 160.dp)
+        val scroller = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        val view = scroller.fetchSemanticsNode().boundsInRoot
+        var leftEnd = false
+        var rightEnd = false
+        var endCell = false
+        for (by in listOf(0f, 1e6f, -1e6f, 1e6f)) {
+            if (by != 0f) {
+                scroller.performSemanticsAction(SemanticsActions.ScrollBy) { it(by, 0f) }
+                settle()
+            }
+            val text = unclipped(long)
+            assertTrue("the text is wider than the table: $text, $view", text.width > view.width)
+            assertTrue("the Card holds its text", cardAround(long).holds(text))
+            val left = Rect(text.left, text.top, text.left + 30f, text.bottom).intersect(view)
+            val right = Rect(text.right - 30f, text.top, text.right, text.bottom).intersect(view)
+            if (left.width > 0f && compose.inkIn(left) > 0) leftEnd = true
+            if (right.width > 0f && compose.inkIn(right) > 0) rightEnd = true
+            if (unclipped("end 1").intersect(view).width > 0f && compose.inkIn(unclipped("end 1").intersect(view)) > 0) endCell = true
+        }
+        assertTrue("the text's left end is drawn at some scroll", leftEnd)
+        assertTrue("the text's right end is drawn at some scroll", rightEnd)
+        assertTrue("the next column is drawn at some scroll", endCell)
+    }
+
+    @Test
+    fun aCardAndALongTextInANarrowTableScrollToBothEndsLeftToRight() = narrowColumn(rtl = false)
+
+    @Test
+    fun aCardAndALongTextInANarrowTableScrollToBothEndsRightToLeft() = narrowColumn(rtl = true)
 }
