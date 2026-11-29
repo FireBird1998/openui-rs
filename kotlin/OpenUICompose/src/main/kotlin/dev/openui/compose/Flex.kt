@@ -414,7 +414,7 @@ private class FlexPolicy(
                 // scrolls) every child is unbounded, as before. In a bounded
                 // one, one number bounds every child: the larger of the room
                 // left and the tallest Compose's Constraints can hold at this
-                // width ([tallestInline], as Constraints keep it). This
+                // width ([tallestBound]: 262,142 px at a phone's width). This
                 // library's own items (owned, [ItemKind]) are far shorter than
                 // that, so they get their content height. An app's component
                 // can't be asked its height (Compose refuses intrinsic sizes of
@@ -580,8 +580,21 @@ private class FlexPolicy(
     }
 }
 
-/** The tallest Compose's Constraints hold for a node at most [width] wide, up to [tallestInline]. */
-internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingWidth(0, width, 0, tallestInline).maxHeight
+/**
+ * The tallest maximum height Compose's `Constraints` can hold beside a
+ * maximum width of [width], computed by Compose itself: asked for the largest
+ * finite height, `fitPrioritizingWidth` keeps the width and lowers the height
+ * to what fits. No number of ours is in it.
+ *
+ * Where its value comes from: `Constraints` packs all four bounds into one
+ * 64-bit value, and the bits left for the maximum height depend on how many
+ * the maximum width needs. A width under 8,191 px (13 bits, any phone) leaves
+ * the height 18 bits, stored plus one so that 0 can mean unbounded, so the
+ * tallest is 2^18 - 2 = 262,142 px (`MaxAllowedForMaxNonFocusBits` in
+ * Compose's `Constraints.kt`); wider widths leave 16 bits (65,534), 15
+ * (32,766) or 13 (8,190).
+ */
+internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingWidth(0, width, 0, Constraints.Infinity - 1).maxHeight
 
 /** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
 private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind
