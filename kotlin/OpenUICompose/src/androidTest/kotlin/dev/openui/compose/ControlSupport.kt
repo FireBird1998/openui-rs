@@ -3,6 +3,9 @@ package dev.openui.compose
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.lightColorScheme
@@ -97,7 +100,9 @@ class ControlsActivity : ComponentActivity() {
             setContent {
                 MaterialTheme(colorScheme = lightColorScheme()) {
                     CompositionLocalProvider(LocalElementDrawing provides testFormDrawing) {
-                        Surface { ElementView(model.live) }
+                        // In a scrolling column, as an app shows a response: on a small
+                        // screen (GitHub's 320x640) the table's pager lies below the fold.
+                        Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(model.live) } }
                     }
                 }
             }

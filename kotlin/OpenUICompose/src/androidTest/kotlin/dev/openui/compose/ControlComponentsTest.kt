@@ -883,11 +883,12 @@ class ControlComponentsTest {
         }
         settle()
         val onPrimary = lightColorScheme().onPrimary
-        assertTrue("the library's label has its own ink", labelInk(compose, "Send", onPrimary) > 0)
+        val primary = lightColorScheme().primary
+        assertTrue("the library's label has its own ink", labelInk(compose, "Send", onPrimary, primary) > 0)
         plant = true
         settle()
-        assertEquals("a transparent label has none, though its surface is drawn", 0, labelInk(compose, "Send", onPrimary))
-        assertTrue("the plant's surface is drawn", labelInk(compose, "Send", lightColorScheme().primary) > 0)
+        assertEquals("a transparent label has none, though its surface is drawn", 0, labelInk(compose, "Send", onPrimary, primary))
+        assertTrue("the plant's surface is drawn", labelInk(compose, "Send", primary, onPrimary) > 0)
     }
 
     @Test
@@ -926,7 +927,7 @@ class ControlComponentsTest {
 
     /** Draws [live] with a body text whose line height is known, in [host]: a scrolling column, the screen, or a box [width] wide; right to left with [rtl]. */
     private fun drawTable(live: LiveProgram, scrolling: Boolean = false, rtl: Boolean = false, width: Dp? = null, nested: Boolean = false) {
-        val typography = Typography(bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 30.sp))
+        val typography = Typography(bodySmall = TextStyle(fontSize = 12.sp, lineHeight = tableLineSp()))
         compose.mainClock.autoAdvance = false
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -935,7 +936,8 @@ class ControlComponentsTest {
                         when {
                             // A screen and a half of other content above and below the table, in one scrolling column.
                             nested -> {
-                                val pad = with(LocalDensity.current) { (InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.heightPixels * 1.5f).toDp() }
+                                // The window's height, as drawn (a `wm size` override included).
+                                val pad = with(LocalDensity.current) { (androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height * 1.5f).toDp() }
                                 Column(Modifier.verticalScroll(rememberScrollState())) {
                                     Box(Modifier.fillMaxWidth().height(pad)) { Text("ABOVE", fontSize = 40.sp) }
                                     ElementView(live)
@@ -953,11 +955,22 @@ class ControlComponentsTest {
         settle()
     }
 
-    /** Lines that make a body text about [share] of the tallest layout, at 30 sp a line. */
-    private fun linesFor(share: Double): Int {
-        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        return (largestLayout * share / (30 * resources.displayMetrics.density * resources.configuration.fontScale)).toInt()
+    /**
+     * A body line [tableLinePx] pixels tall at any density and font scale, so
+     * a text's height in pixels takes the same number of line breaks on
+     * every device: 0.4 of the tallest layout is about 67,000 lines, and
+     * three such texts (about 400 KB) stay inside the core's 1 MiB program
+     * limit on GitHub's 160 dpi emulator, where 30 sp lines (30 px) needed
+     * 1.3 MB.
+     */
+    private val tableLinePx = 100f
+
+    private fun tableLineSp() = with(InstrumentationRegistry.getInstrumentation().targetContext.resources) {
+        (tableLinePx / (displayMetrics.density * configuration.fontScale)).sp
     }
+
+    /** Lines that make a body text about [share] of the tallest layout, at [tableLinePx] a line. */
+    private fun linesFor(share: Double): Int = (largestLayout * share / tableLinePx).toInt()
 
     private fun scrollNodes(key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.ScrollAxisRange>) =
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(key)).fetchSemanticsNodes()
@@ -992,7 +1005,7 @@ class ControlComponentsTest {
             settle()
         }
         val last = compose.onNode(hasWholeText(texts[2]), useUnmergedTree = true).fetchSemanticsNode().unclippedBoundsInRoot()
-        val tail = onScreen(Rect(last.left, last.bottom - 60f, last.right, last.bottom))
+        val tail = onScreen(Rect(last.left, last.bottom - tableLinePx, last.right, last.bottom))
         assertTrue("the last line is on the screen: $last", tail.height > 0f)
         assertTrue("the last line has ink: $tail", compose.inkIn(tail) > 0)
     }
@@ -1077,6 +1090,22 @@ class ControlComponentsTest {
         settle()
     }
 
+    /** One finger down at [start] (fractions of the node), moved by [byHeight] of its height in small steps, held still, then up: no fling. */
+    private fun dragHeld(node: androidx.compose.ui.test.SemanticsNodeInteraction, start: Offset, byHeight: Float) {
+        node.performTouchInput {
+            down(Offset(width * start.x, height * start.y))
+            val total = height * byHeight
+            val steps = 20
+            repeat(steps) {
+                moveBy(Offset(0f, total / steps))
+                advanceEventTime(16)
+            }
+            advanceEventTime(300)
+            up()
+        }
+        settle()
+    }
+
     @Test
     fun aFingerDragsATallTableToItsLastAndFirstRowInAScrollingColumn() {
         val (live, texts) = tallTable()
@@ -1099,12 +1128,12 @@ class ControlComponentsTest {
         dragFar(grid(key), { w, hh -> Offset(w / 2f, hh * 0.9f) }, Offset(0f, -1f), max + 4 * h)
         assertEquals("at its end", max, scrolled(key), 1f)
         val last = whole(texts[2])
-        assertTrue("the last line is drawn with ink: $last", hasInk(inView(Rect(last.left, last.bottom - 60f, last.right, last.bottom), gridNode(key).boundsInRoot)))
+        assertTrue("the last line is drawn with ink: $last", hasInk(inView(Rect(last.left, last.bottom - tableLinePx, last.right, last.bottom), gridNode(key).boundsInRoot)))
         // And all the way back: its first row's first line is drawn with ink.
         dragFar(grid(key), { w, hh -> Offset(w / 2f, hh * 0.1f) }, Offset(0f, 1f), max + 4 * h)
         assertEquals("at its start", 0f, scrolled(key), 1f)
         val first = whole(texts[0])
-        assertTrue("the first line is drawn with ink", hasInk(inView(Rect(first.left, first.top, first.right, first.top + 60f), gridNode(key).boundsInRoot)))
+        assertTrue("the first line is drawn with ink", hasInk(inView(Rect(first.left, first.top, first.right, first.top + tableLinePx), gridNode(key).boundsInRoot)))
     }
 
     private fun aFingerDragsAWideTableToBothEnds(rtl: Boolean) {
@@ -1155,15 +1184,17 @@ class ControlComponentsTest {
         fun columnMax() = column().config[key].maxValue()
         val screenH = compose.onRoot().fetchSemanticsNode().size.height.toFloat()
         assertTrue("ABOVE has ink at first", hasInk(onScreen(compose.onNode(hasText("ABOVE")).fetchSemanticsNode().boundsInRoot)))
-        // Swipes on ABOVE scroll the column until the table fills the screen.
-        repeat(2) {
-            compose.onRoot().performTouchInput { swipe(Offset(width / 2f, height * 0.85f), Offset(width / 2f, height * 0.25f), 800) }
-            settle()
+        // Drags on ABOVE scroll the column until the table fills the screen.
+        // Each ends held still, so no fling carries the column on (a swipe's
+        // speed in dp is larger at 160 dpi and flung it past the table).
+        var drags = 0
+        while (gridNode(key).unclippedBoundsInRoot().top > screenH * 0.2f && drags++ < 40) {
+            dragHeld(compose.onRoot(), Offset(0.5f, 0.85f), -0.3f)
         }
-        // A swipe on the table scrolls the table first.
+        assertTrue("the table reached the top of the screen", gridNode(key).unclippedBoundsInRoot().top <= screenH * 0.2f)
+        // A drag on the table scrolls the table first.
         val t0 = scrolled(key)
-        compose.onRoot().performTouchInput { swipe(Offset(width / 2f, height * 0.8f), Offset(width / 2f, height * 0.3f), 800) }
-        settle()
+        dragHeld(compose.onRoot(), Offset(0.5f, 0.8f), -0.5f)
         assertTrue("the table scrolls first: ${scrolled(key) - t0}", scrolled(key) - t0 > 0f)
         // Dragged on far past the table's end: then the column scrolls to BELOW.
         dragFar(compose.onRoot(), { w, hh -> Offset(w / 2f, hh * 0.9f) }, Offset(0f, -1f), rangeOf(key) + 6 * screenH)
@@ -1172,12 +1203,11 @@ class ControlComponentsTest {
         assertTrue("BELOW has ink", hasInk(onScreen(compose.onNode(hasText("BELOW")).fetchSemanticsNode().boundsInRoot)))
         // Swipes down on BELOW bring the table's bottom back: its last line is drawn.
         var tries = 0
-        while (gridNode(key).unclippedBoundsInRoot().bottom < screenH * 0.5f && tries++ < 20) {
-            compose.onRoot().performTouchInput { swipe(Offset(width / 2f, height * 0.6f), Offset(width / 2f, height * 0.9f), 800) }
-            settle()
+        while (gridNode(key).unclippedBoundsInRoot().bottom < screenH * 0.5f && tries++ < 40) {
+            dragHeld(compose.onRoot(), Offset(0.5f, 0.6f), 0.3f)
         }
         val last = whole(texts[2])
-        assertTrue("the last line is drawn with ink: $last", hasInk(inView(Rect(last.left, last.bottom - 60f, last.right, last.bottom), gridNode(key).boundsInRoot)))
+        assertTrue("the last line is drawn with ink: $last", hasInk(inView(Rect(last.left, last.bottom - tableLinePx, last.right, last.bottom), gridNode(key).boundsInRoot)))
         // A long drag down: the table back to its start, then the column to ABOVE.
         dragFar(compose.onRoot(), { w, hh -> Offset(w / 2f, hh * 0.1f) }, Offset(0f, 1f), rangeOf(key) + 6 * screenH)
         assertEquals("the table at its start", 0f, scrolled(key), 1f)
