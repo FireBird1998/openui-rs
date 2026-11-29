@@ -77,7 +77,18 @@ the same data as `BarChart(["day","Sales"], $rows)` with `$rows` holding
 `[["Mon",3],["Tue",7]]`. The latter is the query-result form in react-ui's
 `buildChartData`. Written as a literal in a prop declared as Series, those
 rows are pruned by the core's validation, as upstream's validation prunes
-them; from state or a tool result they arrive whole. Its
+them; from state or a tool result they arrive whole.
+
+**A non-number in the data.** As upstream (react-ui 0.18.1, measured in
+headless Chrome), a literal is validated and its non-number dropped, so
+the values after it move up a category:
+`BarChart(["A","B","C"], [Series("Net",[1,"bad",9])])` draws A 1, B 9 and
+C with its label and a zero bar; a line and a pie do the same. The same
+data from state or a query isn't validated: it keeps its place and the
+non-number is zero (A 1, B 0, C 9). A non-number never refuses the chart.
+The pruning is the core's array validation, the one
+[conformance/QUIRKS.md quirk 32](../../conformance/QUIRKS.md) describes for
+library functions; `ChartDrawingTest` pins all six cases. Its
 first column supplies category labels and its remaining column names
 supply series. The chart consumes the evaluated elements. Its drawing
 works the same when the core got those arrays from an MCP result.
@@ -104,15 +115,30 @@ zero angular extent.
 - The web wrappers condense the plot to its container. Here a Vico viewport
   pans and zooms horizontally. Category positions follow input row order,
   including separate positions for duplicate labels. Axis titles sit next
-  to the plot. Its default height is 180 dp and explicit Cartesian heights
-  fit within the Android window. A height that isn't positive would draw
-  no plot, so it draws the default height. If a tick label has more characters than
-  the window has pixels across, its tick displays the one-based row number.
+  to the plot. The plot is 180 dp tall by default and never shorter, the
+  minimum OpenUINative's charts keep, so a small, zero or negative height
+  never draws an empty plot. A taller explicit height fits within the
+  Android window, and in a host of bounded height the plot gets only what
+  the axis titles, category selector and legend leave, down to 180 dp. A
+  host too short for all of them gets a taller column, which it may scroll.
+  Before the window is measured the screen's width and height stand in for
+  its size.
+- A tick shows its category's name when that name, measured as Vico draws
+  it, fits across the plot, and otherwise the one-based row number. Every
+  tick slot is at least as wide as the widest tick shown, and the plot
+  can't be zoomed out below that, so Vico never narrows or clips a tick
+  label; a wide plot pans instead.
   The category selector retains the entire label. An empty category gets a
   positional label such as `Category 2` in the selector, on the axis and
   in TalkBack. Vico requires a nonempty tick label. An unnamed series reads
   as `Series 1` by its position, and an unnamed slice by the position it
   was given, before slices are sorted.
+- In a row that doesn't wrap, #262 round 4 can give a chart no width when a
+  sibling takes it all (a long text, a full-width Card, another chart). #262
+  round 5 lets a base component report its own content's minimum, and a
+  chart will report the widest of its legend entries' and category labels'
+  unbreakable minimums, with their padding (`ChartDrawingTest`'s row test
+  waits for it).
 - Select a category to bring it into view and read its individual values.
   A scrolling legend exposes each series or slice to TalkBack with a name,
   numeric value and checked state. Tapping it toggles visibility. At least
@@ -121,13 +147,19 @@ zero angular extent.
   visibility restart when a new evaluated element replaces the drawing,
   and when the activity is recreated (turned, say): they are drawing state,
   not program state. A live program kept in a view model draws the same
-  chart again after a turn, a trip to the background, or a close and reopen
-  that shows the same program (`ChartLifecycleTest`).
+  chart again after a turn, a trip to the background, the display sleeping,
+  a lock and unlock (which keep the selection: nothing is recreated), a
+  close and reopen that shows the same program, and any of these while a
+  large chart is still being prepared (`ChartLifecycleTest`).
   A replacement appears when its model is ready.
   Numeric readouts use plain numbers, with scientific notation where needed.
-- An incomplete element draws the data it already has. A pie without slices
-  and a Cartesian chart without categories occupy no space. A chart with
-  categories and no series retains its category selector. Android has no
+- An incomplete element draws the data it already has. A chart with nothing
+  to plot says so in text in its place, which TalkBack reads: "Grouped bar
+  chart, no categories to draw", "Pie chart, no slices to draw", or, with
+  categories and no series, "Grouped bar chart, 2 categories, no series to
+  draw" above its category selector. A pie's summary counts what it draws:
+  "Pie chart, 2 slices, 1 drawn" when a slice isn't positive, and "Pie
+  chart, 1 slice, none drawn" in place of a blank canvas. Android has no
   query-loading skeleton here. Malformed tabular rows without cells read as
   empty rows. When a numeric conversion produces infinity, the chart reports
   it and keeps the original values accessible in the legend.
