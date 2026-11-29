@@ -423,12 +423,17 @@ private class FlexPolicy(
                 // unbounded height (which Compose refuses for a LazyColumn, a
                 // vertical scroller); one taller than the bound is laid out at
                 // it (README, Limits).
-                val maxHeight = if (innerHeight == Constraints.Infinity) {
-                    Constraints.Infinity
-                } else {
-                    maxOf((innerHeight - used).coerceAtLeast(0), tallestBound(width))
-                }
-                child.placeable = child.measurable.measure(Constraints(if (stretch) width else 0, width, 0, maxHeight))
+                val minWidth = if (stretch) width else 0
+                child.placeable = child.measurable.measure(
+                    if (innerHeight == Constraints.Infinity) {
+                        Constraints(minWidth, width, 0, Constraints.Infinity)
+                    } else {
+                        // At its width, kept: a child wider than the screen
+                        // (text keeping its minimum) leaves Constraints fewer
+                        // bits for the height, and the height is what gives.
+                        Constraints.fitPrioritizingWidth(minWidth, width, 0, maxOf((innerHeight - used).coerceAtLeast(0), tallestBound(width)))
+                    },
+                )
                 used += child.placeable.height + if (i > 0) gap else 0
             }
             contentWidth = children.maxOfOrNull { it.placeable.width } ?: 0
@@ -576,7 +581,7 @@ private class FlexPolicy(
 }
 
 /** The tallest Compose's Constraints hold for a node at most [width] wide, up to [tallestInline]. */
-internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingHeight(0, width, 0, tallestInline).maxHeight
+internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingWidth(0, width, 0, tallestInline).maxHeight
 
 /** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
 private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind
