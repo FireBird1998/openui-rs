@@ -6,7 +6,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -26,6 +36,12 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.captureToImage
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -53,7 +69,20 @@ class ChartDrawingTest {
     private val scheme = mutableStateOf(light)
     private val direction = mutableStateOf(LayoutDirection.Ltr)
     private val fontScale = mutableStateOf<Float?>(null)
+    private val host = mutableStateOf(Host())
     private var started = false
+
+    /**
+     * Where the drawing sits: a host of a fixed [height], a [zeroWindow] (the window's
+     * size reads zero, as before it is measured), a horizontally scrolling host that
+     * measures with no width bound, and a [halfClip] planted over the right half.
+     */
+    private data class Host(
+        val height: androidx.compose.ui.unit.Dp? = null,
+        val zeroWindow: Boolean = false,
+        val scrolls: Boolean = false,
+        val halfClip: Boolean = false,
+    )
 
     /** Shows [source] in the given surroundings; the content is set once, and changed through state after. */
     private fun draw(
@@ -61,6 +90,7 @@ class ChartDrawingTest {
         scheme: ColorScheme = light,
         direction: LayoutDirection = LayoutDirection.Ltr,
         fontScale: Float? = null,
+        host: Host = Host(),
     ) {
         compose.mainClock.autoAdvance = false
         compose.onMain { live.show(source) }
@@ -68,6 +98,7 @@ class ChartDrawingTest {
             this.scheme.value = scheme
             this.direction.value = direction
             this.fontScale.value = fontScale
+            this.host.value = host
         }
         if (!started) {
             started = true
@@ -78,7 +109,22 @@ class ChartDrawingTest {
                     LocalLayoutDirection provides this.direction.value,
                     LocalDensity provides if (scale == null) density else Density(density.density, scale),
                 ) {
-                    MaterialTheme(colorScheme = this.scheme.value) { Surface { ElementView(live) } }
+                    val window = LocalWindowInfo.current
+                    val where = this.host.value
+                    CompositionLocalProvider(LocalWindowInfo provides if (!where.zeroWindow) window else object : WindowInfo {
+                        override val isWindowFocused: Boolean get() = window.isWindowFocused
+                        override val containerSize: IntSize get() = IntSize.Zero
+                    }) {
+                        var outer: Modifier = Modifier
+                        if (where.height != null) outer = outer.height(where.height)
+                        if (where.halfClip) outer = outer.drawWithContent {
+                            clipRect(right = size.width / 2) { this@drawWithContent.drawContent() }
+                        }
+                        if (where.scrolls) outer = outer.horizontalScroll(rememberScrollState())
+                        MaterialTheme(colorScheme = this.scheme.value) {
+                            Surface { Box(outer) { ElementView(live) } }
+                        }
+                    }
                 }
             }
         }
@@ -88,7 +134,7 @@ class ChartDrawingTest {
     /** The plot described by [description], once it is drawn, laid out unclipped. */
     private fun plot(description: String): Rect {
         val matcher = hasContentDescription(description)
-        val found = compose.framesUntil(frames = 400) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        val found = compose.framesUntil { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         if (!found) {
             val tree = compose.onRoot(useUnmergedTree = true).printToString()
             error("$description not drawn; root=${live.root.toString().take(1500)} limited=${live.sizeLimited}; tree:\n${tree.take(4000)}")
@@ -177,6 +223,7 @@ class ChartDrawingTest {
             val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
             val layout = node.textLayout()
             assertWhole(text, layout)
+            assertTrue("$text has ink at both ends on screen", inkAtBothEnds(node))
             assertEquals("$text is laid out at font scale 2", 2f, layout.layoutInput.density.fontScale)
             assertTrue("$text has room for its lines", node.unclippedBoundsInRoot().height >= layout.size.height)
         }
@@ -193,6 +240,7 @@ class ChartDrawingTest {
             val node = compose.onNode(hasWholeText(text), useUnmergedTree = true).fetchSemanticsNode()
             val layout = node.textLayout()
             assertWhole(text.take(40), layout)
+            assertTrue("${text.take(40)} has ink at both ends of its first and last lines", inkAtBothEnds(node))
             assertTrue("the long text wraps", layout.lineCount > 1)
             val drawn = node.unclippedBoundsInRoot()
             assertTrue("the long text is inside the window", drawn.width <= rootWidth())
@@ -261,13 +309,300 @@ root = BarChart(["day",""], ${'$'}rows)""")
     // A chart in a row beside a long text is measured at zero width by the row as #262
     // round 4 lays it out (a layout the library doesn't own gets no minimum); #262's
     // round 5 gives each item its own content's minimum at composition time.
-    @org.junit.Ignore("depends on #262 round 5: the row's own-content minimum")
-    @Test fun aChartBesideALongTextInARowStillDrawsAPlot() {
-        val text = "A long paragraph beside the chart ".repeat(20).trim()
-        draw("""root = Stack([TextContent("$text"), BarChart(["A"], [Series("Net",[4])])], "row")""")
-        val bounds = plot("Grouped bar chart, 1 category, 1 series")
-        assertTrue("the plot has a width: $bounds", bounds.width > 0f)
-        assertEquals(px(180f), bounds.height)
+    /**
+     * Ink, read from the screen, near both ends of [node]'s first and last lines: a clip
+     * from any ancestor after layout, which leaves the text's own layout whole, fails it.
+     */
+    private fun inkAtBothEnds(node: SemanticsNode): Boolean {
+        val layout = node.textLayout()
+        val box = node.unclippedBoundsInRoot()
+        for (line in setOf(0, layout.lineCount - 1)) {
+            val left = box.left + layout.getLineLeft(line)
+            val right = box.left + layout.getLineRight(line)
+            val top = box.top + layout.getLineTop(line)
+            val bottom = box.top + layout.getLineBottom(line)
+            val end = maxOf((right - left) * 0.15f, 4f)
+            if (compose.inkIn(Rect(left, top, left + end, bottom)) == 0) return false
+            if (compose.inkIn(Rect(right - end, top, right, bottom)) == 0) return false
+        }
+        return true
+    }
+
+    @Test fun theLabelInkCheckCatchesAClipPlantedOverHalfTheScreen() {
+        val category = "Northern region quarterly revenue total"
+        draw("""root = BarChart(["$category"], [Series("Net",[4])])""")
+        plot("Grouped bar chart, 1 category, 1 series")
+        val whole = compose.onNodeWithText(category, useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("the label crosses the middle", whole.unclippedBoundsInRoot().right > rootWidth() / 2)
+        assertTrue("unclipped, the label has ink at both ends", inkAtBothEnds(whole))
+        draw("""root = BarChart(["$category"], [Series("Net",[4])])""", host = Host(halfClip = true))
+        plot("Grouped bar chart, 1 category, 1 series")
+        val clipped = compose.onNodeWithText(category, useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals("the planted clip leaves the layout as it was", whole.textLayout().size, clipped.textLayout().size)
+        assertFalse("the planted clip is caught", inkAtBothEnds(clipped))
+    }
+
+    /** The horizontal extent of the dark, non-[bar] ink in the bottom [band] dp of [plot]: Vico's painted tick labels. */
+    private fun tickInk(plot: Rect, bar: Color, band: Float = 14f): ClosedFloatingPointRange<Float>? {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val want = bar.toArgb()
+        var first = Float.NaN
+        var last = Float.NaN
+        for (y in (plot.bottom - px(band)).toInt().coerceAtLeast(0) until plot.bottom.toInt().coerceAtMost(bitmap.height)) {
+            for (x in plot.left.toInt().coerceAtLeast(0) until plot.right.toInt().coerceAtMost(bitmap.width)) {
+                val c = bitmap.getPixel(x, y)
+                val nearBar = kotlin.math.abs(((c shr 16) and 255) - ((want shr 16) and 255)) <= 24 &&
+                    kotlin.math.abs(((c shr 8) and 255) - ((want shr 8) and 255)) <= 24 &&
+                    kotlin.math.abs((c and 255) - (want and 255)) <= 24
+                val luminance = 0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)
+                if (!nearBar && luminance < 0.45 * 255) {
+                    if (first.isNaN() || x < first) first = x.toFloat()
+                    if (last.isNaN() || x > last) last = x.toFloat()
+                }
+            }
+        }
+        return if (first.isNaN()) null else first..last
+    }
+
+    /** How wide Vico's axis label paints [text]: its default 12 sp in the default typeface. */
+    private fun tickWidth(text: String): Float = android.text.TextPaint().apply {
+        isAntiAlias = true
+        typeface = android.graphics.Typeface.DEFAULT
+        textSize = with(compose.density) { 12.sp.toPx() }
+    }.measureText(text)
+
+    @Test fun vicoPaintsEachTickLabelWholeEvenWhenItIsWiderThanAColumn() {
+        for (labels in listOf(listOf("MMMMMMMMMMMMMMMMMMMM"), listOf("MMMMMMMMMM", "WWWWWWWWWW"))) {
+            val quoted = labels.joinToString(",") { "\"$it\"" }
+            val values = labels.indices.joinToString(",") { "${it + 4}" }
+            draw("""root = BarChart([$quoted], [Series("Net",[$values])])""")
+            val bounds = plot("Grouped bar chart, ${labels.size} ${if (labels.size == 1) "category" else "categories"}, 1 series")
+            val ink = tickInk(bounds, light.primary) ?: error("$labels: no tick label painted")
+            val needed = labels.sumOf { tickWidth(it).toDouble() }.toFloat()
+            assertTrue("$labels: tick ink spans ${ink.endInclusive - ink.start} px of the ${needed} px the labels need",
+                ink.endInclusive - ink.start >= needed * 0.9f)
+        }
+    }
+
+    @Test fun aSmallPositiveHeightDrawsTheMinimumPlotNeverNothing() {
+        for (height in listOf("0.0001", "0.1", "120")) {
+            draw("""root = BarChart(["A"], [Series("Net",[4])], "grouped", "", "", $height)""")
+            val bounds = plot("Grouped bar chart, 1 category, 1 series")
+            assertEquals("height $height", px(180f), bounds.height)
+            assertTrue("height $height has ink", compose.pixelsOf(light.primary, bounds) > 0)
+        }
+    }
+
+    @Test fun aTallPlotInAShortHostLeavesTheCategoriesAndLegendTheirRoom() {
+        val hostHeight = 400f
+        draw("""root = BarChart(["A","B"], [Series("Net",[4,7]),Series("Tax",[1,2])], "grouped", "", "", 2000)""",
+            host = Host(height = hostHeight.dp))
+        val bounds = plot("Grouped bar chart, 2 categories, 2 series")
+        assertTrue("the plot keeps its minimum: $bounds", bounds.height >= px(180f))
         assertTrue("the plot has ink", compose.pixelsOf(light.primary, bounds) > 0)
+        val bottom = px(hostHeight)
+        for (text in listOf("A", "B", "Net: 4", "Tax: 1")) {
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            val drawn = node.unclippedBoundsInRoot()
+            assertTrue("$text is below the plot: $drawn", drawn.top >= bounds.bottom)
+            assertTrue("$text is inside the host: $drawn", drawn.bottom <= bottom)
+            assertTrue("$text has ink at both ends", inkAtBothEnds(node))
+        }
+    }
+
+    @Test fun aPieSaysHowManySlicesItDrawsAndWhenItDrawsNone() {
+        draw("""root = PieChart(["Gain","Loss"], [4,-2])""")
+        val bounds = plot("Pie chart, 2 slices, 1 drawn")
+        assertTrue(compose.pixelsOf(light.primary, bounds) > 0)
+        clickText("Gain: 4")
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasText("Pie chart, 1 slice, none drawn")).fetchSemanticsNodes().isNotEmpty() })
+        assertTrue("no blank canvas is announced", compose.onAllNodes(hasContentDescription("Pie chart", substring = true))
+            .fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Loss: -2").assertExists()
+
+        draw("""root = PieChart(["A"], [0])""")
+        assertTrue(compose.framesUntil { compose.onAllNodes(hasText("Pie chart, 1 slice, none drawn")).fetchSemanticsNodes().isNotEmpty() })
+    }
+
+    @Test fun aChartWithNothingToPlotSaysSoInsteadOfVanishing() {
+        for ((source, text) in listOf(
+            """root = BarChart(["A","B"], [])""" to "Grouped bar chart, 2 categories, no series to draw",
+            """root = LineChart([], [Series("Net",[1])])""" to "Natural line chart, no categories to draw",
+            """root = PieChart([], [])""" to "Pie chart, no slices to draw",
+        )) {
+            draw(source)
+            assertTrue(text, compose.framesUntil { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() })
+            val node = compose.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
+            assertTrue("$text has ink", inkAtBothEnds(node))
+            // With categories and no series, the categories stay selectable.
+            if ("2 categories" in text) compose.onNodeWithText("A").assertExists()
+        }
+    }
+
+    @Test fun anUnboundedHostWithAnUnmeasuredWindowStillDrawsAcrossTheScreen() {
+        draw("""root = BarChart(["A","B"], [Series("Net",[4,7])])""", host = Host(zeroWindow = true, scrolls = true))
+        val bounds = plot("Grouped bar chart, 2 categories, 1 series")
+        val screen = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.screenWidthDp
+        assertEquals("the screen's width stands in for the window's", px(screen.toFloat()), bounds.width)
+        assertEquals(px(180f), bounds.height)
+        assertTrue(compose.pixelsOf(light.primary, bounds) > 0)
+        compose.onNodeWithText("Net: 4").assertExists()
+    }
+
+    /** The [color] pixels of [area] by column: how many in each, and the topmost row. */
+    private class Columns(val counts: IntArray, val tops: IntArray, val left: Int)
+
+    private fun columnsOf(color: Color, area: Rect): Columns {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val want = color.toArgb()
+        val x0 = area.left.toInt().coerceAtLeast(0)
+        val x1 = area.right.toInt().coerceAtMost(bitmap.width)
+        val counts = IntArray(x1 - x0)
+        val tops = IntArray(x1 - x0) { Int.MAX_VALUE }
+        for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(bitmap.height)) {
+            for (x in x0 until x1) {
+                val c = bitmap.getPixel(x, y)
+                if (kotlin.math.abs(((c shr 16) and 255) - ((want shr 16) and 255)) <= 8 &&
+                    kotlin.math.abs(((c shr 8) and 255) - ((want shr 8) and 255)) <= 8 &&
+                    kotlin.math.abs((c and 255) - (want and 255)) <= 8) {
+                    counts[x - x0]++
+                    if (y < tops[x - x0]) tops[x - x0] = y
+                }
+            }
+        }
+        return Columns(counts, tops, x0)
+    }
+
+    /** Each bar as (centre x, height in px): the runs of columns holding the bar colour. */
+    private fun bars(plot: Rect): List<Pair<Float, Int>> {
+        val columns = columnsOf(light.primary, plot)
+        val runs = mutableListOf<Pair<Float, Int>>()
+        var start = -1
+        for (x in 0..columns.counts.size) {
+            val inked = x < columns.counts.size && columns.counts[x] > 0
+            if (inked && start < 0) start = x
+            if (!inked && start >= 0) {
+                runs.add((columns.left + (start + x - 1) / 2f) to (start until x).maxOf { columns.counts[it] })
+                start = -1
+            }
+        }
+        return runs
+    }
+
+    private fun readValues(values: List<String>) {
+        for ((category, value) in listOf("A", "B", "C").zip(values)) {
+            clickText(category)
+            compose.onNodeWithText("Net: $value").assertExists()
+        }
+    }
+
+    // Upstream (react-ui 0.18.1, measured in headless Chrome) validates a literal and drops
+    // the non-number, so the next value moves up: A=1, B=9, C=0 with C's label kept. Data
+    // from state or a query isn't validated: it keeps its place and the non-number is 0.
+    private val literalSeries = """[Series("Net",[1,"bad",9])]"""
+    private val stateSeries = """${'$'}v = [1,"bad",9]
+root = %s(["A","B","C"], [Series("Net", ${'$'}v)]%s)"""
+
+    @Test fun barsPinUpstreamsLiteralAndStateValues() {
+        val description = "Grouped bar chart, 3 categories, 1 series"
+        val gaps = mutableListOf<Float>()
+        for ((source, values) in listOf(
+            """root = BarChart(["A","B","C"], $literalSeries)""" to listOf("1", "9", "0"),
+            stateSeries.format("BarChart", "") to listOf("1", "0", "9"),
+        )) {
+            draw(source)
+            val bounds = plot(description)
+            val drawn = bars(bounds)
+            assertEquals("$values: two bars have ink, the zero has none: $drawn", 2, drawn.size)
+            val (short, tall) = drawn
+            assertTrue("$values: the 1 is a ninth of the 9: $drawn", tall.second in short.second * 7..short.second * 11)
+            val gap = tall.first - short.first
+            gaps.add(gap)
+            // The zero's slot has no bar ink above the baseline.
+            val slot = if (values[2] == "0") gap else gap / 2
+            val zeroAt = if (values[2] == "0") tall.first + slot else short.first + slot
+            val zero = columnsOf(light.primary, Rect(zeroAt - slot / 3, bounds.top, zeroAt + slot / 3, bounds.bottom))
+            assertEquals("$values: no ink above the baseline at the zero", 0, zero.counts.sum())
+            compose.onNodeWithText("C").assertExists()
+            readValues(values)
+        }
+        // Literal: the 9 is next to the 1. State: the zero sits between them.
+        val ratio = gaps[1] / gaps[0]
+        assertTrue("the state's bars are twice as far apart: $gaps", ratio in 1.8f..2.2f)
+    }
+
+    @Test fun linesPinUpstreamsLiteralAndStateValues() {
+        val description = "Linear line chart, 3 categories, 1 series"
+        for ((source, values) in listOf(
+            """root = LineChart(["A","B","C"], $literalSeries, "linear")""" to listOf("1", "9", "0"),
+            stateSeries.format("LineChart", ", \"linear\"") to listOf("1", "0", "9"),
+        )) {
+            draw(source)
+            val bounds = plot(description)
+            val columns = columnsOf(light.primary, bounds)
+            val inked = columns.counts.indices.filter { columns.counts[it] > 0 }
+            assertTrue("$values: the line has ink", inked.size > 2)
+            val first = inked.first() + 2
+            val last = inked.last() - 2
+            val middle = (inked.first() + inked.last()) / 2
+            val y = values.map { it.toInt() }.zip(listOf(first, middle, last)).associate { (v, x) -> x to (v to columns.tops[x]) }
+            val baseline = inked.maxOf { columns.tops[it] }
+            val stroke = px(4f)
+            for ((x, point) in y) {
+                val (value, top) = point
+                if (value == 0) assertTrue("$values: the zero is at the baseline, not above it ($top vs $baseline)",
+                    top >= baseline - stroke)
+            }
+            val (nine, one) = y.values.first { it.first == 9 }.second to y.values.first { it.first == 1 }.second
+            assertTrue("$values: the 9 is above the 1 ($nine, $one)", nine < one)
+            assertTrue("$values: the 1 is above the baseline ($one, $baseline)", one < baseline)
+            readValues(values)
+        }
+    }
+
+    @Test fun piesPinUpstreamsLiteralAndStateValues() {
+        val scheme = light
+        for ((source, legend) in listOf(
+            """root = PieChart(["A","B","C"], [1,"bad",9])""" to listOf("B: 9", "A: 1", "C: 0"),
+            """${'$'}v = [1,"bad",9]
+root = PieChart(["A","B","C"], ${'$'}v)""" to listOf("C: 9", "A: 1", "B: 0"),
+        )) {
+            draw(source)
+            val bounds = plot("Pie chart, 3 slices, 2 drawn")
+            for (entry in legend) compose.onNodeWithText(entry).assertExists()
+            // Sorted by value, slices take primary, secondary and tertiary in turn.
+            val nine = compose.pixelsOf(scheme.primary, bounds)
+            val one = compose.pixelsOf(scheme.secondary, bounds)
+            assertTrue("$legend: the 9 and the 1 have arcs ($nine, $one)", nine > 0 && one > 0)
+            assertTrue("$legend: the 1 is a ninth of the 9 ($nine, $one)", nine.toFloat() / one in 6f..12f)
+            assertEquals("$legend: the zero has no arc", 0, compose.pixelsOf(scheme.tertiary, bounds))
+            val order = legend.map { compose.onNodeWithText(it).fetchSemanticsNode().unclippedBoundsInRoot().top }
+            assertEquals("$legend: the legend reads in that order", order.sorted(), order)
+        }
+    }
+
+    // #262 round 4 lays a chart in a non-wrapping row out at maxWidth = 0 when a sibling
+    // takes the width (a long text, a full-width Card, an earlier chart): a layout the
+    // library doesn't own gets no minimum. Round 5 lets baseComponent return
+    // (draw, kind, minWidth); a chart plugs in its own content's minimum there (README).
+    @org.junit.Ignore("depends on #262 round 5: baseComponent's own-content minimum")
+    @Test fun aChartInARowBesideWhatTakesTheWidthStillDrawsAPlot() {
+        val text = "A long paragraph beside the chart ".repeat(20).trim()
+        val chart = """BarChart(["A"], [Series("Net",[4])])"""
+        for (tree in listOf(
+            """root = Stack([TextContent("$text"), $chart], "row")""",
+            """root = Stack([Card([TextContent("$text")]), $chart], "row")""",
+            """root = Card([$chart, $chart], "card", "row")""",
+        )) {
+            draw(tree)
+            val matcher = hasContentDescription("Grouped bar chart, 1 category, 1 series")
+            assertTrue(tree, compose.framesUntil { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() })
+            for (node in compose.onAllNodes(matcher).fetchSemanticsNodes()) {
+                val bounds = node.unclippedBoundsInRoot()
+                assertTrue("$tree: the plot has a width: $bounds", bounds.width > 0f)
+                assertEquals(px(180f), bounds.height)
+                assertTrue("$tree: the plot has ink", compose.pixelsOf(light.primary, bounds) > 0)
+            }
+        }
     }
 }
