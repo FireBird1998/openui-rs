@@ -107,10 +107,9 @@ internal fun OpenUIText(
             Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         } else {
             // This library's own text (ItemKind.Text), which a container may
-            // ask its minimum width, and which keeps it where it is given less
-            // (keepsMinWidth). Inside the caller's modifier, so a layout id or
-            // size the caller sets still holds.
-            Text(text, modifier.layoutId(ItemKind.Text).keepsMinWidth(), color = color, style = style)
+            // ask its minimum width. Inside the caller's modifier, so a layout
+            // id the caller sets still holds.
+            Text(text, modifier.layoutId(ItemKind.Text), color = color, style = style)
         }
     } else {
         // A long text lays itself out at its minimum width or more (prepare).

@@ -36,8 +36,6 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.node.LayoutModifierNode
-import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ScrollAxisRange
@@ -133,7 +131,8 @@ private class SelfScroll {
  * `box-sizing: border-box` box is not; a Tag ([Clips]), which upstream
  * lets shrink and cuts (`overflow: hidden`); or this library's own text
  * ([Text]), given at least its minimum width, as CSS gives text its longest
- * unbreakable run.
+ * unbreakable run (only by a container of this library's: behind an app's
+ * wrapper the text is the wrapper's to size, see the README).
  *
  * Anything without one is a layout this library doesn't own: an app's
  * component, a defined composable, an app's wrapper, an app's fallback. It
@@ -158,37 +157,6 @@ internal sealed interface ItemKind {
     data object Clips : ItemKind
 
     data object Text : ItemKind
-}
-
-/**
- * This library's own text keeps its minimum width (its longest run with no
- * place to break) where it is given less, which only a layout that is not
- * this library's does (an app's wrapper; a container of this library's gives
- * its text at least that, [ItemKind.Text]): it is laid out at that width and
- * reports the width it was given, so it spills past its box toward the line's
- * end, drawn and not clipped, as CSS draws text overflowing its box.
- */
-internal fun Modifier.keepsMinWidth(): Modifier = this then KeepsMinWidth
-
-private data object KeepsMinWidth : ModifierNodeElement<KeepsMinWidthNode>() {
-    override fun create() = KeepsMinWidthNode()
-    override fun update(node: KeepsMinWidthNode) {}
-}
-
-private class KeepsMinWidthNode : Modifier.Node(), LayoutModifierNode {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val min = if (constraints.hasBoundedWidth) measurable.minIntrinsicWidth(Constraints.Infinity) else 0
-        if (min <= constraints.maxWidth) {
-            val placeable = measurable.measure(constraints)
-            return layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-        }
-        val placeable = measurable.measure(constraints.copy(minWidth = minOf(constraints.minWidth, min), maxWidth = min))
-        return layout(constraints.maxWidth, constraints.constrainHeight(placeable.height)) { placeable.placeRelative(0, 0) }
-    }
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = measurable.minIntrinsicWidth(height)
-    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = measurable.maxIntrinsicWidth(height)
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = measurable.minIntrinsicHeight(width)
-    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = measurable.maxIntrinsicHeight(width)
 }
 
 /**
