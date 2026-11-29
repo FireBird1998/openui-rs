@@ -167,6 +167,11 @@ height constraints").
   less than its minimum breaks inside its box, never past it. A wrapper that
   draws the content twice side by side gives the second copy what is left,
   possibly nothing; an empty wrapper (`Box {}`) draws nothing.
+- **The library's own content taller than the bound** (262,142 px on a
+  phone) in a column that doesn't scroll is not drawn as CSS draws it: the
+  column item stops at the bound, so what follows it is drawn over its
+  overflow, and a single text taller than the bound is cut there with no
+  notice. A ticket to come tracks it (its test is kept aside until then).
 - **An app component taller than the bound** (262,142 px on a phone) in a
   column that doesn't scroll is laid out at the bound: what its own layout
   does with less is its own (a Compose `Column` gives its last children
