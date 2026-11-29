@@ -402,7 +402,32 @@ private class FlexPolicy(
             var used = 0
             children.forEachIndexed { i, child ->
                 val width = atLeast(i, innerWidth)
-                val maxHeight = if (innerHeight == Constraints.Infinity) Constraints.Infinity else (innerHeight - used).coerceAtLeast(0)
+                // Never less than its own content height: CSS Flexible Box
+                // Layout Level 1, section 4.5 gives a column's item
+                // `min-height: auto` along the column's main axis, as it gives a
+                // row's item `min-width: auto` along a row's. So a child is not
+                // given only the height left after the ones before it (which a
+                // short host that doesn't scroll squeezed to 0); a column taller
+                // than it is given reports the height it is given and draws the
+                // rest past its bottom, not clipped, and the host decides
+                // whether that scrolls. In an unbounded height (a host that
+                // scrolls) every child is unbounded, as before. In a bounded
+                // one, one number bounds every child: the larger of the room
+                // left and the tallest Compose's Constraints can hold at this
+                // width ([tallestInline], as Constraints keep it). This
+                // library's own items (owned, [ItemKind]) are far shorter than
+                // that, so they get their content height. An app's component
+                // can't be asked its height (Compose refuses intrinsic sizes of
+                // one that subcomposes), so that bound is its height at most:
+                // never the room left (which would squeeze it), never an
+                // unbounded height (which Compose refuses for a LazyColumn, a
+                // vertical scroller); one taller than the bound is laid out at
+                // it (README, Limits).
+                val maxHeight = if (innerHeight == Constraints.Infinity) {
+                    Constraints.Infinity
+                } else {
+                    maxOf((innerHeight - used).coerceAtLeast(0), tallestBound(width))
+                }
                 child.placeable = child.measurable.measure(Constraints(if (stretch) width else 0, width, 0, maxHeight))
                 used += child.placeable.height + if (i > 0) gap else 0
             }
@@ -549,6 +574,9 @@ private class FlexPolicy(
         }
     }
 }
+
+/** The tallest Compose's Constraints hold for a node at most [width] wide, up to [tallestInline]. */
+internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingHeight(0, width, 0, tallestInline).maxHeight
 
 /** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
 private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind
