@@ -2694,7 +2694,11 @@ occluded, so WebKit gives its page no transient activation"
 (`GITHUB_OCCLUSION_ALLOWANCE`); when it says the window shows, the test must
 run and pass. Apart from that one allowance, on GitHub Actions no
 test may skip, and elsewhere no other test may. The probe also prints whether
-the session's screen is locked, for the log only.
+the session's screen is locked, for the log only. The probe is a small Swift
+program the gate builds once per run (`swift --driver-mode=swiftc`, with its
+own 180 s budget) and then runs with a 30 s budget; the log gives the build
+time, each answer's time and, on standard error, the time of each stage the
+probe reached. A probe that fails to build or answer fails the gate.
 For OpenUINative the gate runs one `swift test` per test target, each filtered
 to its target, plus one per suite that runs on its own, in this order (`NATIVE_RUNS`
 in the script): `OpenUINativeTests` in parallel with `--skip` for
