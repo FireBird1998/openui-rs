@@ -60,6 +60,94 @@ title) is left out, as upstream leaves out a value that isn't truthy (`title &&`
 A text that wasn't evaluated (its expression failed or was cut) is shown as
 its expression, in italics in `onSurfaceVariant`, as OpenUINative shows it.
 
+## Charts
+
+Declare `BarChart`, `LineChart` or `PieChart` in the app's library without
+a composable. Both `ElementView` overloads draw them. The component,
+wrapper and fallback hooks keep their normal precedence.
+
+| Component | Inputs and drawing |
+|---|---|
+| `BarChart(labels, series, variant?, xLabel?, yLabel?, height?)` | Grouped by default. `stacked` stacks positive and negative values on their respective sides of zero. |
+| `LineChart(labels, series, variant?, xLabel?, yLabel?, height?)` | Smooth by default (`natural`). Also accepts `linear` and midpoint `step`. |
+| `PieChart(labels, values, variant?, appearance?)` | Pie by default. `donut` opens the centre and `semiCircular` draws the upper half. Accepts legacy `Slice(category, value)` elements in the first argument without values, or a library definition with a named `slices` prop. |
+
+For example, `BarChart(["Mon","Tue"], [Series("Sales",[3,7])])` draws
+the same data as `BarChart(["day","Sales"], [["Mon",3],["Tue",7]])`.
+The latter is the query-result form in react-ui's `buildChartData`. Its
+first column supplies category labels and its remaining column names
+supply series. The chart consumes the evaluated elements. Its drawing
+works the same when the core got those arrays from an MCP result.
+
+**Value rules.** The category array defines the domain for `Series`
+elements and for the labels/values pie. Extra values have no category.
+A Cartesian cell uses JavaScript numeric conversion, including numeric
+strings and booleans. Missing, null and nonnumeric cells plot at zero.
+Series names come from the first point's keys in JavaScript key order.
+Repeated series names overwrite the same cell, and a series called
+`category` writes the category. For a pie only numeric cells count in the
+labels/values form. Empty values produce no pie. Slices sort by descending
+value, ties in input order. Nonpositive values remain in the legend with
+zero angular extent.
+
+**Android presentation and differences from react-ui.**
+
+- Vico 2.2.1 draws the Cartesian charts using the app's Material 3 theme.
+  Series and slices cycle through primary, secondary and tertiary. Vico has
+  no pie layer in this release. Compose Canvas draws the arcs and the
+  donut's 60% hole. Arc spacing, typography, axes, marks and the legend
+  use native styling. Vico's cubic connector approximates the web natural
+  spline. A one-category line has a point so its value remains visible.
+- The web wrappers condense the plot to its container. Here a Vico viewport
+  pans and zooms horizontally. Category positions follow input row order,
+  including separate positions for duplicate labels. Axis titles sit next
+  to the plot. Its default height is 180 dp and explicit Cartesian heights
+  fit within the Android window. If a tick label has more characters than
+  the window has pixels across, its tick displays the one-based row number.
+  The category selector retains the entire label.
+- Select a category to bring it into view and read its individual values.
+  A scrolling legend exposes each series or slice to TalkBack with a name,
+  numeric value and checked state. Tapping it toggles visibility. At least
+  one distinct name stays visible, including when slice labels repeat.
+  These controls replace pointer hover and web tooltips. Selection and
+  visibility restart when a new evaluated element replaces the drawing.
+  A replacement appears when its model is ready.
+  Numeric readouts use plain numbers, with scientific notation where needed.
+- An incomplete element draws the data it already has. A pie without slices
+  and a Cartesian chart without categories occupy no space. A chart with
+  categories and no series retains its category selector. Android has no
+  query-loading skeleton here. Malformed tabular rows without cells read as
+  empty rows. When a numeric conversion produces infinity, the chart reports
+  it and keeps the original values accessible in the legend.
+- All rows and series remain addressable. The library prepares each revision
+  on a worker dispatcher, including value conversion, sorting, Vico models
+  and pie angles. Only visible legend and category controls are composed.
+  Contiguous zero runs in a line retain their endpoints and the zero points
+  adjoining nonzero values. Bars with zero height need no rectangle.
+  Values use a common scale before Vico converts their positions to pixels.
+  The legend retains the unscaled values even when their difference is too
+  small for a pixel.
+- Vico normally caches two plot-sized bitmaps per line series. Here its line
+  layer draws prepared series in succession using the same bitmap pair and
+  shared axes. Grouped bars use their common width to compute each series'
+  offset directly. Plot drawing still takes UI-thread work in proportion to
+  what is drawn.
+
+The input contracts above follow `genui-lib/Charts`, `genui-lib/helpers.ts`
+and `components/Charts` at react-ui commit `47b9cae`. The single
+`Chart(type, data, ...)` component belongs to the separate Intelligent UI
+library.
+
+**Size check.** The same fixture feeds the JVM live-program test and the
+Android drawing test. Its 8,388,608-byte ASCII MCP envelope contains 4,096
+chart rows (7,400,363 JSON bytes). The JVM test also presents an envelope
+one byte larger, then moves bytes from the source note to the numeric cell
+in the last row. It searches for the largest chart payload of that shape
+the live program will publish whole and prints its size. The screen test scrolls to the last row and reads its
+value, rejects any access to the supplied rows on the main looper, and logs
+the longest main-looper heartbeat gap. These are fixture sizes. A device
+measurement is pending.
+
 ## Deep and tall trees
 
 Compose measures and places a tree by recursing through its layout nodes on

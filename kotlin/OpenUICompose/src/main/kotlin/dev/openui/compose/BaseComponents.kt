@@ -44,6 +44,7 @@ internal fun baseComponent(element: Element): (@Composable (Modifier) -> Unit)? 
             "CardHeader" -> cardHeader(props, element)
             "Callout", "TextCallout" -> callout(props, element)
             "Tag" -> tag(props)
+            "BarChart", "LineChart", "PieChart" -> { modifier -> Chart(element, modifier) }
             else -> null
         }
     } catch (_: Unusable) {

@@ -200,10 +200,9 @@ tasks.register("checkLicences") {
     }
 }
 
-// The spec's starting libraries (#257), with Coil and Vico that this
-// library doesn't use yet: resolved as the release runtime classpath would
-// resolve them, and judged as shipped, so their licences and their
-// dependencies' are known before a ticket adds them.
+// Resolve the spec's starting libraries (#257) together, including Coil,
+// as the release runtime classpath would. Vico also runs through the
+// shipped licence check now that the chart renderer uses it.
 tasks.register("checkCandidateLicences") {
     group = "verification"
     description = "Checks the licences of the spec's starting libraries, including those not added yet."

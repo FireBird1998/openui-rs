@@ -74,6 +74,7 @@ kotlin {
 // Every library here is checked against the approved licences
 // (licences.gradle.kts): what ships, and what only the tests use.
 dependencies {
+    implementation("com.patrykandpatrick.vico:compose-m3:2.2.1")
     implementation("androidx.compose.material3:material3:1.4.0")
     // Compose itself at the version material3 1.4.0 was released with,
     // so its parts don't mix 1.8 and 1.9.
