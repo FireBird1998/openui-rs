@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -450,15 +451,75 @@ class LongTextTest {
         assertTrue("and then not the short one", compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes().isEmpty())
     }
 
+    /** How the no-width tests move the drawing to bring the text into the capture. */
+    private enum class Host {
+        /** By placement in the parent's canvas (the content placed at the shift). */
+        Placement,
+        /** By `Modifier.offset { shift }`, a layer whose recording bounds are the content's own. */
+        OffsetLayer,
+    }
+
+    private var noWidthScene by mutableStateOf<(@androidx.compose.runtime.Composable () -> Unit)?>(null)
+    private var noWidthHost by mutableStateOf(Host.Placement)
+    private var noWidthShift by mutableStateOf(IntOffset.Zero)
+    private var noWidthStarted = false
+
+    /** Shows [content] in a scrolling column, moved by [host]; frames advance only when the test says. */
+    private fun showMoved(host: Host, content: @androidx.compose.runtime.Composable () -> Unit) {
+        compose.mainClock.autoAdvance = false
+        noWidthShift = IntOffset.Zero
+        noWidthHost = host
+        noWidthScene = content
+        if (!noWidthStarted) {
+            noWidthStarted = true
+            compose.setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    Surface {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            val moved = when (noWidthHost) {
+                                Host.OffsetLayer -> Modifier.offset { noWidthShift }
+                                Host.Placement -> Modifier.layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        // Draw in the parent's recording canvas. At 320 px wide,
+                                        // an offset layer's recording bounds end at the text's start.
+                                        placeable.placeRelative(noWidthShift.x, noWidthShift.y)
+                                    }
+                                }
+                            }
+                            val scene = noWidthScene
+                            if (scene != null) androidx.compose.runtime.key(scene, noWidthHost) { Box(moved) { scene() } }
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    /** Dark pixels inside [area] of a capture of the root. */
+    private fun inkThere(area: androidx.compose.ui.geometry.Rect): Int {
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        var ink = 0
+        for (x in area.left.toInt().coerceAtLeast(0) until area.right.toInt().coerceAtMost(pixels.width)) {
+            for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(pixels.height)) {
+                if (pixels[x, y].luminance() < 0.5f) ink++
+            }
+        }
+        return ink
+    }
+
+    /** What the no-width scene laid out and drew: its text, where it was, where it was moved to, and the ink there. */
+    private class NoWidth(val text: String, val bounds: androidx.compose.ui.geometry.Rect, val moved: androidx.compose.ui.geometry.Rect, val ink: Int)
+
     /**
-     * A long text given no width (twenty Cards deep, where their padding has
-     * used up the screen's) is laid out at its minimum width, its widest
-     * word, and drawn there, spilling out of the Card around it, rather than
-     * never laid out: before #262's last round a long text laid out only at
-     * a width above 0.
+     * A long text twenty Cards deep, moved by [host] so its top left is in
+     * the capture: checked laid out at its minimum width, and its ink read
+     * after waiting frames for it (a long text draws the lines in view,
+     * which it learns once placed).
      */
-    @Test
-    fun aLongTextGivenNoWidthIsLaidOutAtItsMinimumWidthAndDrawn() {
+    private fun noWidth(host: Host): NoWidth {
         val written = words(6_000)
         val text = evaluated(written)
         var inner = "TextContent(\"$written\")"
@@ -466,24 +527,8 @@ class LongTextTest {
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
         runBlocking { live.show("root = $inner") }
         assertFalse(live.depthLimited || live.sizeLimited)
-        compose.mainClock.autoAdvance = false
-        var shift by mutableStateOf(IntOffset.Zero)
-        compose.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
-                Surface {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Box(Modifier.layout { measurable, constraints ->
-                            val content = measurable.measure(constraints)
-                            layout(content.width, content.height) {
-                                // Draw in the parent's recording canvas. At 320 px wide,
-                                // an offset layer's recording bounds end at the text's start.
-                                content.placeRelative(shift.x, shift.y)
-                            }
-                        }) { ElementView(live) }
-                    }
-                }
-            }
-        }
+        layouts.clear()
+        showMoved(host) { ElementView(live) }
         assertTrue("drawn whole", compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
         compose.mainClock.advanceTimeByFrame()
         val pieces = layouts.last().second
@@ -496,27 +541,63 @@ class LongTextTest {
         val bounds = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
         assertTrue("laid out at its minimum width or more: $bounds", bounds.width >= widest && bounds.height > 0f)
         // Move the measured drawing so the text's top left is in the capture.
-        shift = IntOffset(-bounds.left.toInt(), -bounds.top.toInt())
+        noWidthShift = IntOffset(-bounds.left.toInt(), -bounds.top.toInt())
         compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
         val moved = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
         assertEquals("moved, not laid out again", bounds.width, moved.width, 0.5f)
-        // A long text draws the lines in view, which it learns once it has
-        // been placed: a frame or more after it comes into view.
-        fun inkThere(): Int {
-            val pixels = compose.onRoot().captureToImage().toPixelMap()
-            var ink = 0
-            for (x in moved.left.toInt().coerceAtLeast(0) until moved.right.toInt().coerceAtMost(pixels.width)) {
-                for (y in moved.top.toInt().coerceAtLeast(0) until moved.bottom.toInt().coerceAtMost(pixels.height)) {
-                    if (pixels[x, y].luminance() < 0.5f) ink++
-                }
-            }
-            return ink
-        }
-        val painted = compose.framesUntil(frames = 200) { inkThere() > 50 }
+        compose.framesUntil(frames = 200) { inkThere(moved) > 50 }
+        val ink = inkThere(moved)
         val shot = compose.onRoot().captureToImage().toPixelMap()
-        Log.i("OpenUICompose", "LongTextTest no width: bounds $bounds, moved $moved, shot ${shot.width}x${shot.height}, ink ${inkThere()}, root ink ${compose.inkIn(androidx.compose.ui.geometry.Rect(0f, 0f, shot.width.toFloat(), shot.height.toFloat()))}")
-        assertTrue("text is painted where it is: ${inkThere()} pixels", painted)
+        Log.i("OpenUICompose", "LongTextTest no width, $host: bounds $bounds, moved $moved, shot ${shot.width}x${shot.height}, ink $ink")
+        return NoWidth(text, bounds, moved, ink)
+    }
+
+    /**
+     * A long text given no width (twenty Cards deep, where their padding has
+     * used up the screen's) is laid out at its minimum width, its widest
+     * word, and drawn there, spilling out of the Card around it, rather than
+     * never laid out: before #262's last round a long text laid out only at
+     * a width above 0. The drawing is moved into the capture by placement.
+     */
+    @Test
+    fun aLongTextGivenNoWidthIsLaidOutAtItsMinimumWidthAndDrawn() {
+        val seen = noWidth(Host.Placement)
+        assertTrue("text is painted where it is: ${seen.ink} pixels", seen.ink > 50)
+    }
+
+    /**
+     * The same moved by the old host, `Modifier.offset { shift }`, beside a
+     * plain Compose `Text` of the same text at the same width and place under
+     * the same offset, captured the same way. At 320x640 the text starts
+     * where the offset layer's bounds end, and whether Android draws it there
+     * is the platform's: this pins that a long text draws under that layer
+     * exactly when a plain `Text` does, so a library fault (the plain text
+     * drawn, ours not) or a platform change shows here. Both counts are logged.
+     */
+    @Test
+    fun underAnOffsetLayerALongTextIsDrawnExactlyWhenAPlainTextIs() {
+        val ours = noWidth(Host.OffsetLayer)
+        val b = ours.bounds
+        showMoved(Host.OffsetLayer) {
+            // As wide as the window, as the twenty Cards are, with the text at
+            // the long text's place and width, outside the layer's bounds.
+            androidx.compose.ui.layout.Layout(content = { androidx.compose.material3.Text(ours.text, style = MaterialTheme.typography.bodyLarge) }) { measurables, constraints ->
+                val text = measurables.single().measure(androidx.compose.ui.unit.Constraints.fixedWidth(kotlin.math.round(b.width).toInt()))
+                layout(constraints.maxWidth, b.top.toInt() + text.height) { text.place(b.left.toInt(), b.top.toInt()) }
+            }
+        }
+        val bounds = compose.onNode(hasWholeText(ours.text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        noWidthShift = IntOffset(-bounds.left.toInt(), -bounds.top.toInt())
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val moved = compose.onNode(hasWholeText(ours.text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        compose.framesUntil(frames = 200) { inkThere(moved) > 50 }
+        val plain = inkThere(moved)
+        Log.i("OpenUICompose", "LongTextTest offset comparison: long text at ${ours.bounds} ink ${ours.ink}; plain Text at $bounds ink $plain")
+        assertEquals("the plain Text is where the long text was", ours.bounds.left, bounds.left, 0.5f)
+        assertEquals("the plain Text is as wide as the long text", ours.bounds.width, bounds.width, 0.5f)
+        assertEquals("under the offset layer the long text draws (${ours.ink}) exactly when a plain Text does ($plain)", plain > 50, ours.ink > 50)
     }
 
     /**
