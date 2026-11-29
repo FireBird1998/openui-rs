@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -431,6 +432,12 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                     Rect(coordinates.localPositionOf(root, seen.topLeft), coordinates.localPositionOf(root, seen.bottomRight))
                 }
             }
+            // Its own layer, so the canvas it draws on reports its own bounds
+            // as the clip: `Layout.draw` draws only the lines that clip
+            // reaches, and an ancestor's layer that doesn't clip (an app's
+            // `Modifier.offset`) can hold this text outside its own bounds,
+            // where Android draws it but every line would be skipped.
+            .graphicsLayer()
             .drawBehind {
                 val layout = prepared ?: return@drawBehind
                 val view = inView
