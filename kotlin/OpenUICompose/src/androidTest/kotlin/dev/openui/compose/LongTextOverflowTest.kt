@@ -279,6 +279,7 @@ class LongTextOverflowTest {
                 val nodes = wholeText(short)
                 assertFalse("frame $it: the short text is still drawn", nodes.isEmpty())
                 val box = nodes.single().layoutInfo.width
+                Log.i("OpenUICompose", "LongTextOverflowTest placeholder frame $it: box $box, word $wordMin")
                 assertTrue("frame $it: its box $box is at least its placeholder's minimum $wordMin", box >= wordMin)
             }
         } finally {

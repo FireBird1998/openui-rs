@@ -207,6 +207,11 @@ class WrappedMinimumTest {
                 assertEquals("$name d=$depth: the word's box is its minimum: $word", mins.getValue("deepest"), word.box)
                 assertEquals("$name d=$depth: laid out at that width: $word", mins.getValue("deepest").toFloat(), word.rect.width, 0.5f)
                 assertEquals("$name d=$depth: one Card's padding right a Card", (depth * cardPadding).toFloat(), word.rect.left - tree.left, 0.5f)
+                // Every Card, wrapped or not, is at least as wide as its padding (border-box).
+                val cards = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+                    .fetchSemanticsNodes().map { it.layoutInfo.width }
+                assertTrue("$name d=$depth: one Card a level at least: $cards", cards.size >= depth)
+                assertTrue("$name d=$depth: no Card narrower than its padding: $cards", cards.all { it >= 2 * cardPadding })
                 shift = IntOffset(-(word.rect.left - tree.left).toInt(), -(word.rect.top - tree.top).toInt())
                 compose.waitForIdle()
                 val moved = compose.drawnText("deepest")
