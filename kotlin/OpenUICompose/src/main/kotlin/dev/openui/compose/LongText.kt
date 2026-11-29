@@ -40,7 +40,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -419,18 +419,11 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             }
             .scrollable(scrolling, Orientation.Vertical, enabled = scrollsItself)
             .onGloballyPositioned { coordinates ->
-                // Where it is, unclipped, cut only by the window: not by an
-                // ancestor's bounds (`boundsInWindow`), which a layer that
-                // doesn't clip (`Modifier.offset`) reports though Android
-                // draws past them, so text moved out of that layer's bounds
-                // and into the window would draw nothing.
-                val root = coordinates.findRootCoordinates()
-                val seen = root.localBoundingBoxOf(coordinates, clipBounds = false)
-                    .intersect(Rect(0f, 0f, root.size.width.toFloat(), root.size.height.toFloat()))
-                inView = if (seen.width <= 0f || seen.height <= 0f) {
+                val bounds = coordinates.boundsInWindow()
+                inView = if (bounds.isEmpty) {
                     Rect.Zero
                 } else {
-                    Rect(coordinates.localPositionOf(root, seen.topLeft), coordinates.localPositionOf(root, seen.bottomRight))
+                    Rect(coordinates.windowToLocal(bounds.topLeft), coordinates.windowToLocal(bounds.bottomRight))
                 }
             }
             // Its own layer, so the canvas it draws on reports its own bounds
