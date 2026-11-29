@@ -103,7 +103,11 @@ class WrappedMinimumTest {
      * Tree 1's third word, when it spills wholly past its Card's right edge
      * onto the next Card (on a 320 px screen it starts 53 px into it): the
      * next Card's opaque surface hides its ink, wrapped or not (README, the
-     * hidden-ink case). Its box and place are still checked.
+     * hidden-ink case). Its box and place are still checked. #317 removes the
+     * default Card's surface, and its ink is asked for again then (CSS paints
+     * an earlier sibling's overflowing text above a later sibling's
+     * background, CSS 2.1 Appendix E, so upstream shows it even over a `sunk`
+     * Card).
      */
     private fun hiddenUnderTheNextCard(source: String): Set<String> {
         if (source != tree1) return emptySet()

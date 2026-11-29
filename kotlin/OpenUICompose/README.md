@@ -146,10 +146,12 @@ host that scrolls nothing changes: every child is measured in an unbounded
 height, as before.
 
 In a host that doesn't scroll every child is measured with the larger of
-the room left and the tallest Compose's `Constraints` can hold at its width
-(262,143 px on a phone; Compose's own figure, under the 8,388,607 px of
-`tallestInline`). The library's own content is far shorter, so it gets its
-content height. The library can't ask an app's component its height (see
+the room left and the tallest Compose's `Constraints` can hold at its width,
+asked of Compose itself: 262,142 px at a phone's width, because
+`Constraints` packs its four bounds into 64 bits and a width under 8,191 px
+leaves the height 18 bits, stored plus one so 0 can mean unbounded
+(2^18 - 2). The library's own content is almost always shorter, so it gets
+its content height. The library can't ask an app's component its height (see
 above), so that bound is its height at most: never the room left, which
 would squeeze it, and never an unbounded height, which Compose refuses for a
 vertical scroller such as a `LazyColumn` ("measured with an infinity maximum
@@ -165,7 +167,7 @@ height constraints").
   less than its minimum breaks inside its box, never past it. A wrapper that
   draws the content twice side by side gives the second copy what is left,
   possibly nothing; an empty wrapper (`Box {}`) draws nothing.
-- **An app component taller than the bound** (262,143 px on a phone) in a
+- **An app component taller than the bound** (262,142 px on a phone) in a
   column that doesn't scroll is laid out at the bound: what its own layout
   does with less is its own (a Compose `Column` gives its last children
   nothing). Never a crash. An app could one day declare that a component is
@@ -178,9 +180,12 @@ height constraints").
 - **Hidden ink under the next Card (until #317).** A row's content that
   overflows a growing Card lies under the next Card's opaque surface (tree 1:
   the third word under the second Card), the same with or without a wrapper.
-  #317 makes `sunk` a translucent overlay; the default `card` variant's
-  surface stays opaque, so content spilled under one (tree 1's next Card is
-  one) stays hidden after #317 too.
+  Upstream shows it: in CSS an earlier sibling's overflowing text paints
+  above a later sibling's background, since within one stacking context
+  backgrounds paint before inline content (CSS 2.1, Appendix E), so it is
+  seen even over a `sunk` Card. #317 removes the default Card's surface
+  (upstream's default card has no visible surface), and the tests ask for
+  that ink again then.
 - **Scale and rotate.** A wrapper that scales or rotates draws outside the
   box by the app's choice; the layout is the unscaled one.
 - **An empty `Box {}` wrapper** draws nothing of the element.
