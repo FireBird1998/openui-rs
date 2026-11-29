@@ -182,8 +182,8 @@ class ComponentKindTest {
             val inkBetween = compose.inkIn(between)
             val inkAfter = compose.inkIn(after)
             Log.i("OpenUICompose", "ComponentKindTest bound $name: unbounded ${afterFree.top - firstFree.top}, 1 px host ${after.top - first.top}, ink between $inkBetween, after $inkAfter; $source")
-            assertTrue("$source: the room left is less than it (else this proves nothing)", between.height > 1f)
             assertEquals("$source: under the bound it is its content height, as in an unbounded host", afterFree.top - firstFree.top, after.top - first.top, 0.5f)
+            assertTrue("$source: the room left is less than it (else this proves nothing)", between.height > 1f)
             assertTrue("$source: it draws ink", inkBetween > 0)
             assertTrue("$source: what follows it draws ink", inkAfter > 0)
         }
