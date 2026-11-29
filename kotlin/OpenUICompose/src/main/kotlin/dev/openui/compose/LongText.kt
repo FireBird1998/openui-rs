@@ -38,6 +38,7 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
@@ -105,10 +106,15 @@ internal fun OpenUIText(
         if (oneLine) {
             Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         } else {
-            Text(text, modifier, color = color, style = style)
+            // This library's own text (ItemKind.Text), which a container may
+            // ask its minimum width, and which keeps it where it is given less
+            // (keepsMinWidth). Inside the caller's modifier, so a layout id or
+            // size the caller sets still holds.
+            Text(text, modifier.layoutId(ItemKind.Text).keepsMinWidth(), color = color, style = style)
         }
     } else {
-        LongText(text, style, modifier, color, lastShort[0])
+        // A long text lays itself out at its minimum width or more (prepare).
+        LongText(text, style, modifier.layoutId(ItemKind.Text), color, lastShort[0])
     }
 }
 
