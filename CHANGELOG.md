@@ -19,6 +19,10 @@
   dimensions. The donut has a recessed track, and the stacked legend moves
   beside the plot at 400 points.
 
+- In the Swift core library, Button, Select, DatePicker and Tabs' segmented
+  picker fill the available width of a stretched Stack column (#337).
+  With `align: "start"` they use their intrinsic widths.
+
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click

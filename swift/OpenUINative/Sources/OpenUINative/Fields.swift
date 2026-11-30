@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -32,6 +33,7 @@ struct SystemFieldView: View {
     @FocusState private var focused: Bool
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.columnControlStretch) private var columnControlStretch
 
     init(_ props: PropReader) throws {
         element = props.element
@@ -273,7 +275,9 @@ struct SystemFieldView: View {
                 write(.object(entries))
             } else { write(stored) }
         })
-        if let date {
+        if let date, columnControlStretch == true {
+            StretchingDateField(label: label, date: date) { selection.wrappedValue = $0 }
+        } else if let date {
             DatePicker(label, selection: Binding(get: { date }, set: { selection.wrappedValue = $0 }), displayedComponents: .date)
                 .datePickerStyle(.field)
         } else {
@@ -284,8 +288,10 @@ struct SystemFieldView: View {
             let _ = formatter.timeZone = timeZone
             let _ = formatter.dateStyle = .short
             let _ = formatter.timeStyle = .none
-            UnsetDateField(label: label, formatter: formatter) { selection.wrappedValue = $0 }
-                .frame(height: 24)
+            UnsetDateField(label: label, formatter: formatter, fitsPlaceholder: columnControlStretch == false) {
+                selection.wrappedValue = $0
+            }
+            .frame(height: 24)
         }
     }
 
@@ -325,11 +331,59 @@ struct SystemFieldView: View {
     }
 }
 
+/// SwiftUI's field-style picker keeps its editor at its intrinsic width.
+/// Let the same AppKit control accept the column's width when asked to stretch.
+private struct StretchingDateField: NSViewRepresentable {
+    let label: String
+    let date: Date
+    let picked: (Date) -> Void
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
+    @Environment(\.locale) private var locale
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSDatePicker {
+        let field = NSDatePicker()
+        field.datePickerStyle = .textField
+        field.datePickerElements = .yearMonthDay
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changeDate(_:))
+        return field
+    }
+
+    func updateNSView(_ field: NSDatePicker, context: Context) {
+        context.coordinator.picked = picked
+        field.calendar = calendar
+        field.timeZone = timeZone
+        field.locale = locale
+        field.isEnabled = isEnabled
+        field.setAccessibilityLabel(label)
+        if field.dateValue != date { field.dateValue = date }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSDatePicker, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: nsView.intrinsicContentSize.height)
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var picked: ((Date) -> Void)?
+
+        @objc func changeDate(_ field: NSDatePicker) {
+            guard field.isEnabled else { return }
+            picked?(field.dateValue)
+        }
+    }
+}
+
 /// A plain system field is empty until a valid date is committed. The
 /// coordinator never writes an invented date when editing starts or fails.
 private struct UnsetDateField: NSViewRepresentable {
     let label: String
     let formatter: DateFormatter
+    let fitsPlaceholder: Bool
     let picked: (Date) -> Void
     @Environment(\.isEnabled) private var isEnabled
 
@@ -346,6 +400,10 @@ private struct UnsetDateField: NSViewRepresentable {
         field.isEnabled = isEnabled
         field.placeholderString = label
         field.formatter = formatter
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        guard fitsPlaceholder else { return nil }
+        return nsView.cell?.cellSize
     }
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: UnsetDateField
