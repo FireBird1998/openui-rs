@@ -93,15 +93,32 @@ class LiveProgramScreenTest {
         onMain { model.live.show("root = TextContent(\"$text\")") }
         screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
 
+        assertTrue("drawn with ink", inkOfLongText(text, "shown") > 0)
+
         screen.activityRule.scenario.recreate()
         screen.waitForIdle()
         // A new composition, laid out again from nothing.
         screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("drawn with ink after the activity is recreated", inkOfLongText(text, "recreated") > 0)
 
         screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         screen.waitUntil(timeoutMillis = 60_000) { screen.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("drawn with ink after the background", inkOfLongText(text, "back from the background") > 0)
         assertFalse(model.cleared)
+    }
+
+    /**
+     * The ink of the long text drawing [text], read where it is laid out
+     * (unclipped bounds): it draws the lines in view once it is placed, so
+     * this waits up to 60 s for ink to appear, then reads it once more.
+     */
+    private fun inkOfLongText(text: String, step: String): Int {
+        val bounds = { screen.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot() }
+        runCatching { screen.waitUntil(timeoutMillis = 60_000) { screen.inkIn(bounds()) > 0 } }
+        val ink = screen.inkIn(bounds())
+        android.util.Log.i("OpenUICompose", "LiveProgramScreenTest long text $step: at ${bounds()} ink $ink")
+        return ink
     }
 
     @Test

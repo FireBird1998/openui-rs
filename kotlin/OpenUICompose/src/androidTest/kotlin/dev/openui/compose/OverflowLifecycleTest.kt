@@ -52,6 +52,24 @@ object OverflowScene {
     val shift = mutableStateOf(IntOffset.Zero)
 }
 
+/** An opaque activity of the test's own, started over [OverflowActivity] to cover it, as another app's window would. */
+class CoverActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        shown = this
+        setContentView(android.view.View(this).apply { setBackgroundColor(android.graphics.Color.BLACK) })
+    }
+
+    override fun onDestroy() {
+        if (shown === this) shown = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var shown: CoverActivity? = null
+    }
+}
+
 /** Keeps the scene's live program across configuration changes, as an app would. */
 class OverflowViewModel : ViewModel() {
     val live: LiveProgram = if (OverflowScene.form) formProgram() else LiveProgram(createLibrary(layoutComponents()))
@@ -93,11 +111,21 @@ class OverflowActivity : ComponentActivity() {
 }
 
 /**
- * The three cut trees behind a wrapper and the signup form in a host that
- * doesn't scroll, through the activity's lifecycle (#262 round 5): rotated to
- * landscape and back, sent to the background and brought back, and closed
- * and opened again. After each, every word keeps its minimum width and draws
- * its ink, and every field has a height and its ink.
+ * The three cut trees and a long text behind a wrapper, and the signup form
+ * in a host that doesn't scroll, through the activity's lifecycle (#262):
+ * rotated to landscape and back, sent to the background and brought back,
+ * minimised (Home) and brought back, covered by another activity and
+ * uncovered, the display put to sleep and woken, locked and unlocked, and
+ * closed and opened again. After each, every word keeps its minimum width
+ * and draws its ink, and every field has a height and its ink.
+ *
+ * What an emulator can't do: its "sleep" is the display's power state set
+ * by a key event, with no real panel or power hardware; its lock is the
+ * swipe keyguard (no PIN or password is set on the test device, so
+ * `wm dismiss-keyguard` unlocks it as a swipe would); a phone has no window
+ * to minimise, so minimising is the Home key, which stops the activity as
+ * leaving the app does; and the cover is an opaque activity of the test app
+ * itself, not another app's.
  */
 @RunWith(AndroidJUnit4::class)
 class OverflowLifecycleTest {
@@ -156,7 +184,9 @@ class OverflowLifecycleTest {
                 // Tree 1's third word lies wholly under the next Card on a
                 // small screen (the hidden-ink case, README): laid out, not
                 // seen, until #317 removes the default Card's surface; then
-                // its ink is asked for again.
+                // its ink is asked for again. A browser covers it the same
+                // way under an opaque later item (flex items paint in order,
+                // CSS Flexible Box section 4.3); upstream's Card is clear.
                 if (!(word == "Charleston" && drawn.rect.left >= nextCardLeft())) assertTrue("$scene $step: $word's ink", ink > 0)
             }
         }
@@ -179,6 +209,14 @@ class OverflowLifecycleTest {
             scenario.moveToState(Lifecycle.State.CREATED)
             scenario.moveToState(Lifecycle.State.RESUMED)
             check(scene, "back from the background", words)
+            minimiseAndBringBack(scene, scenario)
+            check(scene, "minimised and brought back", words)
+            coverAndUncover(scene, scenario)
+            check(scene, "covered and uncovered", words)
+            sleepAndWake(scene, scenario, lock = false)
+            check(scene, "the display slept and woke", words)
+            sleepAndWake(scene, scenario, lock = true)
+            check(scene, "locked and unlocked", words)
             scenario.close()
             scenario = ActivityScenario.launch(OverflowActivity::class.java)
             check(scene, "closed and opened again", words)
@@ -186,6 +224,78 @@ class OverflowLifecycleTest {
             scenario.close()
             OverflowScene.shift.value = IntOffset.Zero
         }
+    }
+
+    /** Runs a shell command as the test's instrumentation, to its end. */
+    private fun shell(command: String) {
+        val out = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+    }
+
+    /** Waits, on the instrumentation's idle, until [holds]; at most 600 polls, the count only bounding the wait. */
+    private fun until(what: String, holds: () -> Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        repeat(600) {
+            instrumentation.waitForIdleSync()
+            if (holds()) return
+            Thread.sleep(50)
+        }
+        throw AssertionError("never: $what")
+    }
+
+    private fun activityOf(scenario: ActivityScenario<OverflowActivity>): OverflowActivity {
+        var activity: OverflowActivity? = null
+        scenario.onActivity { activity = it }
+        return activity!!
+    }
+
+    /** The Home key, then the activity brought to the front again: the same activity, stopped and resumed. */
+    private fun minimiseAndBringBack(scene: String, scenario: ActivityScenario<OverflowActivity>) {
+        val before = activityOf(scenario)
+        shell("input keyevent KEYCODE_HOME")
+        until("$scene: stopped by Home") { scenario.state == Lifecycle.State.CREATED }
+        context.startActivity(
+            android.content.Intent(context, OverflowActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+        )
+        until("$scene: resumed after Home") { scenario.state == Lifecycle.State.RESUMED }
+        org.junit.Assert.assertSame("$scene: the same activity, brought back", before, activityOf(scenario))
+        compose.waitForIdle()
+    }
+
+    /** An opaque activity started over this one, then finished: this one is stopped and resumed, not recreated. */
+    private fun coverAndUncover(scene: String, scenario: ActivityScenario<OverflowActivity>) {
+        val before = activityOf(scenario)
+        scenario.onActivity { it.startActivity(android.content.Intent(it, CoverActivity::class.java)) }
+        until("$scene: covered") { CoverActivity.shown != null && scenario.state == Lifecycle.State.CREATED }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { CoverActivity.shown?.finish() }
+        until("$scene: uncovered") { CoverActivity.shown == null && scenario.state == Lifecycle.State.RESUMED }
+        org.junit.Assert.assertSame("$scene: the same activity, uncovered", before, activityOf(scenario))
+        compose.waitForIdle()
+    }
+
+    /**
+     * The display put to sleep (the power key's event) until the activity is
+     * stopped, then woken; with [lock], woken first under the keyguard, then
+     * unlocked. The activity is stopped and resumed, not recreated.
+     */
+    private fun sleepAndWake(scene: String, scenario: ActivityScenario<OverflowActivity>, lock: Boolean) {
+        val before = activityOf(scenario)
+        try {
+            shell("input keyevent KEYCODE_SLEEP")
+            until("$scene: stopped by sleep") { scenario.state != Lifecycle.State.RESUMED }
+            if (lock) {
+                shell("input keyevent KEYCODE_WAKEUP")
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                Log.i("OpenUICompose", "OverflowLifecycleTest $scene: awake under the keyguard, the activity ${scenario.state}")
+            }
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+        }
+        until("$scene: resumed after ${if (lock) "unlocking" else "waking"}") { scenario.state == Lifecycle.State.RESUMED }
+        org.junit.Assert.assertSame("$scene: the same activity after ${if (lock) "unlocking" else "waking"}", before, activityOf(scenario))
+        compose.waitForIdle()
     }
 
     /**
@@ -234,6 +344,19 @@ class OverflowLifecycleTest {
     fun tree3BehindAWrapperThroughTheLifecycle() {
         tree(tree3(13))
         throughTheLifecycle("tree 3", listOf("deepest"))
+    }
+
+    @Test
+    fun aLongTextBehindAWrapperThroughTheLifecycle() {
+        val text = StringBuilder()
+        var i = 0
+        while (text.length < 6_000) {
+            text.append(listOf("ab", "word", "lines", "and")[i % 4]).append(' ')
+            i++
+        }
+        text.append("Incomprehensibilities")
+        tree("root = Stack([TextContent(\"$text\")])")
+        throughTheLifecycle("a long text", listOf(text.toString()))
     }
 
     @Test

@@ -21,5 +21,11 @@
             android:name="dev.openui.compose.OverflowActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- The opaque activity OverflowLifecycleTest starts over
+             OverflowActivity to cover it. -->
+        <activity
+            android:name="dev.openui.compose.CoverActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

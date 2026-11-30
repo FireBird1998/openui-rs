@@ -149,7 +149,8 @@ class LongTextOverflowTest {
             val heartbeat = MainHeartbeat().also(heartbeats::add)
             heartbeat.start()
             draw(source, drawing)
-            val zzLefts = LinkedHashSet<Float>()
+            // Every frame's place, so a return counts as a move too.
+            val zzLefts = ArrayList<Float>()
             val drawn = compose.framesUntil {
                 compose.onAllNodesWithText("zz", useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let { zzLefts += it.unclippedBoundsInRoot().left }
                 wholeText(text).isNotEmpty()
@@ -185,8 +186,18 @@ class LongTextOverflowTest {
             assertTrue("$name: its box $box is at least the minimum its worker found, $min", box >= min && min > 0)
             assertTrue("$name: laid out at its box's width", pieces.all { it.layout.width == box })
             assertEquals("$name: nothing of it drawn between its box and zz", 0, inkBetween)
-            assertTrue("$name: zz moved at most once: $zzLefts", zzLefts.size <= 2)
+            assertTrue("$name: zz moved at most once: ${movesIn(zzLefts)} moves in $zzLefts", movesIn(zzLefts) <= 1)
         }
+    }
+
+    /** What "moved at most once" counts: a return to an earlier place is a second move, which counting distinct places missed. */
+    @Test
+    fun aReturnToAnEarlierPlaceCountsAsASecondMove() {
+        val there = listOf(10f, 10f, 20f, 20f, 10f)
+        assertEquals("distinct places, the count these tests used, call it one move", 2, there.toSet().size)
+        assertEquals("every change counts", 2, movesIn(there))
+        assertEquals(1, movesIn(listOf(10f, 10f, 20f, 20f)))
+        assertEquals(0, movesIn(listOf(10f, 10f)))
     }
 
     /** A long text behind a wrapper of a fixed 50 dp width: laid out at that width, breaking inside words, with no ink past its box. */
@@ -228,7 +239,8 @@ class LongTextOverflowTest {
             layouts.clear()
             val release = CountDownLatch(1)
             LongTextProbe.beforeLayout = { release.await(30, TimeUnit.SECONDS) }
-            val tops = LinkedHashSet<Float>()
+            // Every frame's place, so a return counts as a move too.
+            val tops = ArrayList<Float>()
             val text = if (name.startsWith("short")) lines.replace("\\n", "\n") else words
             try {
                 draw(source, drawing)
@@ -242,6 +254,7 @@ class LongTextOverflowTest {
                 LongTextProbe.beforeLayout = null
             }
             val before = tops.last()
+            val heldTops = tops.size
             assertTrue("$name: drawn whole", compose.framesUntil {
                 compose.onAllNodesWithText("below", useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let { tops += it.unclippedBoundsInRoot().top }
                 wholeText(text).isNotEmpty()
@@ -251,7 +264,7 @@ class LongTextOverflowTest {
             tops += after
             Log.i("OpenUICompose", "LongTextOverflowTest move $name: below at $before before the layout, $after after: moved ${after - before} px; tops $tops")
             assertTrue("$name: placed below something before the layout: $before", before > 0f)
-            assertTrue("$name: moved at most once: $tops", tops.size <= 2)
+            assertTrue("$name: moved at most once: ${movesIn(tops)} moves in $tops (the first $heldTops while held)", movesIn(tops) <= 1)
         }
     }
 

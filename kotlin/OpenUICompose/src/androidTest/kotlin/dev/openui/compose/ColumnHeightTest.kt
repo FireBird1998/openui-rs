@@ -257,6 +257,38 @@ class ColumnHeightTest {
     }
 
     /**
+     * A row at the root, in the whole window (a host that doesn't scroll),
+     * holding one word of 2,000 W's: its minimum width (tens of thousands of
+     * pixels) is wider than `Constraints` can hold beside the column's bound
+     * (262,142 px needs 18 bits, which leaves a width 13: under 8,191 px), so
+     * a row that built its child's constraints by hand from the two threw
+     * "Can't represent a width of ... and height of ...". Not a crash: the
+     * word is laid out at its minimum width, one line tall, spilling past the
+     * window's right edge, and the part on the screen draws its ink.
+     */
+    @Test
+    fun aRowHoldingAWordWiderThanConstraintsHoldBesideTheBoundIsDrawn() {
+        val word = "W".repeat(2_000)
+        var min = 0
+        draw("root = Stack([TextContent(\"$word\")], \"row\")", ElementDrawing(), null)
+        val drawn = compose.drawnText(word)
+        compose.runOnUiThread {
+            val measurer = androidx.compose.ui.text.TextMeasurer(
+                androidx.compose.ui.text.font.createFontFamilyResolver(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext),
+                compose.density,
+                androidx.compose.ui.unit.LayoutDirection.Ltr,
+            )
+            min = kotlin.math.ceil(measurer.measure(word, androidx.compose.material3.Typography().bodyLarge).multiParagraph.minIntrinsicWidth).toInt()
+        }
+        val window = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.widthPixels
+        Log.i("OpenUICompose", "ColumnHeightTest word wider than Constraints hold: min $min, window $window, $drawn")
+        assertTrue("wider than Constraints hold beside the bound: $min", min >= 8_191)
+        assertTrue("laid out at its minimum width: $drawn", drawn.box >= min && drawn.rect.width >= min)
+        assertEquals("one line tall: $drawn", lineHeight.toFloat(), drawn.rect.height, 0.5f)
+        assertTrue("the part on the screen draws its ink: $drawn", drawn.ink > 0)
+    }
+
+    /**
      * A long text (over 4,096 units, drawn by its own layer) almost as tall
      * as the bound a column gives it, in a Stack in a 300 dp host: laid out
      * within 40 lines of 262,142 px, its first and its last line drawn with

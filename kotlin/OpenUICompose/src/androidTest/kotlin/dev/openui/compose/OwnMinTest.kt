@@ -158,8 +158,10 @@ class OwnMinTest {
             assertTrue("$when_: $word's ink as unwrapped", w.ink * 10 >= u.ink * 9)
             // And drawn: in the monospace font Charleston can spill wholly
             // under the next Card's opaque surface (the hidden-ink case,
-            // README), wrapped or not; its ink is asked for again when #317
-            // removes the default Card's surface.
+            // README), wrapped or not, as a browser covers it under an opaque
+            // later item (flex items paint in order, CSS Flexible Box section
+            // 4.3); its ink is asked for again when #317 removes the default
+            // Card's surface, which upstream's default Card doesn't have.
             for ((which, drawn) in listOf("wrapped" to w, "unwrapped" to u)) {
                 val hidden = word == "Charleston" && whollyUnderTheNextCard(drawn)
                 if (!hidden) assertTrue("$when_: $word $which draws ink: $drawn", drawn.ink > 0)
@@ -289,6 +291,161 @@ class OwnMinTest {
                 assertTrue("$name: $word has ink unwrapped: $u", u.ink > 0)
                 assertTrue("$name: $word's ink is at least 90% of unwrapped ($u): $w", w.ink * 10 >= u.ink * 9)
             }
+        }
+    }
+    /**
+     * The same tree, behind a Box, with the drawing switched: first an app's
+     * component draws every TextContent (once), or an app's fallback draws
+     * the Icon (once), which are layouts the library doesn't own (minimum
+     * 0); then neither does, so the library draws them, its own text with
+     * its minimum. In a row too narrow for the words, each word then has the
+     * box and the place it has unwrapped, as in a tree drawn with that
+     * drawing from the start: OwnMin keeps no kind or minimum decided under
+     * the earlier drawing. The Icon sits in a Stack, whose minimum is its
+     * content's (OwnMin's answer for the Icon), so the words after it are
+     * placed after that minimum. A word wider than the window comes first,
+     * so every item after it is given its minimum and no more.
+     */
+    @Test
+    fun switchingAnOverrideOnTheSameTreeGivesEachWordItsOwnMinimum() {
+        val words = listOf("Alphabetical", "Bravissimo", "Charleston", "Deltaforce", "Echolocation", "Foxtrotting")
+        // A word wider than the window first: every item after it is given no room, only its minimum.
+        val source = "root = Stack([TextContent(\"${"W".repeat(60)}\"), Stack([Icon(\"star\")]), ${words.joinToString(", ") { "TextContent(\"$it\")" }}], \"row\")"
+        val names = words + "Icon"
+        var drawing by mutableStateOf(ElementDrawing())
+        var current by mutableStateOf<LiveProgram?>(null)
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                CompositionLocalProvider(LocalElementDrawing provides drawing) {
+                    Surface { current?.let { now -> androidx.compose.runtime.key(now) { ElementView(now) } } }
+                }
+            }
+        }
+        val overrides = listOf(
+            "an app's component for each TextContent" to ElementDrawing(
+                component = { e -> if (e.typeName == "TextContent") ({ Box(Modifier.testTag("app")) }) else null },
+                wrapper = { _, content -> Box { content() } },
+            ),
+            "an app's fallback for the Icon" to ElementDrawing(
+                wrapper = { _, content -> Box { content() } },
+                fallback = { Box(Modifier.testTag("app")) },
+            ),
+        )
+        for ((name, overriding) in overrides) {
+            // A new tree each time, so OwnMin starts empty under the overriding drawing.
+            drawing = ElementDrawing()
+            current = live(source)
+            compose.waitForIdle()
+            val unwrapped = names.associateWith { compose.drawnText(it).let { d -> d.box to d.rect.left.toInt() } }
+            drawing = overriding
+            compose.waitForIdle()
+            assertTrue("$name: the app draws", compose.onAllNodes(androidx.compose.ui.test.hasTestTag("app"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            drawing = boxWrapper
+            compose.waitForIdle()
+            val switched = names.associateWith { compose.drawnText(it).let { d -> d.box to d.rect.left.toInt() } }
+            Log.i("OpenUICompose", "OwnMinTest override switched from $name: unwrapped (box to left) $unwrapped, after the switch $switched")
+            for (word in names) assertEquals("after switching from $name, $word has its unwrapped box and place", unwrapped.getValue(word), switched.getValue(word))
+        }
+    }
+
+    /** Words of 2 to 5 letters, more than 4,096 units, then [word]: a long text whose minimum is [word]'s. */
+    private fun longWords(word: String): String {
+        val text = StringBuilder()
+        var i = 0
+        while (text.length < 6_000) {
+            text.append(listOf("ab", "word", "lines", "and")[i % 4]).append(' ')
+            i++
+        }
+        return text.append(word).toString()
+    }
+
+    /**
+     * A long text behind a Box, in a row after a word wider than the window
+     * (so it is given exactly its minimum), and the theme's body size then
+     * doubled while its worker is held back: until the worker publishes the
+     * minimum in the new size, OwnMin never answers the minimum it found in
+     * the old one (the box stays narrower than that), and once it publishes,
+     * the box is the new minimum, wider than the old.
+     */
+    @Test
+    fun aFontChangeNeverGivesALongTextTheMinimumItsWorkerFoundInTheOldFont() {
+        val word = "Pneumonoultramicroscopicsilicovolcanoconiosis"
+        val text = longWords(word)
+        val wide = "W".repeat(60)
+        val live = live("root = Stack([TextContent(\"$wide\"), TextContent(\"$text\")], \"row\")")
+        var doubled by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val base = Typography()
+            val body = if (doubled) base.bodyLarge.copy(fontSize = base.bodyLarge.fontSize * 2, lineHeight = base.bodyLarge.lineHeight * 2) else base.bodyLarge
+            MaterialTheme(colorScheme = lightColorScheme(), typography = base.copy(bodyLarge = body)) {
+                CompositionLocalProvider(LocalElementDrawing provides boxWrapper) {
+                    Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } }
+                }
+            }
+        }
+        val found = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        LongTextProbe.minFound = { min, _ -> found.add(min) }
+        try {
+            fun box(): Int? = compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().singleOrNull()?.layoutInfo?.width
+            assertTrue("drawn at its minimum", compose.framesUntil { found.isNotEmpty() && box() == found.last() })
+            val old = found.last()
+            val release = java.util.concurrent.CountDownLatch(1)
+            LongTextProbe.beforeMinimum = { release.await(30, java.util.concurrent.TimeUnit.SECONDS) }
+            val boxes = ArrayList<Int?>()
+            try {
+                doubled = true
+                repeat(5) {
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.waitForIdle()
+                    boxes += box()
+                }
+            } finally {
+                release.countDown()
+                LongTextProbe.beforeMinimum = null
+            }
+            Log.i("OpenUICompose", "OwnMinTest font change: old minimum $old, boxes while held $boxes")
+            for ((frame, b) in boxes.withIndex()) {
+                assertTrue("frame $frame, worker held: not the old font's minimum $old: $boxes", b != null && b < old)
+            }
+            assertTrue("the new minimum is published and given", compose.framesUntil { found.size >= 2 && found.last() > old && box() == found.last() })
+        } finally {
+            LongTextProbe.minFound = null
+            LongTextProbe.beforeMinimum = null
+        }
+    }
+
+    /**
+     * Long texts shown one after another behind a Box: OwnMin holds the
+     * minimum and placeholder of the long texts on the screen only, not of
+     * every long text it was ever told about.
+     */
+    @Test
+    fun longTextsThatAreGoneLeaveNothingInOwnMin() {
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        val found = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        LongTextProbe.minFound = { min, _ -> found.add(min) }
+        try {
+            compose.setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    CompositionLocalProvider(LocalElementDrawing provides boxWrapper) {
+                        Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } }
+                    }
+                }
+            }
+            val held = ArrayList<Int>()
+            for (n in 1..5) {
+                val text = longWords("Final$n")
+                val before = found.size
+                compose.onMain { live.show("root = Stack([TextContent(\"$text\")])") }
+                assertTrue("long text $n drawn", compose.framesUntil { found.size > before && compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
+                compose.waitForIdle()
+                held += OwnMinProbe.longEntries
+            }
+            Log.i("OpenUICompose", "OwnMinTest long texts held after each: $held")
+            assertTrue("only the long text on the screen is held: $held", held.all { it <= 1 })
+        } finally {
+            LongTextProbe.minFound = null
         }
     }
 }
