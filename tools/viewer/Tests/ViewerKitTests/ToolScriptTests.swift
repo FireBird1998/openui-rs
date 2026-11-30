@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import OpenUINative
 import SwiftUI
@@ -24,6 +25,13 @@ private final class ScriptClock: Clock, Sendable {
         var now = Instant(offset: .zero)
         var next = 0
         var sleepers: [Int: Sleeper] = [:]
+        /// Each told once, after the next sleeper starts or ends.
+        var watchers: [@Sendable () -> Void] = []
+
+        mutating func takeWatchers() -> [@Sendable () -> Void] {
+            defer { watchers = [] }
+            return watchers
+        }
     }
 
     private let state = Mutex(State())
@@ -35,19 +43,22 @@ private final class ScriptClock: Clock, Sendable {
         let id = state.withLock { $0.next += 1; return $0.next }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                let immediate: Result<Void, any Error>? = state.withLock { state in
-                    if Task.isCancelled { return .failure(CancellationError()) }
-                    if deadline <= state.now { return .success(()) }
+                let (immediate, watchers) = state.withLock { state -> (Result<Void, any Error>?, [@Sendable () -> Void]) in
+                    if Task.isCancelled { return (.failure(CancellationError()), []) }
+                    if deadline <= state.now { return (.success(()), []) }
                     state.sleepers[id] = Sleeper(deadline: deadline, continuation: continuation)
-                    return nil
+                    return (nil, state.takeWatchers())
                 }
                 if let immediate { continuation.resume(with: immediate) }
+                for watcher in watchers { watcher() }
             }
         } onCancel: {
-            let sleeper = state.withLock { state in
-                state.sleepers.removeValue(forKey: id)
+            let (sleeper, watchers) = state.withLock { state in
+                let sleeper = state.sleepers.removeValue(forKey: id)
+                return (sleeper, sleeper == nil ? [] : state.takeWatchers())
             }
             sleeper?.continuation.resume(throwing: CancellationError())
+            for watcher in watchers { watcher() }
         }
     }
 
@@ -56,30 +67,63 @@ private final class ScriptClock: Clock, Sendable {
         state.withLock { $0.sleepers.values.map { Int64($0.deadline.offset / .milliseconds(1)) }.sorted() }
     }
 
+    /// Calls `changed` once, after the next sleeper starts or ends.
+    func onNextChange(_ changed: @escaping @Sendable () -> Void) {
+        state.withLock { $0.watchers.append(changed) }
+    }
+
     /// Moves the clock to `ms` milliseconds and wakes every sleeper now due.
     func advance(to ms: Int64) {
-        let due = state.withLock { state in
+        let (due, watchers) = state.withLock { state in
             state.now = Instant(offset: .milliseconds(ms))
             let due = state.sleepers.filter { $0.value.deadline <= state.now }
             for id in due.keys { state.sleepers[id] = nil }
-            return due.values.map(\.continuation)
+            return (due.values.map(\.continuation), due.isEmpty ? [] : state.takeWatchers())
         }
         for continuation in due { continuation.resume() }
+        for watcher in watchers { watcher() }
+    }
+}
+
+/// Resumes a continuation the first time it's told to, from any thread.
+private final class ResumeOnce: Sendable {
+    private let continuation: Mutex<CheckedContinuation<Void, Never>?>
+
+    init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = Mutex(continuation)
+    }
+
+    func resume() {
+        continuation.withLock { $0.take() }?.resume()
+    }
+}
+
+/// What a call returned, observed by `wait`.
+@MainActor @Observable private final class Outcome {
+    var value: JSONValue?
+}
+
+/// Waits for `condition`, checking it again after each change it can see:
+/// one to an observed property it read, or a sleeper starting or ending on
+/// `clock`. Nothing counts the checks; the suite's watchdog bounds the wait
+/// and names it if it never ends. Only advance(to:) moves script or refresh
+/// time.
+@MainActor private func wait(_ description: String, on clock: ScriptClock? = nil,
+                             until condition: () -> Bool) async throws {
+    NativeTestWatchdog.beginWaiting(description)
+    defer { NativeTestWatchdog.finishedWaiting() }
+    while !condition() {
+        try Task.checkCancellation()
+        await withCheckedContinuation { (changed: CheckedContinuation<Void, Never>) in
+            let once = ResumeOnce(changed)
+            // Watch first, then read: a change after the read wakes the wait.
+            clock?.onNextChange { once.resume() }
+            if withObservationTracking(condition, onChange: { once.resume() }) { once.resume() }
+        }
     }
 }
 
 @Suite(NativeTestWatchdog()) @MainActor struct ScriptedToolOutcomes {
-    /// Bound the wait for executor hops. Only advance(to:) moves script or refresh time.
-    private func wait(_ description: String, at location: SourceLocation = #_sourceLocation,
-                      until condition: () -> Bool) async throws {
-        for _ in 0..<20_000 {
-            if condition() { return }
-            await Task.yield()
-        }
-        Issue.record("Waiting for \(description)", sourceLocation: location)
-        throw CancellationError()
-    }
-
     @Test func rejectsAmbiguousOutcomesAndInvalidDelays() throws {
         for json in [
             "[]", #"{"t":[]}"#, #"{"t":{}}"#, #"{"t":[0]}"#, #"{"t":[{}]}"#,
@@ -115,15 +159,15 @@ private final class ScriptClock: Clock, Sendable {
         let provider = script.provider(clock: clock)
         let first = Task { try await provider("read", .number(1)) }
         defer { first.cancel() }
-        try await wait("first delay") { clock.deadlines == [100] }
+        try await wait("first delay", on: clock) { clock.deadlines == [100] }
         let second = Task { try await provider("read", .number(2)) }
         defer { second.cancel() }
-        try await wait("second call before the first returns") { clock.deadlines == [20, 100] }
+        try await wait("second call before the first returns", on: clock) { clock.deadlines == [20, 100] }
         clock.advance(to: 20)
         #expect(try await second.value == .null)
         let third = Task { try await provider("read", nil) }
         defer { third.cancel() }
-        try await wait("repeated last outcome") { clock.deadlines == [40, 100] }
+        try await wait("repeated last outcome", on: clock) { clock.deadlines == [40, 100] }
         clock.advance(to: 40)
         #expect(try await third.value == .null)
         await #expect(throws: ToolProviderError.toolReported("rejected")) { try await provider("write", nil) }
@@ -159,10 +203,10 @@ private final class ScriptClock: Clock, Sendable {
         await model.open(request, clock: clock)
         let live = try #require(model.playback?.live)
         defer { try? live.detachToolProvider() }
-        try await wait("first outcome's delay") { clock.deadlines == [100] }
+        try await wait("first outcome's delay", on: clock) { clock.deadlines == [100] }
 
         try live.pauseQueries()
-        try await wait("cancelled delay") { clock.deadlines.isEmpty }
+        try await wait("cancelled delay", on: clock) { clock.deadlines.isEmpty }
         try live.resumeQueries()
         try await wait("second outcome after resume") { live.queries.values["q"] == .string("second") }
     }
@@ -175,21 +219,23 @@ private final class ScriptClock: Clock, Sendable {
         let provider = script.provider(clock: clock)
         let first = Task { try await provider("read", .number(1)) }
         defer { first.cancel() }
-        try await wait("first delay") { clock.deadlines == [100] }
+        try await wait("first delay", on: clock) { clock.deadlines == [100] }
         let second = Task { try await provider("read", .number(2)) }
         defer { second.cancel() }
-        try await wait("overlapping delays") { clock.deadlines == [100, 200] }
+        try await wait("overlapping delays", on: clock) { clock.deadlines == [100, 200] }
 
         first.cancel()
         second.cancel()
         await #expect(throws: CancellationError.self) { try await first.value }
         await #expect(throws: CancellationError.self) { try await second.value }
 
-        var outcome: JSONValue?
-        let next = Task { outcome = try await provider("read", .number(1)) }
+        let outcome = Outcome()
+        let next = Task { outcome.value = try await provider("read", .number(1)) }
         defer { next.cancel() }
-        try await wait("next call to return or start a delay") { outcome != nil || !clock.deadlines.isEmpty }
-        #expect(outcome == .string("third"))
+        try await wait("next call to return or start a delay", on: clock) {
+            outcome.value != nil || !clock.deadlines.isEmpty
+        }
+        #expect(outcome.value == .string("third"))
     }
 
     @Test func previewDefersTheFirstCallAndReloadRestartsTheScript() async throws {
@@ -214,7 +260,11 @@ private final class ScriptClock: Clock, Sendable {
         try await wait("first result on the fresh runtime") { reloaded.queries.values["q"] == .string("one") }
     }
 
-    @Test func aMutationFinishingDuringReloadKeepsItsHostEventWithTheOriginalProgram() async throws {
+    /// No view draws either program here, so nothing hides the original when
+    /// the reload replaces it and its queries keep running. In the app a view
+    /// does: `ScriptedToolOutcomesInAWindow` covers that path, where the
+    /// reload pauses the original's queries and its mutation never finishes.
+    @Test func aMutationOfAProgramNoViewDrawsFinishesDuringReloadAndKeepsItsHostEvent() async throws {
         let model = CorpusModel(corpus: try Corpus.load())
         let clock = ScriptClock()
         let request = ProgramRequest(title: "Publish", text: """
@@ -225,7 +275,7 @@ private final class ScriptClock: Clock, Sendable {
         let playback = try #require(model.playback)
         let original = try #require(playback.live)
         try original.run("action", of: #require(original.root), message: "Publish")
-        try await wait("pending mutation") { clock.deadlines == [50] }
+        try await wait("pending mutation", on: clock) { clock.deadlines == [50] }
         await playback.load(ReplaySource(program: request.text, chunkSize: 16), resumeAt: 16)
         #expect(playback.live !== original)
         clock.advance(to: 50)
@@ -273,7 +323,7 @@ private final class ScriptClock: Clock, Sendable {
         #expect(live.queries.values["__openui_loading"] == nil)
         #expect(live.queries.values["__openui_refetching"] == nil)
         #expect(live.queries.values["__openui_errors"] == nil)
-        try await wait("both first loads and the refresh interval") { clock.deadlines == [600, 900, 8000] }
+        try await wait("both first loads and the refresh interval", on: clock) { clock.deadlines == [600, 900, 8000] }
         clock.advance(to: 900)
         func draws(_ text: String) -> Bool {
             children(playback).contains { element in
@@ -291,12 +341,12 @@ private final class ScriptClock: Clock, Sendable {
         interaction.release()
         let retry = try #require(panel.retry)
         try retry()
-        try await wait("retry delay") { clock.deadlines == [1500, 8000] }
+        try await wait("retry delay", on: clock) { clock.deadlines == [1500, 8000] }
         clock.advance(to: 1500)
         try await wait("recovered desk") { live.queries.errors.isEmpty && draws("Desk connected") }
         #expect(panel.retry == nil)
         clock.advance(to: 8000)
-        try await wait("scheduled refresh") { clock.deadlines == [8900, 16000] }
+        try await wait("scheduled refresh", on: clock) { clock.deadlines == [8900, 16000] }
         #expect(live.queries.refetching == ["headline"])
         #expect(draws("Morning edition"))
         clock.advance(to: 8900)
@@ -307,17 +357,17 @@ private final class ScriptClock: Clock, Sendable {
             try live.run("action", of: button, message: id)
         }
         try click("publish")
-        try await wait("publish delay") { clock.deadlines == [9600, 16000] }
+        try await wait("publish delay", on: clock) { clock.deadlines == [9600, 16000] }
         #expect(live.queries.values["save"]?["status"] == .string("loading"))
         #expect(StoreRow.rows(of: live).first { $0.name == "$published" }?.json == "0")
         clock.advance(to: 9600)
-        try await wait("refetch after publishing") { clock.deadlines == [10500, 16000] }
+        try await wait("refetch after publishing", on: clock) { clock.deadlines == [10500, 16000] }
         #expect(live.queries.values["save"]?["status"] == .string("success"))
         #expect(StoreRow.rows(of: live).first { $0.name == "$published" }?.json == "1")
         clock.advance(to: 10500)
         try await wait("published edition") { draws("Latest edition") }
         try click("refresh")
-        try await wait("manual refresh") { clock.deadlines == [11400, 16000] }
+        try await wait("manual refresh", on: clock) { clock.deadlines == [11400, 16000] }
         #expect(live.queries.refetching == ["headline"])
         clock.advance(to: 11400)
         try await wait("manual refresh finished") { live.queries.loading.isEmpty }
@@ -334,5 +384,95 @@ private final class ScriptClock: Clock, Sendable {
         #expect(renderer.nsImage != nil)
         #expect(rendered.contains("Latest edition"))
         #expect(rendered.contains("Desk connected"))
+    }
+}
+
+extension ViewerWindowTests {
+/// A scripted mutation through a reload with the drawing mounted in a window,
+/// as the app's playback pane mounts it. Needs a screen.
+@Suite(NativeTestWatchdog()) @MainActor struct ScriptedToolOutcomesInAWindow {
+    /// The reload draws a new runtime in the original's place, so the
+    /// original's view disappears and its queries pause (`PlaybackDrawing`).
+    /// That cancels its mutation's call and ends the plan before
+    /// `@ToAssistant`, as pausing does (#117). Restoring the original draws it
+    /// again, with no host event, and the replacement's view goes. Each
+    /// program's live view is seen to mount: an element drawn inside it
+    /// appears with that program as its `liveProgram`, which only
+    /// `ElementView(live:)` sets.
+    @Test func reloadingHidesTheOriginalProgramWhichEndsItsMutationWithoutItsHostEvent() async throws {
+        let model = CorpusModel(corpus: try Corpus.load())
+        let clock = ScriptClock()
+        let request = ProgramRequest(title: "Publish", text: """
+            save = Mutation("publish")
+            root = Button("Publish", Action([@Run(save), @ToAssistant("Published")]))
+            """, library: .corpus("bench"), toolScript: try ToolScript(json: #"{"publish":[{"delayMs":50,"value":true}]}"#))
+        await model.open(request, clock: clock)
+        let playback = try #require(model.playback)
+        let original = try #require(playback.live)
+
+        let mounted = MountedLivePrograms()
+        let inspecting = ElementDrawing.inspecting
+        let drawing = ElementDrawing(component: inspecting.component, chrome: { view, element, path in
+            AnyView(RecordsLiveProgram(content: inspecting.chrome(view, element, path), mounted: mounted))
+        }, fallback: inspecting.fallback)
+        let host = NSHostingView(rootView: PlaybackDrawing(playback: playback).environment(\.elementDrawing, drawing))
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 400, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        window.orderFrontRegardless()
+        await layoutOnMainQueue(host)
+        try await wait("the original program's live view to mount") { mounted.programs.contains(ObjectIdentifier(original)) }
+        #expect(!original.queriesPaused)
+
+        try original.run("action", of: #require(original.root), message: "Publish")
+        try await wait("pending mutation", on: clock) { clock.deadlines == [50] }
+        // Resumes mid-stream, so the original stays the complete program to
+        // restore, at the fourth step: the first whose partial root,
+        // `Button("Publish", Action([@Run`, the replacement's live view draws.
+        await playback.load(ReplaySource(program: request.text, chunkSize: 16), resumeAt: 64)
+        let replacement = try #require(playback.live)
+        #expect(replacement !== original)
+        #expect(!replacement.queriesPaused)
+        await layoutOnMainQueue(host)
+        try await wait("the reload to hide the original program and cancel its call", on: clock) {
+            original.queriesPaused && clock.deadlines.isEmpty && original.failure != nil
+        }
+        try await wait("the replacement's live view to mount") { mounted.programs.contains(ObjectIdentifier(replacement)) }
+        #expect(!replacement.queriesPaused)
+        #expect(original.failure?.contains("the rest of the action did not run") == true)
+        #expect(original.queries.values["save"] == nil)
+
+        clock.advance(to: 50)
+        #expect(playback.restoreComplete(reporting: "replacement refused"))
+        #expect(playback.live === original)
+        await layoutOnMainQueue(host)
+        try await wait("the restored program to be drawn again and the replacement's view to go") {
+            !original.queriesPaused && replacement.queriesPaused
+        }
+        #expect(original.queries.values["save"]?["status"] == .string("idle"))
+        #expect(playback.hostEvents.isEmpty)
+    }
+}
+}
+
+/// Every live program an element has appeared inside, in order.
+@MainActor @Observable private final class MountedLivePrograms {
+    var programs: [ObjectIdentifier] = []
+}
+
+/// Records the live program its content is drawn for when it appears.
+/// `liveProgram` is set only inside `ElementView(live:)`, so a parse result
+/// or a placeholder drawn instead records nothing.
+private struct RecordsLiveProgram: View {
+    let content: AnyView
+    let mounted: MountedLivePrograms
+    @Environment(\.liveProgram) private var live
+
+    var body: some View {
+        content.onAppear {
+            if let live { mounted.programs.append(ObjectIdentifier(live)) }
+        }
     }
 }

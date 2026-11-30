@@ -125,6 +125,8 @@ fn unchanged_assignment_templates_preserve_parser_allocation_counts() {
     let result = openui_lang::parse(source, &library, None);
     let calls = test_alloc::allocation_calls() - before;
     // Freeing leaf children of parser temporaries saves five calls (#234).
-    assert_eq!(calls, 290);
+    // Freeing the evaluator's values without a pending list of their
+    // children saves six more (#285).
+    assert_eq!(calls, 284);
     assert!(!result.size_limited && !result.depth_limited);
 }
