@@ -879,6 +879,12 @@ An HTTP 404 response with a decodable picture body draws that picture, as a
 browser's `img` does.
 [Loader test](swift/OpenUINative/Tests/OpenUIIntelligentUITests/PhotoLoaderTests.swift#L63) · [Upstream Photo](https://github.com/thesysdev/openui/blob/7b7a519/packages/libraries/intelligent-ui/src/components/Photo/Photo.tsx#L54) · [HTML image processing](https://html.spec.whatwg.org/multipage/images.html#processing-model) · [Decision](https://github.com/FireBird1998/openui-rs/issues/250#issuecomment-7247738365)
 
+The address's `.` and `..` path segments, including their `%2e` spellings
+in either case, are removed as a browser's URL parser removes them, and one
+that ends the path leaves a trailing slash. Segments split at the `/` byte,
+so a combining mark after a slash stays in the next segment. Link uses the
+same rules (#288).
+
 ImageIO decodes supported AVIF, BMP, GIF, HEIF, ICO, JPEG, JPEG 2000,
 JPEG XL, PNG, TIFF and WebP images. GIF, APNG, WebP and HEICS animate when
 ImageIO provides the frames and their timing within the limits below. Other
@@ -1125,6 +1131,20 @@ panel open, so its fields still count. Carousel and Flashcard mount all their
 content upstream, and the library has no Tabs or Accordion, so nothing else is
 skipped. A stale click is refused before the check, so it shows no field
 errors.
+
+### Intelligent UI Image differences from a browser (#288)
+
+Approved by the maintainer on 2026-11-30. Upstream passes
+the trimmed `src` to an `<img>`, so the browser's URL parser decides what
+address is requested. Upstream's Image component is not vendored
+under `reference/`. Its `shared/url.ts` only checks for an http or https
+URL and returns the trimmed input. The browser column comes from the URL and
+Fetch standards and has not been checked against a running `<img>`.
+
+| Situation | A browser | openui-rs |
+|---|---|---|
+| A path or query with `%` not followed by two hex digits, such as `/a%zz` | The URL parser keeps `%zz` as written, so the request target is `/a%zz` | The address serializes as `/a%25zz` (before and after #288), and `URLSession` requests that. Every Foundation URL initializer re-escapes the `%` or refuses the address. A `\|` in the path, which a browser leaves bare, is likewise requested as `%7C`. A fragment is never sent by either, so there the difference is only in the serialized address |
+| A challenged request: a 401 with `WWW-Authenticate` (Basic, Digest or NTLM) | One request. An `<img>` does not prompt, and the 401 body draws if it is an image | Two identical requests, neither with an `Authorization` header, then the 401 body draws if it is an image. CFNetwork sends the second one after the delegate refuses the challenge. Answering `useCredential` with no credential sends it too (measured on loopback in the #288 review). Default handling could offer the system's Kerberos or NTLM credentials, and cancelling the challenge would drop the 401's body |
 
 ### Intelligent UI text inputs (#175)
 

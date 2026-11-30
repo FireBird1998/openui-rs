@@ -31,6 +31,56 @@ import Testing
         #expect(server.requests.isEmpty)
     }
 
+    /// #288: a browser's URL parser removes `.` and `..` path segments,
+    /// including their `%2e` spellings, before an `<img>` requests the URL.
+    @Test func photoSourcesRemoveDotSegmentsAsABrowserDoes() throws {
+        let cases = [
+            ("http://example.org/a/../b", "http://example.org/b"),
+            ("http://example.org/a/./b/.", "http://example.org/a/b/"),
+            ("http://example.org/a/b/..", "http://example.org/a/"),
+            ("http://example.org/../../a", "http://example.org/a"),
+            ("http://example.org/..", "http://example.org/"),
+            ("http://example.org/a/%2e%2E/b/%2E/c", "http://example.org/b/c"),
+            ("http://example.org/a/.%2e/b/%2e./c", "http://example.org/c"),
+            (#"http://example.org\a\..\b"#, "http://example.org/b"),
+            ("http://example.org/a/../b?x=/../y#/../z", "http://example.org/b?x=/../y#/../z"),
+            ("http://example.org/a/..b/.c/...", "http://example.org/a/..b/.c/..."),
+            ("http://example.org/a//../b", "http://example.org/a/b"),
+            ("http://example.org/a/%252e%252e/b", "http://example.org/a/%252e%252e/b"),
+            // #288 review: a combining mark after a slash formed one Character
+            // with it, so the slash was dropped or a dot segment was missed.
+            ("http://example.org/\u{301}file.txt", "http://example.org/%CC%81file.txt"),
+            ("http://example.org/%CC%81file.txt", "http://example.org/%CC%81file.txt"),
+            ("http://example.org/a/../\u{301}b", "http://example.org/%CC%81b"),
+            ("http://example.org/a/\u{301}/../b", "http://example.org/a/b"),
+            ("http://example.org/a/..\u{301}/b", "http://example.org/a/..%CC%81/b"),
+            ("http://example.org/a/.\u{301}", "http://example.org/a/.%CC%81"),
+            ("http://example.org/\u{301}", "http://example.org/%CC%81"),
+        ]
+        for (source, expected) in cases {
+            #expect(PhotoSource(source)?.url.absoluteString == expected, "\(source)")
+        }
+    }
+
+    // Pins a recorded difference from a browser (proposed CONFORMANCE row, #288):
+    // a browser keeps `%` not followed by two hex digits, and a bare `|`, as
+    // written, but Foundation re-escapes them, before and after #288.
+    @Test func aPercentWithoutTwoHexDigitsAndABarAreReEscaped() {
+        #expect(PhotoSource("http://example.org/a%zz")?.url.absoluteString == "http://example.org/a%25zz")
+        #expect(PhotoSource("http://example.org/a|b")?.url.absoluteString == "http://example.org/a%7Cb")
+    }
+
+    // A browser's URL parser splits `/a/\u{301}/../picture` into the segments
+    // `a`, `%CC%81`, `..` and `picture`, so it requests `/a/picture`. A split
+    // by Character joins the slash and the mark and requests `/picture`.
+    @Test func photoLoaderRequestsTheDotSegmentFreePath() async throws {
+        let server = try await PhotoLoopback.start()
+        defer { server.stop() }
+        let source = try #require(PhotoSource(server.base.absoluteString + "/a/\u{301}/../picture"))
+        #expect(await load(source) != nil)
+        #expect(server.requests == ["/a/picture"])
+    }
+
     @Test func photoLoaderFollowsHTTPRedirectsWithoutCookiesOrReferrers() async throws {
         let server = try await PhotoLoopback.start()
         defer { server.stop() }
@@ -96,7 +146,13 @@ import Testing
         #expect(await load(ntlm) == nil)
         #expect(await load(challengedWithImage) != nil)
         #expect(await load(headers) != nil)
-        #expect(Set(server.requests) == ["/credential-redirect", "/auth", "/digest", "/ntlm", "/auth-with-image", "/headers"])
+        // Pins main's behaviour (proposed CONFORMANCE row, #288): CFNetwork sends
+        // each challenged request twice, the second time still without
+        // credentials, where an <img> sends it once. The fixture logs any
+        // Authorization header as its own line, so the exact ordered list also
+        // proves neither request carried one.
+        #expect(server.requests == ["/credential-redirect", "/auth", "/auth", "/digest", "/digest", "/ntlm", "/ntlm",
+                                    "/auth-with-image", "/auth-with-image", "/headers"])
         #expect(server.metric("headers-User-Agent") == "Image")
         #expect(server.metric("headers-Accept-Language") == "*")
     }
