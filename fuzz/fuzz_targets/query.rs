@@ -4,7 +4,9 @@
 mod checks;
 
 use libfuzzer_sys::fuzz_target;
-use openui_lang::{JsonValue, Library, Limits, ParseResult, parse_json, parse_with_limits};
+use openui_lang::{
+    JsonValue, Library, Limits, ParseResult, QueryStatement, parse_json, parse_with_limits,
+};
 use openui_runtime::{
     QueryCommand, QueryCommandError, QueryManager, QueryUpdate, Store, ToolCall, ToolOutcome,
     TreeInput, Value,
@@ -57,6 +59,69 @@ fn strings(value: &JsonValue) -> Option<Vec<&str>> {
     value.as_array()?.iter().map(JsonValue::as_str).collect()
 }
 
+/// Pick a query statement: an id names its first statement, and anything
+/// else is an index, wrapped around the statements (0 when absent).
+fn statement_index(selector: &JsonValue, statements: &[QueryStatement]) -> Option<usize> {
+    let count = u64::try_from(statements.len()).ok().filter(|&n| n > 0)?;
+    match selector.as_str() {
+        Some(id) => statements.iter().position(|s| s.statement_id == id),
+        None => usize::try_from(selector.as_u64().unwrap_or(0) % count).ok(),
+    }
+}
+
+/// Edit the program as only a host can (#225): a parser marks every statement
+/// complete and never repeats an id. `toggle` flips one statement's `complete`
+/// flag (#210, #223, #226); `rename` gives one statement the id of another, or
+/// a string, so a reader's sources can repeat an id (#229).
+fn edit_program(step: &JsonValue, program: &mut ParseResult) {
+    let statements = &mut program.query_statements;
+    let Some(i) = statement_index(&step["statement"], statements) else {
+        return;
+    };
+    match step["kind"].as_str() {
+        Some("toggle") => statements[i].complete = !statements[i].complete,
+        Some("rename") => {
+            let id = match step["as"].as_str() {
+                Some(id) => id.to_owned(),
+                None => match statement_index(&step["as"], statements) {
+                    Some(j) => statements[j].statement_id.clone(),
+                    None => return,
+                },
+            };
+            statements[i].statement_id = id;
+        }
+        _ => {}
+    }
+}
+
+/// The ids whose statements are all incomplete and that no other statement
+/// shares, each with what the snapshot shows for it. Evaluate skips an
+/// incomplete statement, so its registration and the value it shows stay as
+/// they were (#210). The cache audit can miss a lost one (#225's comment).
+fn incomplete_values(program: &ParseResult, manager: &QueryManager) -> Vec<(String, String)> {
+    let statements = &program.query_statements;
+    statements
+        .iter()
+        .filter(|s| {
+            !s.complete
+                && statements
+                    .iter()
+                    .filter(|other| other.statement_id == s.statement_id)
+                    .count()
+                    == 1
+                && !program
+                    .mutation_statements
+                    .iter()
+                    .any(|m| m.statement_id == s.statement_id)
+        })
+        .map(|s| {
+            // Debug text, so a NaN result compares equal to itself.
+            let shown = format!("{:?}", manager.snapshot().get(&s.statement_id));
+            (s.statement_id.clone(), shown)
+        })
+        .collect()
+}
+
 fn receipt(step: &JsonValue, calls: &[(usize, ToolCall)]) -> Option<usize> {
     if let Some(address) = step.get("dispatch") {
         let index = usize::try_from(address["step"].as_u64()?).ok()?;
@@ -92,6 +157,9 @@ fn apply_step(
     let ids;
     let command = match step["kind"].as_str()? {
         "evaluate" => QueryCommand::Evaluate { program, store },
+        // The edit was made before the step: evaluate it unless told not to.
+        "toggle" | "rename" if step["evaluate"].as_bool() == Some(false) => return None,
+        "toggle" | "rename" => QueryCommand::Evaluate { program, store },
         "advance" => QueryCommand::AdvanceClock {
             now_ms: step["now"].as_u64()?,
         },
@@ -155,6 +223,7 @@ fn replay(scenario: &JsonValue, limits: Limits) {
     };
     let mut calls: Vec<(usize, ToolCall)> = Vec::new();
     let mut registered = false;
+    let mut stopped = false;
     for (index, step) in steps.iter().take(64).enumerate() {
         match step["kind"].as_str() {
             Some("replace") => {
@@ -167,8 +236,18 @@ fn replay(scenario: &JsonValue, limits: Limits) {
                     let _ = store.set(name, step.get("value").map(Value::from_json));
                 }
             }
+            Some("toggle" | "rename") => edit_program(step, &mut program),
             _ => {}
         }
+        let evaluates = matches!(
+            step["kind"].as_str(),
+            Some("evaluate" | "toggle" | "rename")
+        );
+        let kept = if evaluates && !manager.is_disposed() {
+            incomplete_values(&program, &manager)
+        } else {
+            Vec::new()
+        };
 
         let snapshot = manager.snapshot_json().to_owned();
         let deadline = manager.next_refresh_due_ms();
@@ -179,9 +258,28 @@ fn replay(scenario: &JsonValue, limits: Limits) {
                 manager.audit_output(&update.calls).unwrap();
                 assert_eq!(update.changed, snapshot != manager.snapshot_json());
                 assert_eq!(update.next_refresh_due_ms, manager.next_refresh_due_ms());
+                if !manager.is_disposed() {
+                    for (id, shown) in &kept {
+                        assert_eq!(
+                            &format!("{:?}", manager.snapshot().get(id)),
+                            shown,
+                            "Evaluate changed incomplete {id}"
+                        );
+                    }
+                }
                 match step["kind"].as_str() {
-                    Some("evaluate") if !manager.is_disposed() => registered = true,
-                    Some("dispose") => registered = false,
+                    // Dispose releases every call. Evaluate skips an incomplete
+                    // statement, so after a dispose its registration can stay
+                    // idle with no result or receipt, as upstream's does; the
+                    // audit counts the program registered again only once an
+                    // Evaluate has seen every statement complete (#225).
+                    Some("evaluate" | "toggle" | "rename") if !manager.is_disposed() => {
+                        if program.query_statements.iter().all(|s| s.complete) {
+                            stopped = false;
+                        }
+                        registered = !stopped;
+                    }
+                    Some("dispose") => (registered, stopped) = (false, true),
                     Some("complete") => {
                         let id = &calls[receipt(step, &calls).unwrap()].1.id;
                         assert!(!id.is_pending());
