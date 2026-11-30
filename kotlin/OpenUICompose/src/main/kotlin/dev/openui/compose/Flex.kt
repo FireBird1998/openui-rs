@@ -428,12 +428,12 @@ private class FlexPolicy(
                     if (innerHeight == Constraints.Infinity) {
                         // Fitted too: a child's minimum (a word with no place
                         // to break) can be wider than Constraints hold at all.
-                        Constraints.fitPrioritizingWidth(minWidth, width, 0, Constraints.Infinity)
+                        fitConstraints(minWidth, width, 0, Constraints.Infinity)
                     } else {
                         // At its width, kept: a child wider than the screen
                         // (text keeping its minimum) leaves Constraints fewer
                         // bits for the height, and the height is what gives.
-                        Constraints.fitPrioritizingWidth(minWidth, width, 0, maxOf((innerHeight - used).coerceAtLeast(0), tallestBound(width)))
+                        fitConstraints(minWidth, width, 0, maxOf((innerHeight - used).coerceAtLeast(0), tallestBound(width)))
                     },
                 )
                 used += child.placeable.height + if (i > 0) gap else 0
@@ -461,7 +461,7 @@ private class FlexPolicy(
                 // a column gives in a host that doesn't scroll (262,142 px)
                 // is a pair Constraints can't hold, and building it threw.
                 // The width is kept and the height gives, as in a column.
-                child.placeable = child.measurable.measure(Constraints.fitPrioritizingWidth(0, atLeast(i, room), 0, innerHeight))
+                child.placeable = child.measurable.measure(fitConstraints(0, atLeast(i, room), 0, innerHeight))
                 if (!spec.wrap && remaining != Constraints.Infinity) remaining -= child.placeable.width
             }
             // Lines: one, or as wrapping fills them. A growing Card's flex
@@ -494,22 +494,18 @@ private class FlexPolicy(
                     val free = if (lineWidth == Constraints.Infinity) -1 else (lineWidth - fixed - gaps).coerceAtLeast(0)
                     growers.forEachIndexed { k, child ->
                         child.placeable = if (free < 0) {
-                            // An unbounded width takes no bits beside the
-                            // height (Constraints store only its minimum, 0),
-                            // so any height this row was given fits.
-                            child.measurable.measure(Constraints(0, Constraints.Infinity, 0, innerHeight))
+                            child.measurable.measure(fitConstraints(0, Constraints.Infinity, 0, innerHeight))
                         } else {
                             // Upstream's Card: `flex: 1; min-width: 0`, so its
                             // share may be narrower than its content, which
                             // spills; but not than its padding (border-box).
                             val share = free / growers.size + if (k < free % growers.size) 1 else 0
                             val width = maxOf(share, (kindAt(child.measurable, child.item) as? ItemKind.Container)?.floor ?: 0)
-                            // Built by hand safely: the share is at most this
-                            // row's own width and the height at most its own,
-                            // a pair Compose already held in this row's
-                            // constraints; a floor above the share is a Card's
-                            // padding, a few dozen pixels.
-                            child.measurable.measure(Constraints(width, width, 0, innerHeight))
+                            // Fitted: the floor can be wider than the share,
+                            // and than Constraints hold beside the height (an
+                            // app's density of 256 makes a Card's two 16 dp
+                            // pads 8,192 px, beside a 262,142 px bound).
+                            child.measurable.measure(fitConstraints(width, width, 0, innerHeight))
                         }
                     }
                 }
@@ -609,7 +605,21 @@ private class FlexPolicy(
  * Compose's `Constraints.kt`); wider widths leave 16 bits (65,534), 15
  * (32,766) or 13 (8,190).
  */
-internal fun tallestBound(width: Int): Int = Constraints.fitPrioritizingWidth(0, width, 0, Constraints.Infinity - 1).maxHeight
+internal fun tallestBound(width: Int): Int = fitConstraints(0, width, 0, Constraints.Infinity - 1).maxHeight
+
+/**
+ * Every `Constraints` this library builds from a bound and a floor or a
+ * minimum, fitted: `Constraints` pack four sizes into 64 bits, and a width
+ * and a height that don't fit together throw when built raw ("Can't
+ * represent a width of ... and height of ..."; #262 met it with a word of
+ * 2,000 W's and with a Card's floor at density 256, each beside a column's
+ * 262,142 px bound). `fitPrioritizingWidth` keeps the width (up to 262,142
+ * px, the most any width can be) and lowers the height to what fits beside
+ * it. `ConstraintsSourceTest` fails on a raw `Constraints(...)` with computed
+ * sizes anywhere in the library, so none is built around this.
+ */
+internal fun fitConstraints(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int): Constraints =
+    Constraints.fitPrioritizingWidth(minWidth, maxWidth, minHeight, maxHeight)
 
 /** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
 private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind
