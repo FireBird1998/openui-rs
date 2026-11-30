@@ -115,14 +115,17 @@ class OverflowActivity : ComponentActivity() {
  * in a host that doesn't scroll, through the activity's lifecycle (#262):
  * rotated to landscape and back, sent to the background and brought back,
  * minimised (Home) and brought back, covered by another activity and
- * uncovered, the display put to sleep and woken, locked and unlocked, and
- * closed and opened again. After each, every word keeps its minimum width
+ * uncovered, the display put to sleep and woken, put to sleep, woken and
+ * the keyguard dismissed, and closed and opened again. After each, every word keeps its minimum width
  * and draws its ink, and every field has a height and its ink.
  *
  * What an emulator can't do: its "sleep" is the display's power state set
- * by a key event, with no real panel or power hardware; its lock is the
- * swipe keyguard (no PIN or password is set on the test device, so
- * `wm dismiss-keyguard` unlocks it as a swipe would); a phone has no window
+ * by a key event, with no real panel or power hardware; it can't be
+ * locked here: the test AVD has its lock screen disabled (Android logs
+ * "lockscreen not enabled", DOZING to GONE, when it wakes), and enabling one
+ * on the shared AVD is not this test's to do, so the second sleep step wakes
+ * and dismisses the keyguard and logs whether a keyguard was showing
+ * (`KeyguardManager.isKeyguardLocked`), but claims no lock; a phone has no window
  * to minimise, so minimising is the Home key, which stops the activity as
  * leaving the app does; and the cover is an opaque activity of the test app
  * itself, not another app's.
@@ -213,10 +216,10 @@ class OverflowLifecycleTest {
             check(scene, "minimised and brought back", words)
             coverAndUncover(scene, scenario)
             check(scene, "covered and uncovered", words)
-            sleepAndWake(scene, scenario, lock = false)
+            sleepAndWake(scene, scenario, dismissKeyguard = false)
             check(scene, "the display slept and woke", words)
-            sleepAndWake(scene, scenario, lock = true)
-            check(scene, "locked and unlocked", words)
+            sleepAndWake(scene, scenario, dismissKeyguard = true)
+            check(scene, "slept, woke and the keyguard dismissed", words)
             scenario.close()
             scenario = ActivityScenario.launch(OverflowActivity::class.java)
             check(scene, "closed and opened again", words)
@@ -276,10 +279,13 @@ class OverflowLifecycleTest {
 
     /**
      * The display put to sleep (the power key's event) until the activity is
-     * stopped, then woken; with [lock], woken first under the keyguard, then
-     * unlocked. The activity is stopped and resumed, not recreated.
+     * stopped, then woken; with [dismissKeyguard], woken first, the keyguard's
+     * state logged (none shows on the test AVD, whose lock screen is
+     * disabled), then the keyguard dismissed. The activity is stopped and
+     * resumed, not recreated.
      */
-    private fun sleepAndWake(scene: String, scenario: ActivityScenario<OverflowActivity>, lock: Boolean) {
+    private fun sleepAndWake(scene: String, scenario: ActivityScenario<OverflowActivity>, dismissKeyguard: Boolean) {
+        val lock = dismissKeyguard
         val before = activityOf(scenario)
         try {
             shell("input keyevent KEYCODE_SLEEP")
@@ -287,14 +293,15 @@ class OverflowLifecycleTest {
             if (lock) {
                 shell("input keyevent KEYCODE_WAKEUP")
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                Log.i("OpenUICompose", "OverflowLifecycleTest $scene: awake under the keyguard, the activity ${scenario.state}")
+                val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+                Log.i("OpenUICompose", "OverflowLifecycleTest $scene: woken; keyguard showing=${keyguard.isKeyguardLocked}, device locked=${keyguard.isDeviceLocked}; the activity ${scenario.state}")
             }
         } finally {
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
         }
-        until("$scene: resumed after ${if (lock) "unlocking" else "waking"}") { scenario.state == Lifecycle.State.RESUMED }
-        org.junit.Assert.assertSame("$scene: the same activity after ${if (lock) "unlocking" else "waking"}", before, activityOf(scenario))
+        until("$scene: resumed after ${if (lock) "dismissing the keyguard" else "waking"}") { scenario.state == Lifecycle.State.RESUMED }
+        org.junit.Assert.assertSame("$scene: the same activity after ${if (lock) "dismissing the keyguard" else "waking"}", before, activityOf(scenario))
         compose.waitForIdle()
     }
 
