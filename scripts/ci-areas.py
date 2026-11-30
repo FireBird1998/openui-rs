@@ -32,10 +32,10 @@ SWIFT = (
 # either runs the Rust suite, and nothing else.
 RUST_READS = ("CONFORMANCE.md", "README.md")
 
-# Read by no test.
+# Read by no suite. (The changes job checks changes/ on every run.)
 NONE = (
     "docs/", ".scratch/", ".claude/", ".gitignore", "LICENSE", "AGENTS.md", "BENCHMARKS.md",
-    "CHANGELOG.md", "GLOSSARY.md", "TESTING.md", "scripts/codegraph.sh",
+    "CHANGELOG.md", "changes/", "GLOSSARY.md", "TESTING.md", "scripts/codegraph.sh",
 )
 
 
@@ -66,6 +66,10 @@ def self_test():
         ([], set()),
         (["CHANGELOG.md", "TESTING.md", "docs/adr/0001.md"], set()),
         (["swift/OpenUINative/Sources/OpenUINative/Live.swift", "CHANGELOG.md"], {"swift"}),
+        (["changes/455.md", "changes/order.txt", "CHANGELOG.md"], set()),
+        (["swift/x.swift", "changes/455.md"], {"swift"}),
+        (["scripts/changelog.py"], set(ALL)),
+        (["changesx/file"], set(ALL)),
         (["tools/chat/Package.swift"], {"swift"}),
         (["scripts/chat.sh", "TESTING.md"], {"swift"}),
         (["swift/x.swift", "CONFORMANCE.md"], {"swift", "rust"}),
