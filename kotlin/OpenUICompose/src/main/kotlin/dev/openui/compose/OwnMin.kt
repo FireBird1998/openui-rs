@@ -61,11 +61,14 @@ internal object OwnMinProbe {
  *
  * A long text ([longTextFrom] units or more) is never measured here, on the
  * main thread: its own worker finds its minimum and publishes it
- * ([publishLong]) with the typesetting it was found in, and it is used only
- * while the text is measured in that typesetting (the same font, size,
- * spacing, density and direction); until then it is its short
+ * ([publishLong]) with the typesetting it was found in. It is kept by the
+ * inputs that width depends on ([MinInputs]: the font, the size in pixels,
+ * the letter spacing; not the line height or direction) and used whenever
+ * the text is measured with those inputs, the last one found for them, so a
+ * change to anything else, or back to inputs seen before, answers it while
+ * the worker is held (#442). For inputs with none found yet it is its short
  * placeholder's, when it had one (the text it was before it grew), or else
- * 0. Both are held only while the long text is drawn ([holdLong]).
+ * 0. All are held only while the long text is drawn ([holdLong]).
  */
 internal class OwnMin(
     var drawing: ElementDrawing,
@@ -97,11 +100,17 @@ internal class OwnMin(
     private val fonts = HashMap<Triple<FontFamily?, FontWeight, FontStyle>, State<Any>>()
     private val fontsSeen = HashMap<Triple<FontFamily?, FontWeight, FontStyle>, Any>()
 
-    /** A long text drawn now: how many of its drawings there are, its short placeholder, and its minimum with the typesetting it was found in. */
+    /**
+     * A long text drawn now: how many of its drawings there are, its short
+     * placeholder, and the last minimum its worker found for each set of
+     * inputs its width depends on ([MinInputs]) while it is drawn, so a
+     * change back to inputs seen before (font A, then B, then A) answers
+     * the minimum known for them while the worker is held (#442). One entry
+     * per distinct font, size and spacing it was drawn in; all go with it.
+     */
     private class LongEntry(val placeholder: String?) {
         var users = 0
-        var min = 0
-        var typesetting: Typesetting? = null
+        val mins = HashMap<MinInputs, Int>()
     }
 
     /** The long texts drawn now, by the text's identity. */
@@ -122,12 +131,10 @@ internal class OwnMin(
         OwnMinProbe.longEntries = longs.size
     }
 
-    /** A long text's minimum, found on its worker in [typesetting]: measures that used the old one are measured again. */
+    /** A long text's minimum, found on its worker in [typesetting]: kept for its [MinInputs]; when that changes what is known, measures that used it are measured again. */
     fun publishLong(text: String, typesetting: Typesetting, min: Int) {
         val entry = longs[text] ?: return
-        if (entry.typesetting == typesetting && entry.min == min) return
-        entry.typesetting = typesetting
-        entry.min = min
+        if (entry.mins.put(typesetting.minInputs, min) == min) return
         longVersion.intValue++
     }
 
@@ -215,8 +222,10 @@ internal class OwnMin(
             val state = fonts.getOrPut(key) { resolver.resolve(key.first, key.second, key.third) }
             fontsSeen[key] = state.value
             val now = typesettingOf(style, density!!, typefaceOf(state.value, weight, fontStyle), direction == LayoutDirection.Rtl)
-            // Its worker's minimum only when found in this typesetting: never a previous font's.
-            if (entry.typesetting == now) return entry.min
+            // Its worker's last minimum for the inputs its width depends on
+            // now: never one found in another font, size or spacing, and
+            // kept through a change to anything else (the line height).
+            entry.mins[now.minInputs]?.let { return it }
             return entry.placeholder?.let { text(it, style) } ?: 0
         }
         val resolved = resolveDefaults(style, direction)

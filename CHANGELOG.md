@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- OpenUICompose: behind an app's wrapper, a long text whose worker is busy
+  keeps the minimum width already found for its font, size and spacing
+  instead of being squeezed to 0: a change to its line height alone, or a
+  font switched away and back, no longer loses it (#442).
+
 - The Swift core library draws `Button` with variant `"ghost"` as tertiary,
   with no fill or visible border at rest. Unknown variants draw as primary
   (#331).

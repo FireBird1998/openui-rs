@@ -284,7 +284,18 @@ internal data class Typesetting(
     val lineHeightPx: Int,
     val letterSpacingEm: Float,
     val rtl: Boolean,
-)
+) {
+    /** The part of it a long text's minimum width depends on ([MinInputs]). */
+    val minInputs: MinInputs get() = MinInputs(typeface, sizePx, letterSpacingEm)
+}
+
+/**
+ * What a long text's minimum width depends on, and nothing else: the paint
+ * it is measured with ([paintOf]: typeface, size in pixels, letter spacing).
+ * Not the line height or the direction, which place lines but change no
+ * run's width. OwnMin keys a minimum its worker found by this (#442).
+ */
+internal data class MinInputs(val typeface: Typeface, val sizePx: Float, val letterSpacingEm: Float)
 
 /**
  * What a long text in [style] is laid out with, at [density], in
