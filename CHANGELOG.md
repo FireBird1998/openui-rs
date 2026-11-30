@@ -14,6 +14,8 @@
   stroke. `BarChart` defaults to grouped bars with 4-point rounded tips.
   Both show a horizontal grid and a series legend (#335).
 
+- OpenUINative draws `LineChart` and `BarChart` at the requested `height`
+  in points, or at 296 points when the program omits it (#332).
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click
