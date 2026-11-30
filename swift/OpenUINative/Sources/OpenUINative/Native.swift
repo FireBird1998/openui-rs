@@ -298,9 +298,9 @@ struct StackView: View {
         self.path = ElementPath.child(of: path, "children")
         row = props.keyword("direction", "column") == "row"
         gap = Spacing.of(props.keyword("gap", "m"))
-        align = props.keyword("align", row ? "start" : "stretch")
-        justify = props.keyword("justify", "start")
         wrap = props.bool("wrap")
+        align = props.keyword("align", row && !wrap ? "start" : "stretch")
+        justify = props.keyword("justify", "start")
         self.card = card
     }
 
@@ -310,7 +310,7 @@ struct StackView: View {
 
     @ViewBuilder private var stack: some View {
         if row && wrap {
-            FlowLayout(spacing: gap) {
+            FlowLayout(spacing: gap, align: align, justify: card == nil && justify == "between" ? "start" : justify) {
                 Items(items: children, path: path, stretch: false)
             }
         } else if row {
@@ -372,46 +372,96 @@ struct StackView: View {
 /// Lays children out in rows, wrapping when a row is full.
 struct FlowLayout: Layout {
     let spacing: CGFloat
+    let align: String
+    let justify: String
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let offeredWidth = proposal.width ?? .infinity
+        let rows = arrange(width: offeredWidth, subviews: subviews)
         let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
-        let width = rows.map(\.width).max() ?? 0
-        return CGSize(width: proposal.width ?? width, height: height)
+        let width = offeredWidth.isFinite ? offeredWidth : rows.map(\.width).max() ?? 0
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for i in row.indices {
-                let size = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
+            let (leading, extraGap) = distribution(free: bounds.width - row.width, count: row.items.count)
+            var x = bounds.minX + leading
+            for item in row.items {
+                let offset: CGFloat = switch align {
+                case "center": (row.height - item.size.height) / 2
+                case "end": row.height - item.size.height
+                case "baseline": row.baseline - item.baseline
+                default: 0
+                }
+                let proposal = align == "stretch"
+                    ? ProposedViewSize(width: item.size.width, height: row.height)
+                    : item.proposal
+                item.view.place(at: CGPoint(x: x, y: y + offset), anchor: .topLeading, proposal: proposal)
+                x += item.size.width + spacing + extraGap
             }
             y += row.height + spacing
         }
     }
 
+    private func distribution(free: CGFloat, count: Int) -> (leading: CGFloat, extraGap: CGFloat) {
+        switch justify {
+        case "center": return (free / 2, 0)
+        case "end": return (free, 0)
+        case "between" where free > 0 && count > 1: return (0, free / CGFloat(count - 1))
+        case "around" where free > 0:
+            let gap = free / CGFloat(count)
+            return (gap / 2, gap)
+        case "evenly" where free > 0:
+            let gap = free / (CGFloat(count) + 1)
+            return (gap, gap)
+        default: return (0, 0)
+        }
+    }
+
+    private struct Item {
+        let view: LayoutSubview
+        let proposal: ProposedViewSize
+        let size: CGSize
+        let baseline: CGFloat
+    }
+
     private struct Row {
-        var indices: [Int] = []
+        var items: [Item] = []
         var width: CGFloat = 0
-        var height: CGFloat = 0
+        var baseline: CGFloat = 0
+        var descent: CGFloat = 0
+        var height: CGFloat { baseline + descent }
     }
 
     private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = [Row()]
-        for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(.unspecified)
-            let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
-            if needed > width, !rows[rows.count - 1].indices.isEmpty {
-                rows.append(Row())
+        var rows: [Row] = []
+        var row = Row()
+        for view in subviews {
+            let ideal = view.dimensions(in: .unspecified)
+            if !row.items.isEmpty, row.width + spacing + ideal.width > width {
+                rows.append(row)
+                row = Row()
             }
-            let last = rows.count - 1
-            rows[last].width += (rows[last].indices.isEmpty ? 0 : spacing) + size.width
-            rows[last].height = max(rows[last].height, size.height)
-            rows[last].indices.append(i)
+            // Line breaking uses the ideal width. An oversized item gets
+            // its own line and can insist on a width above the line's offer.
+            let oversized = ideal.width > width
+            let proposal = ProposedViewSize(width: oversized ? width : nil, height: nil)
+            let dimensions = oversized ? view.dimensions(in: proposal) : ideal
+            let size = CGSize(width: dimensions.width, height: dimensions.height)
+            let baseline = align == "baseline" ? dimensions[.firstTextBaseline] : 0
+            if !row.items.isEmpty { row.width += spacing }
+            row.items.append(Item(view: view, proposal: proposal, size: size, baseline: baseline))
+            row.width += size.width
+            row.baseline = max(row.baseline, baseline)
+            row.descent = max(row.descent, size.height - baseline)
+            if oversized {
+                rows.append(row)
+                row = Row()
+            }
         }
+        if !row.items.isEmpty { rows.append(row) }
         return rows
     }
 }
