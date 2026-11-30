@@ -51,15 +51,21 @@ internal object OwnMinProbe {
  * inputs text is measured with: [refresh], called first by every measure
  * that uses it, clears it when the root element, the density (font scale
  * included), the layout direction, the typography (letter spacing included),
- * the font resolver, a font it measured with (one that loads late), or a long
- * text's minimum found on its worker changes. Never keyed on the drawing's
- * identity: an app that makes its drawing anew on every composition keeps
- * this one. Each element is worked out once per tree.
+ * the font resolver, a font it measured with (one that loads late), a long
+ * text's minimum found on its worker, or an answer of the drawing's own (an
+ * app's component, a defined composable, an app's fallback) changes. Never
+ * keyed on the drawing's identity: an app that makes its drawing anew on
+ * every composition keeps this one, since each new drawing's answers are
+ * asked again and compared, and only a changed answer clears it. Each
+ * element is worked out once per tree.
  *
  * A long text ([longTextFrom] units or more) is never measured here, on the
  * main thread: its own worker finds its minimum and publishes it
- * ([publishLong]); until then it is its short placeholder's, when it had one
- * (the text it was before it grew), or else 0.
+ * ([publishLong]) with the typesetting it was found in, and it is used only
+ * while the text is measured in that typesetting (the same font, size,
+ * spacing, density and direction); until then it is its short
+ * placeholder's, when it had one (the text it was before it grew), or else
+ * 0. Both are held only while the long text is drawn ([holdLong]).
  */
 internal class OwnMin(
     var drawing: ElementDrawing,
@@ -72,6 +78,15 @@ internal class OwnMin(
     }
 
     private val cache = IdentityHashMap<Element, Own>()
+
+    /**
+     * What the drawing answered for each element worked out, as [answers]
+     * gives it: compared again whenever the drawing or the library is a new
+     * object, and the cache cleared if any answer changed.
+     */
+    private val answered = IdentityHashMap<Element, Int>()
+    private var checkedDrawing: ElementDrawing? = null
+    private var checkedLibrary: Library? = null
     private var root: Any? = null
     private var density: Density? = null
     private var direction: LayoutDirection = LayoutDirection.Ltr
@@ -82,31 +97,52 @@ internal class OwnMin(
     private val fonts = HashMap<Triple<FontFamily?, FontWeight, FontStyle>, State<Any>>()
     private val fontsSeen = HashMap<Triple<FontFamily?, FontWeight, FontStyle>, Any>()
 
-    /** Long texts' minimums found on their workers, and their short placeholders, by the text's identity. */
-    private val longMins = IdentityHashMap<String, Int>()
-    private val placeholders = IdentityHashMap<String, String>()
+    /** A long text drawn now: how many of its drawings there are, its short placeholder, and its minimum with the typesetting it was found in. */
+    private class LongEntry(val placeholder: String?) {
+        var users = 0
+        var min = 0
+        var typesetting: Typesetting? = null
+    }
+
+    /** The long texts drawn now, by the text's identity. */
+    private val longs = IdentityHashMap<String, LongEntry>()
     private val longVersion = mutableIntStateOf(0)
     private var builtLongVersion = -1
 
-    /** A long text's minimum, found on its worker: measures that used the old one are measured again. */
-    fun publishLong(text: String, min: Int) {
-        if (longMins[text] == min) return
-        longMins[text] = min
+    /** A long text is drawn, with its short [placeholder] (the text it was before it grew), whose minimum it has until its worker answers. */
+    fun holdLong(text: String, placeholder: String?) {
+        longs.getOrPut(text) { LongEntry(placeholder) }.users++
+        OwnMinProbe.longEntries = longs.size
+    }
+
+    /** A drawing of a long text is gone: when it was the last, its minimum and placeholder go too. */
+    fun releaseLong(text: String) {
+        val entry = longs[text] ?: return
+        if (--entry.users <= 0) longs.remove(text)
+        OwnMinProbe.longEntries = longs.size
+    }
+
+    /** A long text's minimum, found on its worker in [typesetting]: measures that used the old one are measured again. */
+    fun publishLong(text: String, typesetting: Typesetting, min: Int) {
+        val entry = longs[text] ?: return
+        if (entry.typesetting == typesetting && entry.min == min) return
+        entry.typesetting = typesetting
+        entry.min = min
         longVersion.intValue++
-        countLong()
     }
 
-    private fun countLong() {
-        OwnMinProbe.longEntries = IdentityHashMap<String, Unit>().apply {
-            longMins.keys.forEach { put(it, Unit) }
-            placeholders.keys.forEach { put(it, Unit) }
-        }.size
-    }
-
-    /** A long text's short placeholder (the text it was before it grew), whose minimum it has until its worker answers. */
-    fun notePlaceholder(text: String, placeholder: String) {
-        placeholders[text] = placeholder
-        countLong()
+    /**
+     * What the drawing answers for [element], the answers [compute] goes by:
+     * whether an app's component draws it, whether a defined composable
+     * does, and, for an element no base component draws, whether the
+     * fallback is the default one. Each answer in its own bit, and a bit for
+     * each question asked, so one not asked never counts as a change.
+     */
+    private fun answers(element: Element, base: Boolean): Int {
+        if (drawing.component(element) != null) return 0b001_001
+        if (library?.drawings?.get(element.typeName) != null) return 0b011_010
+        if (base) return 0b011_000
+        return if (drawing.fallback === defaultFallback) 0b111_100 else 0b111_000
     }
 
     /**
@@ -126,9 +162,24 @@ internal class OwnMin(
         }
         for ((key, state) in fonts) if (state.value !== fontsSeen[key]) stale = true
         if (longVersion.intValue != builtLongVersion) stale = true
+        if (drawing !== checkedDrawing || library !== checkedLibrary) {
+            // A new drawing or library object: the same answers keep the
+            // cache (an app may make its drawing anew every composition);
+            // a changed one (an override switched) clears it.
+            if (!stale) for ((element, was) in answered) {
+                val asked = was ushr 3
+                if (answers(element, was == 0b011_000) and asked != was and asked) {
+                    stale = true
+                    break
+                }
+            }
+            checkedDrawing = drawing
+            checkedLibrary = library
+        }
         if (stale) {
             if (cache.isNotEmpty()) OwnMinProbe.clears++
             cache.clear()
+            answered.clear()
             fonts.clear()
             fontsSeen.clear()
             this.density = density
@@ -155,7 +206,18 @@ internal class OwnMin(
     /** The min-content of [text] in [style], as Compose's text node reports it. */
     fun text(text: String, style: TextStyle): Int {
         if (text.length > longTextFrom) {
-            return longMins[text] ?: placeholders[text]?.let { text(it, style) } ?: 0
+            val entry = longs[text] ?: return 0
+            // The font as the long text resolves it (its raw family, as it
+            // draws), watched like a short text's, so a late load clears this.
+            val weight = style.fontWeight ?: FontWeight.Normal
+            val fontStyle = style.fontStyle ?: FontStyle.Normal
+            val key = Triple(style.fontFamily, weight, fontStyle)
+            val state = fonts.getOrPut(key) { resolver.resolve(key.first, key.second, key.third) }
+            fontsSeen[key] = state.value
+            val now = typesettingOf(style, density!!, typefaceOf(state.value, weight, fontStyle), direction == LayoutDirection.Rtl)
+            // Its worker's minimum only when found in this typesetting: never a previous font's.
+            if (entry.typesetting == now) return entry.min
+            return entry.placeholder?.let { text(it, style) } ?: 0
         }
         val resolved = resolveDefaults(style, direction)
         val key = Triple(resolved.fontFamily, resolved.fontWeight ?: FontWeight.Normal, resolved.fontStyle ?: FontStyle.Normal)
@@ -183,9 +245,15 @@ internal class OwnMin(
 
     private fun compute(element: Element): Own {
         // An app's own component or a defined composable: a layout this library doesn't own.
-        if (drawing.component(element) != null) return Own(null, 0)
-        if (library?.drawings?.get(element.typeName) != null) return Own(null, 0)
-        baseOwn(this, element)?.let { return it }
+        if (drawing.component(element) != null || library?.drawings?.get(element.typeName) != null) {
+            answered[element] = answers(element, base = false)
+            return Own(null, 0)
+        }
+        baseOwn(this, element)?.let {
+            answered[element] = answers(element, base = true)
+            return it
+        }
+        answered[element] = answers(element, base = false)
         // Drawn by the fallback: the default one is this library's text; an app's is its own.
         return if (drawing.fallback === defaultFallback) {
             Own(ItemKind.Text, text(element.typeName, typography.labelMedium) + 2 * px(unknownPadding))
