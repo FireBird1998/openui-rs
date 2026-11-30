@@ -535,22 +535,27 @@ private func importedLibrary(_ schema: String) async throws -> Library {
 
     /// Each label is small in memory, as a host can build it and hand it to
     /// the drawing API, but its JavaScript string is millions of bytes, or
-    /// takes millions of steps.
+    /// takes millions of steps. Each label's JSON is large too, so the chart
+    /// gets the core's ceilings, 64,000,000 steps and 8 MiB, and each label
+    /// is built to go past one of them.
     nonisolated static let unboundedPies: [BoundCase] = [
-        BoundCase(name: "a list shared 20 levels deep",
-                  element: pie(labels: [doubled(PropValue.scalar(.string("a")), 20)], values: [.scalar(.number(1))])),
-        BoundCase(name: "a JSON array shared 20 levels deep",
-                  element: pie(labels: [.scalar(doubled(JSONValue.string("a"), 20))], values: [.scalar(.number(1))])),
-        // Only commas, half a MiB of them: within the size limit, past the work limit.
-        BoundCase(name: "an empty string shared 19 levels deep",
-                  element: pie(labels: [doubled(PropValue.scalar(.string("")), 19)], values: [.scalar(.number(1))])),
-        BoundCase(name: "a 64 KiB string shared 32 times",
-                  element: pie(labels: [doubled(PropValue.scalar(.string(String(repeating: "x", count: 1 << 16))), 5)],
+        // About 32 MiB of text: past the size ceiling.
+        BoundCase(name: "a list shared 24 levels deep",
+                  element: pie(labels: [doubled(PropValue.scalar(.string("a")), 24)], values: [.scalar(.number(1))])),
+        BoundCase(name: "a JSON array shared 24 levels deep",
+                  element: pie(labels: [.scalar(doubled(JSONValue.string("a"), 24))], values: [.scalar(.number(1))])),
+        // Only commas, 8,388,607 of them, within the size ceiling by one
+        // byte, in about 67,000,000 steps: past the work ceiling only.
+        BoundCase(name: "an empty string shared 23 levels deep",
+                  element: pie(labels: [doubled(PropValue.scalar(.string("")), 23)], values: [.scalar(.number(1))])),
+        // 16 MiB in a few hundred steps: past the size ceiling only.
+        BoundCase(name: "a 64 KiB string shared 256 times",
+                  element: pie(labels: [doubled(PropValue.scalar(.string(String(repeating: "x", count: 1 << 16))), 8)],
                                values: [.scalar(.number(1))])),
-        BoundCase(name: "a Slice category shared 20 levels deep",
-                  element: pie(labels: [slice(doubled(PropValue.scalar(.string("a")), 20), .scalar(.number(1)))], values: [])),
-        BoundCase(name: "a Slice value whose one item is shared 20 levels deep",
-                  element: pie(labels: [slice(.scalar(.string("A")), .scalar(.array([doubled(JSONValue.string("1"), 20)])))],
+        BoundCase(name: "a Slice category shared 24 levels deep",
+                  element: pie(labels: [slice(doubled(PropValue.scalar(.string("a")), 24), .scalar(.number(1)))], values: [])),
+        BoundCase(name: "a Slice value whose one item is shared 24 levels deep",
+                  element: pie(labels: [slice(.scalar(.string("A")), .scalar(.array([doubled(JSONValue.string("1"), 24)])))],
                                values: [])),
     ]
 
@@ -565,6 +570,39 @@ private func importedLibrary(_ schema: String) async throws -> Library {
             return AnyView(EmptyView())
         }))).cgImage
         #expect(asked.fallbacks == ["PieChart"])
+    }
+
+    /// The chart's limits are the core's default rule on its own input:
+    /// work max(1,000,000, 1,000 × bytes) up to 64,000,000, and text
+    /// max(64 KiB, 64 × bytes) up to 8 MiB.
+    @Test(arguments: [(0, 1_000_000, 65_536), (1_000, 1_000_000, 65_536), (1_024, 1_024_000, 65_536),
+                      (5_000, 5_000_000, 320_000), (64_000, 64_000_000, 4_096_000), (64_001, 64_000_000, 4_096_064),
+                      (131_072, 64_000_000, 8_388_608), (10_000_000, 64_000_000, 8_388_608), (Int.max, 64_000_000, 8_388_608)])
+    func pieBudgetIsTheCoresDefaultRuleOnItsInput(_ input: Int, _ steps: Int, _ bytes: Int) {
+        let budget = PieChartView.Budget(inputBytes: input)
+        #expect(budget.steps == steps)
+        #expect(budget.bytes == bytes)
+    }
+
+    /// The input is the chart's evaluated props written as JSON, measured
+    /// exactly, and measured no further than where both limits stop growing.
+    @Test func pieInputIsItsPropsAsJSON() async throws {
+        let (_, root) = try await drawn("x = {l: [\"Péach\", true, null, 2.5, [1, {k: 1}]]}\n"
+            + #"d = {s: [Slice("Plum", 3)]}"# + "\nroot = PieChart(x.l, [1, 2], \"donut\")")
+        let shapes: [[Prop]] = [
+            root.props,
+            Self.pie(labels: [Self.slice(.scalar(.string("A")), .scalar(.number(1))), .record([Prop(name: "k", value: .list([]))])],
+                     values: [.scalar(.number(1))]).props,
+            [],
+        ]
+        for props in shapes {
+            let json = JSONValue.object(props.map { ($0.name, $0.value.json) }).compact
+            #expect(PieChartView.Budget.inputBytes(props) == json.utf8.count, "\(json)")
+        }
+        let cap = PieChartView.Budget.inputCap
+        #expect(cap == 131_073)
+        #expect(PieChartView.Budget.inputBytes(Self.pie(labels: [Self.doubled(PropValue.scalar(.string("a")), 40)], values: []).props) == cap)
+        #expect(PieChartView.Budget.inputBytes(Self.pie(labels: [.scalar(Self.doubled(JSONValue.string("a"), 40))], values: []).props) == cap)
     }
 
     /// The limits leave room for a large but ordinary label.

@@ -218,6 +218,46 @@ error_cases = ["ReferenceConflict", "ForeignHandle", "ConsumedHandle", "EvictedH
 def check_error_case(source, declaration, error):
     assert re.search(rf"\b{declaration} {error}\b", source), (declaration, error)
 
+# OpenUINative's PieChartView.Budget copies the core's default work and
+# result-size rule; these are the constants it copies, by the core's names.
+CHART_LIMITS = {"MIN_WORK": "crates/openui-lang/src/limits.rs", "WORK_PER_BYTE": "crates/openui-lang/src/limits.rs",
+                "MAX_WORK": "crates/openui-lang/src/limits.rs", "MIN_RESULT_SIZE": "crates/openui-lang/src/lib.rs",
+                "MAX_AMPLIFICATION": "crates/openui-lang/src/lib.rs", "MAX_RESULT_SIZE": "crates/openui-lang/src/lib.rs"}
+NATIVE_SWIFT = "swift/OpenUINative/Sources/OpenUINative/Native.swift"
+
+def integer_expression(text):
+    """An integer literal expression such as `8 * 1024 * 1024`, `64_000_000` or `1 << 20`."""
+    import ast
+    def value(node):
+        if isinstance(node, ast.Constant) and type(node.value) is int:
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Add, ast.Sub, ast.LShift)):
+            left, right = value(node.left), value(node.right)
+            return {ast.Mult: left * right, ast.Add: left + right, ast.Sub: left - right,
+                    ast.LShift: left << right if right < 64 else None}[type(node.op)]
+        raise ValueError(f"not an integer expression: {text!r}")
+    return value(ast.parse(text.strip(), mode="eval").body)
+
+def chart_limit_drift(rust_sources, swift):
+    """Names each of the six constants whose Swift value differs from the core's."""
+    budget = re.search(r"struct Budget \{(.*?)\n    \}", swift, re.S)
+    assert budget, "PieChartView.Budget not found in Native.swift"
+    drift = []
+    for name, path in CHART_LIMITS.items():
+        rust = re.search(rf"^\s*(?:pub\s+)?const {name}: usize = ([^;]+);", rust_sources[path], re.M)
+        mirror = re.search(rf"^\s*static let {name} = ([^\n]+)$", budget[1], re.M)
+        if not rust or not mirror:
+            drift.append(f"{name}: not found in {path if not rust else NATIVE_SWIFT}")
+        elif integer_expression(rust[1]) != integer_expression(mirror[1]):
+            drift.append(f"{name}: {path} has {integer_expression(rust[1])}, {NATIVE_SWIFT} has {integer_expression(mirror[1])}")
+    return drift
+
+def check_chart_limits(rust_sources=None, swift=None):
+    rust_sources = rust_sources or {path: (root / path).read_text() for path in set(CHART_LIMITS.values())}
+    swift = swift if swift is not None else (root / NATIVE_SWIFT).read_text()
+    drift = chart_limit_drift(rust_sources, swift)
+    assert not drift, "PieChartView.Budget differs from the core's limits: " + "; ".join(drift)
+
 if sys.argv[1:2] == ["--self-test"]:
     import unittest
 
@@ -253,6 +293,25 @@ if sys.argv[1:2] == ["--self-test"]:
             self.assert_rejects_drift(lambda s: check_error_case(s, "class", "InvalidAttribute"),
                                       "    class InvalidAttribute(",
                                       "InvalidAttribute", "InvalidAttributeX")
+
+        def test_chart_limits_match_the_core(self):
+            check_chart_limits()
+
+        def test_chart_limit_drift_is_named(self):
+            swift = (root / NATIVE_SWIFT).read_text()
+            for before, after, name in [("static let MAX_WORK = 64_000_000", "static let MAX_WORK = 64_000_001", "MAX_WORK"),
+                                        ("static let MAX_RESULT_SIZE = 8 * 1024 * 1024",
+                                         "static let MAX_RESULT_SIZE = 8 * 1024 * 1000", "MAX_RESULT_SIZE"),
+                                        ("static let MIN_WORK = 1_000_000\n", "", "MIN_WORK")]:
+                self.assertEqual(swift.count(before), 1, before)
+                with self.assertRaisesRegex(AssertionError, name):
+                    check_chart_limits(swift=swift.replace(before, after))
+
+        def test_integer_expressions(self):
+            for text, value in [("64_000_000", 64_000_000), ("8 * 1024 * 1024", 8_388_608), ("1 << 20", 1_048_576), ("64", 64)]:
+                self.assertEqual(integer_expression(text), value)
+            with self.assertRaises(ValueError):
+                integer_expression("max(1, 2)")
 
     unittest.main(argv=[sys.argv[0], *sys.argv[2:]])
 if len(sys.argv) == 1:
@@ -442,6 +501,7 @@ for method in [r"componentNames\(\)\s*->\s*\[String\]", r"jsonSchema\(\)\s*->\s*
 assert re.search(r"public static func fromSchemaWithLimits\(schema: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromSchemaWithLimits drift"
 assert re.search(r"public static func fromDefinition\(definition: String\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinition drift"
 assert re.search(r"public static func fromDefinitionWithLimits\(definition: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinitionWithLimits drift"
+check_chart_limits()
 if len(sys.argv) == 3:
     check_kotlin(pathlib.Path(sys.argv[2]).read_text())
-print(f"{'Swift/Kotlin' if len(sys.argv) == 3 else 'Swift'}: {len(native_methods)} session methods, opaque objects, typed errors and current limits checked")
+print(f"{'Swift/Kotlin' if len(sys.argv) == 3 else 'Swift'}: {len(native_methods)} session methods, opaque objects, typed errors and current limits checked; the pie chart's six limits match the core's")

@@ -1102,7 +1102,7 @@ struct PieChartView: View {
         if reactUI {
             let labels = try Self.asArray(props.value("labels"))
             let values = try Self.asArray(props.value("values"))
-            var budget = Budget()
+            var budget = Budget(props.element.props)
             // Each point is appended on one line to `points`, the form the
             // rendering differential (tools/viewer/Checks) instruments.
             var points: [ChartPoint] = []
@@ -1171,22 +1171,106 @@ struct PieChartView: View {
     /// hand the drawing API a label that holds one list many times over, at
     /// many levels, so its JavaScript string grows exponentially with its
     /// size in memory. Past either limit the chart can't be drawn.
+    ///
+    /// The limits are the core's default work and result-size rule
+    /// (`Limits::work_for` and `Limits::result_size_for`) applied to the
+    /// chart's own input: `inputBytes` is the UTF-8 size of the chart's
+    /// evaluated props as JSON, the props object in the core's shape. The six
+    /// constants carry the core's names and values, and
+    /// scripts/check-runtime-binding-api.py fails if they differ from
+    /// crates/openui-lang/src/limits.rs and lib.rs. A host's own
+    /// `with_work`/`with_result_size` limits aren't honoured until #463.
     struct Budget {
-        // PLACEHOLDER (#221, maintainer to choose): meant to be the core's
-        // evaluation work allowance (`Limits::work`, at most `MAX_WORK` in
-        // crates/openui-lang/src/limits.rs). Swift can't read it: the
-        // binding's `ParseLimits.work` and `RuntimeLimits.evaluation.work`
-        // are nil unless the host sets them, and no call returns the core's
-        // resolved value.
-        static let maximumSteps = 100_000
-        // PLACEHOLDER (#221, maintainer to choose): meant to be the core's
-        // result-size limit (`Limits::result_size`, at most `MAX_RESULT_SIZE`
-        // in crates/openui-lang/src/lib.rs). Swift can't read it: the
-        // binding's `ParseLimits.resultSize`/`resultCeiling` are nil unless
-        // the host sets them, and no call returns the core's resolved value.
-        static let maximumBytes = 1 << 20
-        var steps = maximumSteps
-        var bytes = maximumBytes
+        static let MIN_WORK = 1_000_000
+        static let WORK_PER_BYTE = 1_000
+        static let MAX_WORK = 64_000_000
+        static let MIN_RESULT_SIZE = 64 * 1024
+        static let MAX_AMPLIFICATION = 64
+        static let MAX_RESULT_SIZE = 8 * 1024 * 1024
+        /// Past this many input bytes both limits are at their ceilings, so
+        /// the input is measured no further.
+        static let inputCap = max(MAX_WORK / WORK_PER_BYTE, MAX_RESULT_SIZE / MAX_AMPLIFICATION) + 1
+        var steps: Int
+        var bytes: Int
+
+        init(inputBytes: Int) {
+            let input = min(max(inputBytes, 0), Self.inputCap)
+            steps = min(max(Self.MIN_WORK, Self.WORK_PER_BYTE * input), Self.MAX_WORK)
+            bytes = min(max(Self.MIN_RESULT_SIZE, Self.MAX_AMPLIFICATION * input), Self.MAX_RESULT_SIZE)
+        }
+
+        init(_ props: [Prop]) {
+            self.init(inputBytes: Self.inputBytes(props))
+        }
+
+        private enum Piece {
+            case text(String)
+            case quoted(String)
+            case value(PropValue)
+        }
+
+        /// The UTF-8 size of `{"name":value,...}` for `props`, as the core
+        /// writes it, counted up to `inputCap`. Walks an explicit stack. A
+        /// list or object is refused before its items are pushed when they
+        /// can't fit, since each item writes at least one byte and a comma,
+        /// so the count stops early on a label that holds one list many
+        /// times over.
+        static func inputBytes(_ props: [Prop]) -> Int {
+            var total = 0
+            var work: [Piece] = [.text("}")]
+            func push(_ fields: [Prop]) -> Bool {
+                guard total + 3 * fields.count <= inputCap else { return false }
+                for (i, field) in fields.enumerated().reversed() {
+                    work.append(.value(field.value))
+                    work.append(.text(":"))
+                    work.append(.quoted(field.name))
+                    if i > 0 { work.append(.text(",")) }
+                }
+                return true
+            }
+            func add(_ json: JSONValue) -> Bool {
+                guard let text = json.compact(byteLimit: inputCap - total) else { return false }
+                total += text.utf8.count
+                return total <= inputCap
+            }
+            total = 1
+            guard push(props) else { return inputCap }
+            while let piece = work.popLast() {
+                switch piece {
+                case let .text(text):
+                    total += text.utf8.count
+                case let .quoted(text):
+                    guard add(.string(text)) else { return inputCap }
+                case let .value(.list(items)):
+                    guard total + 2 * items.count + 1 <= inputCap else { return inputCap }
+                    total += 1
+                    work.append(.text("]"))
+                    for (i, item) in items.enumerated().reversed() {
+                        work.append(.value(item))
+                        if i > 0 { work.append(.text(",")) }
+                    }
+                case let .value(.record(fields)):
+                    total += 1
+                    work.append(.text("}"))
+                    guard push(fields) else { return inputCap }
+                case let .value(.element(element)):
+                    guard add(.string(element.typeName)) else { return inputCap }
+                    total += #"{"type":"element","typeName":,"props":{"#.utf8.count
+                    var tail = "},\"partial\":\(element.partial),\"hasDynamicProps\":\(element.hasDynamicProps)"
+                    if let id = element.statementId {
+                        guard let quoted = JSONValue.string(id).compact(byteLimit: inputCap) else { return inputCap }
+                        tail += ",\"statementId\":" + quoted
+                    }
+                    work.append(.text(tail + "}"))
+                    guard push(element.props) else { return inputCap }
+                case let .value(value):
+                    // A scalar, expression, binding or plan: JSON already.
+                    guard add(value.json) else { return inputCap }
+                }
+                if total > inputCap { return inputCap }
+            }
+            return total
+        }
 
         mutating func spend(_ cost: Int) throws(PropReader.Unusable) {
             guard cost <= steps else { throw PropReader.Unusable() }

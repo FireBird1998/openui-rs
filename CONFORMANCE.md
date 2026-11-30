@@ -1593,11 +1593,9 @@ is still running; OpenUINative doesn't draw it yet (#460).
 - Two differences remain. Labels or values that were not evaluated (an
   `ƒ` expression) still draw the chart's placeholder. A host can build a
   small label that holds one list many times over, and its `String` would
-  grow exponentially. Naming and sizing one chart's slices may take at
-  most 100,000 steps and 1 MiB of text, past which the chart draws its
-  placeholder; both numbers are placeholders awaiting the maintainer
-  (#221), because Swift can't yet read the core's evaluation work
-  allowance or result-size limit that they stand for.
+  grow exponentially. The bound is the core's default work and result-size
+  rule applied to the chart's own input, past which the chart draws its
+  placeholder; a host's own limits are not read yet (#463).
 - When a column's `data` was not evaluated (a parse-only view, or after
   the evaluation failed), the table draws one grey `ƒ …` cell showing the
   source. A placeholder isn't drawn, and bench tables do the same.

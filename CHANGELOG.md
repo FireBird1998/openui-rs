@@ -78,8 +78,9 @@
   - Boolean cells draw as plain text, and list cells draw their elements.
   - Pie labels given as `Slice` elements draw as slices, and labels that
     aren't text are named as JavaScript's `String` names them. Naming one
-    chart's slices may take at most 100,000 steps and 1 MiB of text. Past
-    that, the chart draws a placeholder.
+    chart's slices is bounded by the core's default work and result-size
+    rule applied to the chart's own input. Past that, the chart draws a
+    placeholder.
 
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
