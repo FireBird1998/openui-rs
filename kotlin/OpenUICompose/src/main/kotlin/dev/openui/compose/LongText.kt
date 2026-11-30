@@ -401,6 +401,10 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     // a container asks it ([minIntrinsicWidth]) and so does OwnMin behind a
     // wrapper. Nothing measures the text on the main thread.
     var found by remember { mutableStateOf<FoundMin?>(null) }
+    // The last minimum its worker found for each set of inputs the width
+    // depends on, for this text: a change back to inputs seen before (font
+    // A, then B laid out, then A) answers A's while the worker is held (#442).
+    val known = remember { KnownMins() }
     val ownMin = LocalOwnMin.current
     // OwnMin holds this text's minimum and placeholder while it is drawn,
     // and lets them go when it is not (a new text, or gone from the screen).
@@ -418,6 +422,7 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
         val mins = withContext(lane) { pieceMins(text, typesetting, before, memo) }
         // Published first: a container that gave less gives it at least this
         // in its next measure, a new width, which cancels this layout.
+        known.put(text, typesetting.minInputs, mins.minWidth)
         if (found?.text !== text || found?.typesetting != typesetting || found?.min != mins.minWidth) {
             found = FoundMin(text, typesetting, mins.minWidth)
         }
@@ -542,12 +547,15 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
             // Asked by a container before it gives the text a width: the
             // layout's, never a measure (which would start a layout).
             override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-                // Its worker's answer for this text; else the last layout's (a
-                // text that grew keeps its last minimum until the new one is
-                // found); else its short form's.
+                // Its worker's answer for this text; else its last answer for
+                // this text in the inputs its width depends on now (the line
+                // height changed, or a font switched back); else the last
+                // layout's (a text that grew keeps its last minimum until the
+                // new one is found); else its short form's.
                 // Each capped at what Constraints hold (Fit.kt): Compose may build them from it.
                 fitIntrinsicWidth(
                     found?.takeIf { it.text === text && it.typesetting == typesetting }?.min
+                        ?: known[text, typesetting.minInputs]
                         ?: prepared?.minWidth
                         ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0,
                     height,
@@ -613,6 +621,27 @@ private class SameText(val text: String) {
 
 /** A long text's minimum width as its worker found it, for one text and typesetting. */
 private class FoundMin(val text: String, val typesetting: Typesetting, val min: Int)
+
+/**
+ * The last minimum width a long text's worker found for each [MinInputs],
+ * for one text (by identity): a new text starts it again. One entry per
+ * distinct font, size and spacing the text was drawn in. Used on the main
+ * thread only.
+ */
+private class KnownMins {
+    private var text: String? = null
+    private val mins = HashMap<MinInputs, Int>()
+
+    fun put(text: String, inputs: MinInputs, min: Int) {
+        if (this.text !== text) {
+            this.text = text
+            mins.clear()
+        }
+        mins[inputs] = min
+    }
+
+    operator fun get(text: String, inputs: MinInputs): Int? = if (this.text === text) mins[inputs] else null
+}
 
 /**
  * How long a long text given less than its minimum width waits for a wider
