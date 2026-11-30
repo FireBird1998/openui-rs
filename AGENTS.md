@@ -17,3 +17,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/doma
 ### Code search
 
 CodeGraph first: run `scripts/codegraph.sh` once per checkout, then `codegraph explore "<symbols>"` before any grep or file read to find or understand code: one query returns the current source, its callers and what depends on it; `callers`, `impact` and `affected` before changing a symbol or choosing tests. The maintainer has decided every checkout of this repository is indexed. See `docs/agents/codegraph.md`.
+
+### Changelog
+
+A pull request adds its entry as `changes/<ticket>.md` and never edits CHANGELOG.md or `changes/order.txt`; `python3 scripts/changelog.py --check` checks it, and `--write`, run on its own, assembles CHANGELOG.md. See `docs/agents/changelog.md`.

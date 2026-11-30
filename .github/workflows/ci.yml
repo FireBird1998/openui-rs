@@ -68,6 +68,10 @@ jobs:
         with:
           fetch-depth: 2
       - run: python3 scripts/ci-areas.py --self-test
+      # CHANGELOG.md's Unreleased list comes from changes/ (docs/agents/changelog.md):
+      # every fragment well formed, and the list the fragments order.txt names.
+      - run: python3 scripts/changelog.py --self-test
+      - run: python3 scripts/changelog.py --check
       - id: areas
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
