@@ -229,6 +229,92 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         #expect(actualPixels == expectedPixels)
     }
 
+    private func piePicture(_ source: String, width: CGFloat, scheme: ColorScheme = .light) async throws -> NSBitmapImageRep {
+        let step = try await Core().parseOneShot(source, library: importedLibrary("react-ui"))
+        let root = try #require(step.result.root)
+        // Include space outside the chart so overflowing paint is observable.
+        let renderer = ImageRenderer(content: ElementView(element: root).padding(8).environment(\.colorScheme, scheme))
+        renderer.proposedSize = ProposedViewSize(width: width + 16, height: nil)
+        renderer.scale = 4
+        return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+
+    @Test(arguments: ["pie", "donut"], [ColorScheme.light, .dark])
+    func semiCircularPieRecordsItsFrameAndSliceAngles(_ variant: String, _ scheme: ColorScheme) async throws {
+        let picture = try await piePicture(
+            "root = PieChart([\"Plum\", \"Peach\"], [1, 2], \"\(variant)\", \"semiCircular\")", width: 240, scheme: scheme
+        )
+        // Upstream: plot 240 × 130, center (120, 120), radius 108, then a
+        // 20-point gap and two 32-point legend rows.
+        #expect(picture.pixelsWide == 256 * 4)
+        #expect(picture.pixelsHigh == 230 * 4)
+
+        func pixel(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+            try #require(picture.colorAt(x: Int((x + 8) * 4), y: Int((y + 8) * 4)))
+        }
+        func sector(_ angle: Double, radius: Double = 103) throws -> NSColor {
+            let radians = angle * .pi / 180
+            return try pixel(120 + sin(radians) * radius, 120 - cos(radians) * radius)
+        }
+        let peach = try sector(0)
+        let plum = try sector(60)
+        #expect(peach.alphaComponent == 1)
+        #expect(plum.alphaComponent == 1)
+        #expect(peach != plum)
+        // Upstream sorts by descending value, so the 2/3 slice goes from
+        // -90° to 30°, and the 1/3 slice goes from 30° to 90°.
+        #expect(try sector(-89) == peach)
+        #expect(try sector(29) == peach)
+        #expect(try sector(31) == plum)
+        #expect(try sector(89) == plum)
+        #expect(try sector(-91).alphaComponent == 0)
+        #expect(try sector(91).alphaComponent == 0)
+        #expect(try pixel(120, 11).alphaComponent == 0)
+        #expect(try pixel(120, 13) == peach)
+        #expect(try pixel(120, 109).alphaComponent == (variant == "donut" ? 0 : 1))
+        if variant == "donut" {
+            let track = try sector(0, radius: 80)
+            // Allow one 8-bit alpha step for rasterization.
+            #expect(abs(track.alphaComponent - 0.04) <= 1.0 / 255)
+            let base: CGFloat = scheme == .dark ? 1 : 0
+            #expect(track.redComponent == base)
+            #expect(track.greenComponent == base)
+            #expect(track.blueComponent == base)
+            #expect(track == (try sector(60, radius: 80)))
+            // Two 0.5° pads leave 179° of sweep for the values. The
+            // center of the gap is -90° + 179° × 2/3 + 0.5°.
+            let gap = 29 + 5.0 / 6
+            #expect(try sector(gap).alphaComponent == 0)
+            #expect(try sector(gap, radius: 80).alphaComponent == 0)
+            #expect(try sector(0, radius: 27).alphaComponent == 0)
+            #expect(try sector(0, radius: 28) == track)
+        } else {
+            #expect(try sector(0, radius: 80) == peach)
+        }
+        #expect(try pixel(24, 166) == peach)
+        #expect(try pixel(24, 198) == plum)
+    }
+
+    @Test func semiCircularPieMovesItsLegendBesideThePlotAtFourHundredPoints() async throws {
+        let picture = try await piePicture(
+            #"root = PieChart(["Plum", "Peach"], [1, 2], "pie", "semiCircular")"#, width: 400
+        )
+        // Two 190-point columns with a 20-point gap, vertically centered in
+        // the 296-point row. The plot's center is at (95, 190.5).
+        #expect(picture.pixelsWide == 416 * 4)
+        #expect(picture.pixelsHigh == 312 * 4)
+        func pixel(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+            try #require(picture.colorAt(x: Int((x + 8) * 4), y: Int((y + 8) * 4)))
+        }
+        let peach = try pixel(95, 115)
+        #expect(peach.alphaComponent == 1)
+        #expect(try pixel(95, 104).alphaComponent == 0)
+        #expect(try pixel(95, 106) == peach)
+        #expect(try pixel(95, 189) == peach)
+        #expect(try pixel(95, 191).alphaComponent == 0)
+        #expect(try pixel(234, 132) == peach)
+    }
+
     @Test func everyDocumentedUnsupportedComponentDrawsItsOwnName() throws {
         let doc = try read("swift/OpenUINative/README.md")
         let heading = try #require(doc.range(of: "## Components drawn as placeholders\n"))

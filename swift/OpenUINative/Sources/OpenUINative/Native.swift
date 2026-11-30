@@ -1072,6 +1072,7 @@ struct AxisTitles: ViewModifier {
 struct PieChartView: View {
     let slices: [ChartPoint]
     let donut: Bool
+    private let semiCircular: Bool
 
     init(_ props: PropReader) throws {
         // Upstream looks for legacy Slice elements in labels when there are
@@ -1106,6 +1107,7 @@ struct PieChartView: View {
             }
         }
         donut = props.keyword("variant", "pie") == "donut"
+        semiCircular = props.keyword("appearance", "circular") == "semiCircular"
     }
 
     private static func slicePoint(_ element: Element, id: Int) throws -> ChartPoint {
@@ -1114,11 +1116,150 @@ struct PieChartView: View {
     }
 
     var body: some View {
-        Chart(slices) { slice in
-            SectorMark(angle: .value("Value", slice.value), innerRadius: .ratio(donut ? 0.6 : 0), angularInset: 1)
-                .foregroundStyle(by: .value("Category", slice.series))
+        if semiCircular {
+            if !slices.isEmpty { SemiCircularPie(slices: slices, donut: donut) }
+        } else {
+            Chart(slices) { slice in
+                SectorMark(angle: .value("Value", slice.value), innerRadius: .ratio(donut ? 0.6 : 0), angularInset: 1)
+                    .foregroundStyle(by: .value("Category", slice.series))
+            }
+            .frame(minHeight: 180)
         }
-        .frame(minHeight: 180)
+    }
+}
+
+private struct SemiCircularPie: View {
+    private static let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal]
+    private static let legendRowHeight: CGFloat = 32
+    private let slices: [ChartPoint]
+    private let donut: Bool
+
+    init(slices: [ChartPoint], donut: Bool) {
+        self.slices = slices.filter { $0.value.isFinite }.sorted { $0.value > $1.value }
+        self.donut = donut
+    }
+
+    var body: some View {
+        // Scale before summing so finite inputs cannot overflow the totals.
+        // Only positive values allocate angles. The legend uses all values.
+        let scale = slices.lazy.map { abs($0.value) }.max() ?? 0
+        let values = slices.map { scale > 0 ? $0.value / scale : 0 }
+        let total = values.reduce(0, +)
+        let positiveSlices = slices.prefix { $0.value > 0 }
+        let largestPositive = slices.first?.value ?? 0
+        let positiveTotal = positiveSlices.reduce(0) { $0 + $1.value / largestPositive }
+        SemiCircularPieLayout {
+            Canvas { context, size in
+                guard positiveTotal > 0 else { return }
+                let center = CGPoint(x: size.width / 2, y: size.height - 10)
+                let radius = size.width * 0.45
+                let band = donut ? radius * 0.9 : 0
+                let trackBase: Color = context.environment.colorScheme == .dark ? .white : .black
+                let track = trackBase.opacity(0.04)
+                let count = Double(slices.count)
+                let pad = donut ? min(.pi / 360, .pi / count) : 0
+                let span = max(0, .pi - pad * count)
+                // SwiftUI uses the positive x-axis as zero, so upstream's
+                // -90° to 90° around north becomes -180° to 0° here.
+                var start = -Double.pi
+                for (index, slice) in positiveSlices.enumerated() {
+                    let end = start + (slice.value / largestPositive) / positiveTotal * span + pad
+                    if donut {
+                        context.fill(sector(center, band * 0.28, band, start, end, radius, pad),
+                                     with: .color(track))
+                    }
+                    context.fill(sector(center, band, radius, start, end, radius, pad), with: .color(color(index)))
+                    start = end
+                }
+            }
+            .accessibilityHidden(true)
+
+            let rows = VStack(spacing: 0) {
+                ForEach(Array(zip(slices, values).enumerated()), id: \.element.0.id) { index, entry in
+                    let (slice, value) = entry
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2).fill(color(index))
+                            .frame(width: 10, height: 10).frame(width: 32)
+                            .accessibilityHidden(true)
+                        Text(verbatim: slice.series).lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text((total > 0 ? value / total : 0), format: .percent.precision(.fractionLength(1)))
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .frame(height: Self.legendRowHeight)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            if CGFloat(slices.count) * Self.legendRowHeight > SemiCircularPieLayout.sideHeight {
+                ScrollView { rows }.frame(height: SemiCircularPieLayout.sideHeight)
+            } else {
+                rows
+            }
+        }
+    }
+
+    private func color(_ index: Int) -> Color {
+        Self.palette.dropFirst(index % Self.palette.count).first ?? .blue
+    }
+
+    /// Both donut rings use the plot's outer radius for padding, so the gap
+    /// has the same width across the track and colour band.
+    private func sector(_ center: CGPoint, _ inner: CGFloat, _ outer: CGFloat,
+                        _ start: Double, _ end: Double, _ padRadius: CGFloat, _ pad: Double) -> Path {
+        let halfGap = padRadius * sin(pad / 2)
+        let outerInset = asin(min(1, halfGap / outer))
+        let sweep = end - start - 2 * outerInset
+        guard sweep > 0 else { return Path() }
+        var path = Path()
+        path.addRelativeArc(center: center, radius: outer, startAngle: .radians(start + outerInset),
+                            delta: .radians(sweep))
+        if inner > 0 {
+            let inset = min((end - start) / 2, asin(min(1, halfGap / inner)))
+            path.addRelativeArc(center: center, radius: inner, startAngle: .radians(end - inset),
+                                delta: .radians(start - end + 2 * inset))
+        } else {
+            path.addLine(to: center)
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The two children are the plot and its stacked legend. Size the plot from
+/// the available column, then allocate its actual half-circle height.
+private struct SemiCircularPieLayout: Layout {
+    static let sideHeight: CGFloat = 296
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 300
+        guard subviews.count == 2, let legend = subviews.last else { return .zero }
+        let (_, legendFrame) = frames(width: width, legend: legend)
+        return CGSize(width: width, height: width >= 400 ? Self.sideHeight : legendFrame.maxY)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2, let plot = subviews.first, let legend = subviews.last else { return }
+        let (plotFrame, legendFrame) = frames(width: bounds.width, legend: legend)
+        for (view, frame) in [(plot, plotFrame), (legend, legendFrame)] {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, legend: LayoutSubview) -> (CGRect, CGRect) {
+        let beside = width >= 400
+        let gap: CGFloat = 20
+        let column = beside ? (width - gap) / 2 : width
+        let plotWidth = min(500, max(150, column))
+        let plotHeight = plotWidth / 2 + 10
+        let legendHeight = legend.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
+        let plot = CGRect(x: (column - plotWidth) / 2, y: beside ? (Self.sideHeight - plotHeight) / 2 : 0,
+                          width: plotWidth, height: plotHeight)
+        let legendFrame = CGRect(x: beside ? column + gap : 0,
+                                 y: beside ? (Self.sideHeight - legendHeight) / 2 : plotHeight + gap,
+                                 width: column, height: legendHeight)
+        return (plot, legendFrame)
     }
 }
 
