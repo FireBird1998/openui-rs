@@ -71,7 +71,7 @@ private const val PROGRAM = "q = Query(\"read\", {}, \"none\")\nroot = TextConte
 private val main = AndroidUiDispatcher.Main
 
 /** Makes a call on the main dispatcher and waits for it, then for the screen. */
-private fun ComposeTestRule.onMain(call: suspend () -> Unit) {
+private fun ComposeTestRule.onMainThenIdle(call: suspend () -> Unit) {
     runBlocking { CoroutineScope(main).launch { call() }.join() }
     waitForIdle()
 }
@@ -101,7 +101,7 @@ private fun AndroidComposeTestRule<ActivityScenarioRule<LiveProgramActivity>, Li
 }
 
 /** Waits until the calls made before it, the lifecycle's included, have had their turn. */
-private fun ComposeTestRule.settle(live: LiveProgram) = onMain {
+private fun ComposeTestRule.settle(live: LiveProgram) = onMainThenIdle {
     try {
         live.turn { Turn(null, Unit) }
     } catch (_: OpenUIException) {
@@ -163,7 +163,7 @@ class ToolProviderScreenTest {
 
     private fun attached(): LiveProgram {
         val live = screen.activity.model.live
-        screen.onMain {
+        screen.onMainThenIdle {
             live.show(PROGRAM)
             live.attachToolProvider(scope, provider = tools)
         }
@@ -229,7 +229,7 @@ class ToolProviderScreenTest {
     fun aMutationInFlightAcrossARotationRunsItsWholePlanOnce() {
         val live = screen.activity.model.live
         val outcomes = Collections.synchronizedList(mutableListOf<ActionOutcome>())
-        screen.onMain {
+        screen.onMainThenIdle {
             live.show("\$n = 0\nm = Mutation(\"save\")\nroot = Button(\"Go\", Action([@Run(m), @Set(\$n, 1), @ToAssistant(\"done\")]))")
             live.attachToolProvider(scope, onAction = { outcomes += it }, provider = tools)
             live.click()
@@ -407,7 +407,7 @@ class ToolProviderScreenTest {
         val calls = AtomicInteger()
         val heldOn = AtomicReference<Thread?>(null)
         val answer = CompletableDeferred<JsonElement>()
-        screen.onMain {
+        screen.onMainThenIdle {
             live.show(PROGRAM)
             live.attachToolProvider(scope) { _, _ ->
                 calls.incrementAndGet()
@@ -547,7 +547,7 @@ class ToolProviderCompositionTest {
                     }
                 }
             }
-            compose.onMain {
+            compose.onMainThenIdle {
                 live.show(PROGRAM)
                 live.attachToolProvider(CoroutineScope(main + scopeJob), provider = tools)
             }
@@ -579,14 +579,14 @@ class ToolProviderCompositionTest {
             compose.onNodeWithText("Got back").assertIsDisplayed()
 
             // The app's own pause holds while the drawing comes and goes.
-            compose.onMain { live.pauseQueries() }
+            compose.onMainThenIdle { live.pauseQueries() }
             shown = false
             compose.waitForIdle()
             shown = true
             compose.waitForIdle()
             compose.settle(live)
             assertTrue("the app's pause holds", live.queriesPaused)
-            compose.onMain { live.resumeQueries() }
+            compose.onMainThenIdle { live.resumeQueries() }
             assertFalse(live.queriesPaused)
         } finally {
             live.dispose()

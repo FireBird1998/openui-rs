@@ -55,18 +55,24 @@ class TallTreeTest {
         shown.forEach(LiveProgram::dispose)
     }
 
-    /** The test's own text size and line height, so a text's height is known. */
-    private val typography = Typography(bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 30.sp))
-
     /**
-     * How many lines make a text about [share] of the tallest layout, at this
-     * device's density and font scale, in [typography]'s body line height.
+     * The test's own line height, in pixels whatever the screen: 80 px (30 sp
+     * on the 2.625-density phone). In sp, as the theme takes it, a
+     * lower-density screen (GitHub's 160-density emulator) drew lines a third
+     * as tall, so a text tall enough needed more lines than the core's
+     * program size limit holds.
      */
-    private fun linesFor(share: Double): Int {
+    private val linePx = 80f
+
+    /** The test's own text size and line height, so a text's height is known. */
+    private val typography: Typography = run {
         val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        val linePx = 30 * metrics.displayMetrics.density * metrics.configuration.fontScale
-        return (largestLayout * share / linePx).toInt()
+        val perSp = metrics.displayMetrics.density * metrics.configuration.fontScale
+        Typography(bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = (linePx / perSp).sp))
     }
+
+    /** How many lines make a text about [share] of the tallest layout, in [typography]'s body line height. */
+    private fun linesFor(share: Double): Int = (largestLayout * share / linePx).toInt()
 
     /** A TextContent statement of [lines] lines, each break written `\n`, ending in [last]. */
     private fun tall(name: String, lines: Int, last: String) = "$name = TextContent(\"$name" + "\\n".repeat(lines) + "$last\")"

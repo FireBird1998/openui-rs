@@ -37,7 +37,12 @@ android {
         // Checks both test kinds run, on the JVM and on a device
         // (WarmWriterChecks): one source, so they can't drift apart.
         named("test") { kotlin.directories.add("src/sharedTest/kotlin") }
-        named("androidTest") { kotlin.directories.add("src/sharedTest/kotlin") }
+        named("androidTest") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            // LayoutCostProbe, a measure and not a check (#262's A/B), runs
+            // only when asked: -Popenui.costProbe=true, on a quiet worker.
+            if (providers.gradleProperty("openui.costProbe").orNull == "true") kotlin.directories.add("src/costProbe/kotlin")
+        }
     }
 
     testOptions {

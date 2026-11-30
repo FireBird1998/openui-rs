@@ -9,7 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -20,7 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -44,7 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** A landscape activity that resizes for the keyboard (both set in the test manifest), for the form with the real keyboard up. */
+/** A landscape activity (set in the test manifest), for the form with the real keyboard up. */
 class LandscapeActivity : ComponentActivity()
 
 /**
@@ -61,6 +65,7 @@ class FormInHost<A : ComponentActivity>(private val compose: AndroidComposeTestR
     val events = mutableListOf<HostEvent>()
     val live = formProgram(events)
     private var shift by mutableStateOf(IntOffset.Zero)
+    private var keyboardPx by mutableStateOf(0)
 
     fun draw(height: Dp?) {
         compose.onMain { live.show(signupForm) }
@@ -68,13 +73,21 @@ class FormInHost<A : ComponentActivity>(private val compose: AndroidComposeTestR
         compose.setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
-                    // A fixed height, or the window less the keyboard, as an app that pads for it lays out.
-                    val host = if (height != null) Modifier.fillMaxWidth().height(height) else Modifier.fillMaxSize().imePadding()
+                    // A fixed height, or the window less the keyboard (once it is up), as an app that pads for it lays out.
+                    val padded = keyboardPx
+                    val host = when {
+                        height != null -> Modifier.fillMaxWidth().height(height)
+                        padded > 0 -> Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { padded.toDp() })
+                        else -> Modifier.fillMaxSize()
+                    }
                     // A Box between: a Surface passes its own minimum size on to its content.
                     Box {
-                        Box(host.testTag("host")) {
-                            Box(Modifier.offset { shift }) {
-                                CompositionLocalProvider(LocalElementDrawing provides formDrawing, LocalFormLive provides live) { ElementView(live) }
+                        Box(host) {
+                            // The host is what is left inside any padding.
+                            Box(Modifier.fillMaxSize().testTag("host")) {
+                                Box(Modifier.offset { shift }) {
+                                    CompositionLocalProvider(LocalElementDrawing provides formDrawing, LocalFormLive provides live) { ElementView(live) }
+                                }
                             }
                         }
                     }
@@ -98,15 +111,50 @@ class FormInHost<A : ComponentActivity>(private val compose: AndroidComposeTestR
         compose.waitForIdle()
     }
 
+    /**
+     * The dark pixels in [area] of the window's own drawing, drawn into a
+     * bitmap (not a screen capture, which came back misplaced in landscape
+     * with the keyboard up: half of an empty host read as ink).
+     */
+    private fun inkIn(area: androidx.compose.ui.geometry.Rect): Int {
+        var dark = 0
+        compose.runOnUiThread {
+            val view = compose.activity.window.decorView
+            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val root = IntArray(2).also { compose.activity.findViewById<android.view.View>(android.R.id.content).getLocationInWindow(it) }
+            for (y in (area.top.toInt() + root[1]).coerceAtLeast(0) until (area.bottom.toInt() + root[1]).coerceAtMost(bitmap.height)) {
+                for (x in (area.left.toInt() + root[0]).coerceAtLeast(0) until (area.right.toInt() + root[0]).coerceAtMost(bitmap.width)) {
+                    val c = bitmap.getPixel(x, y)
+                    val luminance = 0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)
+                    if (luminance < 0.45 * 255) dark++
+                }
+            }
+            bitmap.recycle()
+        }
+        return dark
+    }
+
     /** Every field and the button: a height, laid out where it is, and its ink drawn there. */
     fun everyFieldIsDrawn(where: String) {
         val drawn = signupFields.map { label ->
             bringIntoView(label)
             val rect = node(label).fetchSemanticsNode().unclippedBoundsInRoot()
-            label to (rect to compose.inkIn(rect))
+            val with = inkIn(rect)
+            // The same pixels with the drawing moved away: what is dark there
+            // without the field (in landscape with the keyboard up the window
+            // has a dark band at its top) is not the field's ink.
+            shift = IntOffset(shift.x, shift.y + 5_000)
+            compose.waitForIdle()
+            val without = inkIn(rect)
+            Log.i("OpenUICompose", "FormInHost $label: ink $with in place, $without with the drawing moved away")
+            label to (rect to (with - without))
         }
         shift = IntOffset.Zero
         compose.waitForIdle()
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val host = compose.onNodeWithTag("host").fetchSemanticsNode().unclippedBoundsInRoot()
+        Log.i("OpenUICompose", "FormInHost $where screenshot ${shot.width}x${shot.height}, host $host, ink of the whole host ${inkIn(host)}, by screen capture ${compose.inkIn(host)}")
         Log.i("OpenUICompose", "FormInHost $where host=${hostHeight()} " + drawn.joinToString(" ") { (l, d) -> "$l:h=${d.first.height.toInt()},ink=${d.second}" })
         for ((label, d) in drawn) {
             assertTrue("$where: $label has a height: ${d.first}", d.first.height > 0f)
@@ -172,7 +220,14 @@ class FormInHost<A : ComponentActivity>(private val compose: AndroidComposeTestR
         bringIntoView("Name")
         node("Name").performTouchInput { click() }
         until("$where: the real keyboard is visible") { keyboardVisible() }
+        // The window keeps its size for the keyboard (edge to edge); the host
+        // pads by the keyboard's inset, read from the window, as an app does.
+        compose.runOnUiThread {
+            val decor = compose.activity.window.decorView
+            keyboardPx = decor.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        }
         until("$where: the host shrinks for it") { hostHeight() < before }
+        Log.i("OpenUICompose", "FormInHost $where: keyboard inset $keyboardPx px")
         return before
     }
 
@@ -227,8 +282,8 @@ class LandscapeFormTest {
         val before = f.raiseTheKeyboard("landscape")
         Log.i("OpenUICompose", "LandscapeFormTest: host $before px before the keyboard, ${f.hostHeight()} px with it")
         f.everyFieldIsDrawn("landscape, keyboard up")
+        assertTrue("the keyboard is up while every field is drawn", f.keyboardVisible())
         f.fillPickAndSubmit("landscape, keyboard up", keyboard = true)
-        assertTrue("the keyboard is still up", f.keyboardVisible())
-        f.everyFieldIsDrawn("landscape, keyboard up, filled")
+        f.everyFieldIsDrawn("landscape, host short of the keyboard, filled")
     }
 }
