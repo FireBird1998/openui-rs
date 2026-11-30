@@ -316,6 +316,8 @@ def check(log_text, files, problems=()):
     problems = list(problems)
     if log_text is not None:
         problems += log_problems(log_text)
+    elif not any(p.startswith(f"{LOG}:") for p in problems):
+        problems.append(f"{LOG}: could not be read")
     fragments, listed, waiting, found = validate(files, problems)
     problems += found
     if problems:
@@ -542,6 +544,11 @@ def self_test():
         fails(listed_log, files(), f"{CHANGES}/41.md: not a regular file",
               problems=[f"{CHANGES}/41.md: not a regular file"])
         fails(None, files(), f"{LOG}: a symbolic link", problems=[f"{LOG}: a symbolic link"])
+        # No text and no problem naming it: never compared, never a traceback.
+        text = fails(None, files(), f"{LOG}: could not be read")
+        expect(text.count(f"{LOG}:") == 1, f"wanted one CHANGELOG.md problem:\n{text}")
+        text = fails(None, files(), problems=[f"{LOG}: missing"])
+        expect("could not be read" not in text, f"named CHANGELOG.md twice:\n{text}")
 
     def duplicate_refused():
         passes(listed_log, files({"41.md": a.replace("#40", "#41") + "  Named #40.\n"}))
