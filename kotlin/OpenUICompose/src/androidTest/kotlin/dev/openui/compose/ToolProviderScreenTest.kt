@@ -26,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,6 +43,8 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** A tool provider whose calls wait until the test answers them; it ignores cancellation, as a network call might. */
 class DeviceTools : ToolProvider {
@@ -380,17 +383,77 @@ class ToolProviderScreenTest {
     }
 
     /**
-     * The stop's pause turn has its turn before the dispose and publishes
-     * after it: the activity is stopped with the live program's worker held,
-     * so the pause turn holds the call lock and waits for the worker; the
-     * activity is then destroyed, disposing the live program, and only then
-     * is the worker let go. A turn already admitted publishes what it
-     * produced (#268): the queries paused, nothing loading.
-     * The call is cancelled, and its late answer applies nothing and
-     * publishes nothing after the pause turn's own publication.
+     * The stop's pause turn is admitted before the dispose and publishes
+     * after it (#385's rule, #268). The pause cancels the call in flight from
+     * inside its own turn on the worker, after its claim, and the provider's
+     * cancellation handler holds the turn there; the activity is then
+     * destroyed, disposing the live program, and only then is the turn let
+     * go. It publishes what it produced: the queries paused, nothing loading.
+     * The provider was called once, and nothing runs after.
      */
     @Test
-    fun finishingTheActivityDisposesDuringThePauseTurnAndCancelsTheCall() {
+    fun finishingTheActivityDisposesDuringAnAdmittedPauseTurnWhichStillPublishes() {
+        val model = screen.activity.model
+        val live = model.live
+        val inPauseTurn = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val heldOn = AtomicReference<Thread?>(null)
+        screen.onMain {
+            live.show(PROGRAM)
+            live.attachToolProvider(scope) { _, _ ->
+                calls.incrementAndGet()
+                suspendCancellableCoroutine { continuation ->
+                    // Runs where the call is cancelled: the pause turn's
+                    // core part on the worker, once that turn was admitted.
+                    continuation.invokeOnCancellation {
+                        if (inPauseTurn.count == 1L) {
+                            heldOn.set(Thread.currentThread())
+                            inPauseTurn.countDown()
+                            letGo.await(60, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+            }
+        }
+        screen.eventually("the first call") { calls.get() == 1 }
+        val before = live.queries
+        assertEquals(listOf("q"), before.loading)
+
+        try {
+            screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            assertTrue("the pause turn was admitted and is cancelling the call", inPauseTurn.await(60, TimeUnit.SECONDS))
+            assertFalse("held on the worker, not the main thread", heldOn.get() === android.os.Looper.getMainLooper().thread)
+            assertFalse("the pause turn has not published", live.queriesPaused)
+            assertSame("nothing published while it is held", before, live.queries)
+            screen.activityRule.scenario.moveToState(Lifecycle.State.DESTROYED)
+            assertTrue("the view model was cleared", model.cleared)
+        } finally {
+            letGo.countDown()
+        }
+        screen.eventually("nothing left running in the app's scope") { scopeJob.children.none() }
+        assertNewTurnRefusedAsDisposed(live)
+        assertTrue("the admitted pause turn published after the dispose", live.queriesPaused)
+        val paused = live.queries
+        assertNotSame("the pause turn published", before, paused)
+        assertEquals(emptyList<String>(), paused.loading)
+        assertEquals("the pause changed no value", before.values, paused.values)
+        assertEquals("Got none", (live.root?.prop("text") as? PropValue.Scalar)?.json?.content)
+        assertEquals(1, calls.get())
+    }
+
+    /**
+     * The stop's pause turn is still waiting for the worker when the dispose
+     * comes: the activity is stopped with the live program's worker held, so
+     * the pause turn holds the call lock but has not been admitted (a driver
+     * turn is admitted on the worker); the activity is then destroyed,
+     * disposing the live program, and only then is the worker let go. The
+     * cutoff refuses the pause turn: nothing is paused, the query is still
+     * loading as it was, nothing is published. The call is cancelled by the
+     * dispose, and its late answer applies nothing and publishes nothing.
+     */
+    @Test
+    fun finishingTheActivityDisposesWhileThePauseTurnWaitsForTheWorkerAndRefusesIt() {
         val model = screen.activity.model
         val live = attached()
         val first = tools.waiting.single()
@@ -406,23 +469,20 @@ class ToolProviderScreenTest {
             assertTrue("the view model was cleared", model.cleared)
             // The pause turn has not run, so this cancellation is the dispose's.
             assertTrue("the dispose cancelled the call in flight", first.cancelled)
-            assertSame("nothing published before the pause turn ran", before, live.queries)
+            assertSame("nothing published before the worker was let go", before, live.queries)
         } finally {
             model.work.release()
         }
         assertNewTurnRefusedAsDisposed(live)
-        assertTrue("the pause turn ran and published", live.queriesPaused)
-        val paused = live.queries
-        assertNotSame("the pause turn published", before, paused)
-        assertEquals(emptyList<String>(), paused.loading)
-        assertEquals("the pause changed no value", before.values, paused.values)
+        assertFalse("the pause turn was refused at the cutoff", live.queriesPaused)
+        assertEquals(listOf("q"), live.queries.loading)
+        assertSame("nothing was published after the dispose", before, live.queries)
 
         first.answer.complete(JsonPrimitive("late"))
         screen.eventually("nothing left running in the app's scope") { scopeJob.children.none() }
         assertNewTurnRefusedAsDisposed(live)
-        assertSame("nothing published after the pause turn's own", paused, live.queries)
-        assertEquals(emptyList<String>(), live.queries.loading)
-        assertEquals("the late answer changed no value", before.values, live.queries.values)
+        assertSame("the late answer published nothing", before, live.queries)
+        assertEquals(listOf("q"), live.queries.loading)
         assertEquals("Got none", (live.root?.prop("text") as? PropValue.Scalar)?.json?.content)
         assertEquals(1, tools.made.size)
     }
