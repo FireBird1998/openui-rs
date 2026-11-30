@@ -6,78 +6,99 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Compose's `Constraints` pack four sizes into 64 bits, and a raw
- * `Constraints(...)` built from a computed width and height throws when the
- * pair doesn't fit ("Can't represent a width of ... and height of ..."):
- * #262 met it twice, a wide word and a wide Card floor beside a 262,142 px
- * bound. So every constraint the library builds goes through one helper that
- * fits ([fitConstraints], `Constraints.fitPrioritizingWidth`). This reads the
- * library's source and fails on any raw `Constraints(` call whose arguments
- * are not all constants (integer literals or `Constraints.Infinity`), so the
- * class can't come back unseen.
+ * Compose's `Constraints` pack four sizes into 64 bits, and a width and a
+ * height that don't fit together throw when built ("Can't represent a width
+ * of ... and height of ..."): #262 met it with a wide word, a wide Card floor
+ * and an intrinsic width a host turned into `Constraints.fixedWidth`. So the
+ * rule is simple: NO `Constraints` is built anywhere in the library's source
+ * outside `Fit.kt`, whose helpers fit them (`fitConstraints`) and cap the
+ * intrinsic sizes the library reports. This reads every source file and
+ * fails on any construction outside `Fit.kt`: the constructor, plain or
+ * qualified; an import of `Constraints` under another name (an alias would
+ * hide the constructor); `Constraints.fixed`, `fixedWidth`, `fixedHeight`,
+ * `fitPrioritizingWidth` and `fitPrioritizingHeight`; and `copy(...)` with
+ * bounds. Constant arguments are no exception: `Constraints(8192, 8192, 0,
+ * 262142)` throws as surely as a computed pair.
  */
 class ConstraintsSourceTest {
     /** The library's sources: the JVM tests run in the module's folder. */
-    private val sources = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+    private val root = File("src/main/kotlin")
+    private val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+
+    /** The one file allowed to build Constraints. */
+    private val helperFile = "Fit.kt"
 
     @Test
-    fun noRawConstraintsWithComputedSizesInTheLibrary() {
-        assertTrue("found the library's sources in ${File("src/main/kotlin").absolutePath}", sources.any { it.name == "Flex.kt" })
-        val raw = sources.flatMap { file -> rawConstraintsIn(file.readText()).map { "${file.name}:${it.first}: ${it.second}" } }
+    fun noConstraintsAreBuiltOutsideTheHelpersFile() {
+        assertTrue("found the library's sources in ${root.absolutePath}", sources.any { it.name == "Flex.kt" } && sources.any { it.name == helperFile })
+        val found = sources.filter { it.name != helperFile }.flatMap { file ->
+            constructionsIn(file.readText()).map { "${file.name}:${it.first}: ${it.second}" }
+        }
         assertTrue(
-            "a raw Constraints(...) with computed sizes; build it with fitConstraints instead:\n" + raw.joinToString("\n"),
-            raw.isEmpty(),
+            "Constraints built outside $helperFile; use fitConstraints (or the intrinsic caps) there instead:\n" + found.joinToString("\n"),
+            found.isEmpty(),
         )
     }
 
+    /** Each bypass round 7's review named, and the forms already caught, found by the scanner; what isn't a construction, not. */
     @Test
-    fun theCheckFindsARawConstructorAndAllowsConstantsAndTheHelper() {
-        val found = rawConstraintsIn(
-            """
-            val a = Constraints(0, width, 0, innerHeight)
-            val b = Constraints(0, 10, minHeight = 0, maxHeight = Constraints.Infinity)
-            val c = Constraints.fitPrioritizingWidth(0, width, 0, height)
-            val d = fitConstraints(0, width, 0, height)
-            // Constraints(width, height) in a comment
-            /* Constraints(w, h) in a block */
-            val e = Constraints(
-                minWidth = floor,
-                maxWidth = floor,
-            )
-            """.trimIndent(),
+    fun theScannerFindsEveryFormOfConstruction() {
+        val cases = mapOf(
+            "the constructor" to "val a = Constraints(0, width, 0, height)",
+            "the constructor, multiline" to "val a = Constraints (\n  minWidth = floor,\n  maxWidth = floor,\n)",
+            "an import alias" to "import androidx.compose.ui.unit.Constraints as C",
+            "the fully qualified constructor" to "val a = androidx.compose.ui.unit.Constraints(0, w, 0, h)",
+            "fixed" to "val a = Constraints.fixed(w, h)",
+            "fixedWidth" to "val a = Constraints.fixedWidth(w)",
+            "fixedHeight" to "val a = Constraints.fixedHeight(h)",
+            "fitPrioritizingWidth" to "val a = Constraints.fitPrioritizingWidth(0, w, 0, h)",
+            "copy with computed bounds" to "val a = constraints.copy(maxWidth = w, maxHeight = h)",
+            "copy with positional bounds" to "val a = constraints.copy(0, w)",
+            "a literal invalid pair" to "val a = Constraints(8192, 8192, 0, 262142)",
         )
-        assertEquals(listOf(1, 7), found.map { it.first })
+        for ((name, code) in cases) assertEquals("$name is found: $code", 1, constructionsIn(code).size)
+        val allowed = """
+            import androidx.compose.ui.unit.Constraints
+            fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult = TODO()
+            val a = fitConstraints(0, width, 0, height)
+            val b = if (w == Constraints.Infinity) 0 else w
+            val c = constraints.constrainWidth(w)
+            val d = element.copy(name = "x")
+            // Constraints(width, height) in a comment
+            /* Constraints.fixedWidth(w) in a block */
+            val e = "Constraints(1, 2) in a string"
+        """.trimIndent()
+        assertEquals("none of these builds Constraints", emptyList<Pair<Int, String>>(), constructionsIn(allowed))
     }
 
-    /** Each raw `Constraints(` call in [source] with a non-constant argument: its line and the call. Comments are skipped. */
-    private fun rawConstraintsIn(source: String): List<Pair<Int, String>> {
-        val code = stripComments(source)
-        val found = ArrayList<Pair<Int, String>>()
-        Regex("""(?<![\w.])Constraints\s*\(""").findAll(code).forEach { match ->
-            // The arguments, up to the matching parenthesis.
-            var depth = 0
-            var end = match.range.last
-            while (end < code.length) {
-                when (code[end]) {
-                    '(' -> depth++
-                    ')' -> if (--depth == 0) break
-                }
-                end++
-            }
-            val args = code.substring(match.range.last + 1, end.coerceAtMost(code.length))
-            val constant = args.isBlank() || args.split(',').filter { it.isNotBlank() }.all {
-                it.trim().matches(Regex("""(\w+\s*=\s*)?(-?\d+|Constraints\.Infinity)"""))
-            }
-            if (!constant) {
+    /** Each construction of `Constraints` in [source]: its line and the code. Comments and string literals are skipped. */
+    private fun constructionsIn(source: String): List<Pair<Int, String>> {
+        val code = stripCommentsAndStrings(source)
+        val patterns = listOf(
+            // The constructor, plain or qualified (androidx.compose.ui.unit.Constraints(...)).
+            Regex("""(?<!\w)Constraints\s*\("""),
+            // An import of Constraints under another name, which hides the constructor.
+            Regex("""import\s+[\w.]*\bConstraints\s+as\s+\w+"""),
+            // Constraints' own factories.
+            Regex("""(?<!\w)Constraints\s*\.\s*(fixed|fixedWidth|fixedHeight|fitPrioritizingWidth|fitPrioritizingHeight)\s*\("""),
+            // copy(...) with bounds: named, or on a receiver named for constraints.
+            Regex("""\.\s*copy\s*\(\s*(minWidth|maxWidth|minHeight|maxHeight)\s*="""),
+            Regex("""(?i)constraints\w*\s*\.\s*copy\s*\("""),
+        )
+        val found = sortedMapOf<Int, String>()
+        for (pattern in patterns) {
+            pattern.findAll(code).forEach { match ->
                 val line = code.substring(0, match.range.first).count { it == '\n' } + 1
-                found += line to code.substring(match.range.first, (end + 1).coerceAtMost(code.length)).replace(Regex("\\s+"), " ")
+                val text = code.lines()[line - 1].trim()
+                // One finding per place: a copy on a constraints receiver with named bounds counts once.
+                if (found.none { it.key == line }) found[line] = text
             }
         }
-        return found
+        return found.map { it.key to it.value }
     }
 
-    /** [source] with its comments blanked out, keeping its line breaks so line numbers stay. */
-    private fun stripComments(source: String): String {
+    /** [source] with its comments and string literals blanked out, keeping its line breaks so line numbers stay. */
+    private fun stripCommentsAndStrings(source: String): String {
         val out = StringBuilder(source.length)
         var i = 0
         while (i < source.length) {
@@ -88,13 +109,23 @@ class ConstraintsSourceTest {
                     source.substring(i, close).forEach { if (it == '\n') out.append('\n') }
                     i = close
                 }
-                source[i] == '"' -> {
-                    // A string literal is kept as it is, without looking inside it for comments.
-                    var close = i + 1
-                    while (close < source.length && source[close] != '"') close += if (source[close] == '\\') 2 else 1
-                    close = (close + 1).coerceAtMost(source.length)
-                    out.append(source, i, close)
+                source.startsWith("\"\"\"", i) -> {
+                    val close = source.indexOf("\"\"\"", i + 3).let { if (it < 0) source.length else it + 3 }
+                    source.substring(i, close).forEach { if (it == '\n') out.append('\n') }
+                    out.append("\"\"")
                     i = close
+                }
+                // A character literal ('"', '\n', '\''), kept whole so its quote opens no string.
+                source[i] == '\'' && i + 2 < source.length && (source[i + 1] == '\\' || source[i + 2] == '\'') -> {
+                    val close = if (source[i + 1] == '\\') source.indexOf('\'', i + 3) else i + 2
+                    out.append("' '")
+                    i = close + 1
+                }
+                source[i] == '"' -> {
+                    var close = i + 1
+                    while (close < source.length && source[close] != '"' && source[close] != '\n') close += if (source[close] == '\\') 2 else 1
+                    out.append("\"\"")
+                    i = (close + 1).coerceAtMost(source.length)
                 }
                 else -> out.append(source[i++])
             }
