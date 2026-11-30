@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -259,8 +260,9 @@ class LongTextTest {
      */
     @Test
     fun aLongTextThatGrewIsDrawnWhollyInTheNewThemesInkAfterAThemeChange() {
-        val first = "word ".repeat(2400)
-        val grown = first + "more ".repeat(2400)
+        // About 50,000 units, the size this test had before round 1 cut it to 24,000.
+        val first = "word ".repeat(5_000)
+        val grown = first + "more ".repeat(5_000)
         val light = lightColorScheme()
         val darkScheme = darkColorScheme()
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
@@ -440,8 +442,11 @@ class LongTextTest {
                 compose.mainClock.advanceTimeByFrame()
                 val nodes = compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes()
                 assertTrue("frame $it while the long layout is held: the short text is still drawn", nodes.isNotEmpty())
-                val bounds = nodes.first().boundsInRoot
+                val bounds = nodes.first().unclippedBoundsInRoot()
                 assertTrue("at a size: $bounds", bounds.width > 0f && bounds.height > 0f)
+                // Its ink, where it is laid out (unclipped), not only its node.
+                val ink = compose.inkIn(bounds)
+                assertTrue("frame $it while the long layout is held: the short text draws its ink at $bounds: $ink", ink > 0)
             }
         } finally {
             release.countDown()
@@ -449,6 +454,10 @@ class LongTextTest {
         }
         assertTrue(compose.framesUntil { compose.onAllNodes(hasWholeText(long)).fetchSemanticsNodes().isNotEmpty() })
         assertTrue("and then not the short one", compose.onAllNodes(hasWholeText(short)).fetchSemanticsNodes().isEmpty())
+        // And the long layout draws its ink where it is laid out.
+        val longBounds = { compose.onNode(hasWholeText(long)).fetchSemanticsNode().unclippedBoundsInRoot() }
+        compose.framesUntil(frames = 200) { compose.inkIn(longBounds()) > 0 }
+        assertTrue("the long layout draws its ink at ${longBounds()}", compose.inkIn(longBounds()) > 0)
     }
 
     /** How the no-width tests move the drawing to bring the text into the capture. */
@@ -570,10 +579,9 @@ class LongTextTest {
      * The same moved by the old host, `Modifier.offset { shift }`, beside a
      * plain Compose `Text` of the same text at the same width and place under
      * the same offset, captured the same way. At 320x640 the text starts
-     * where the offset layer's bounds end, and whether Android draws it there
-     * is the platform's: this pins that a long text draws under that layer
-     * exactly when a plain `Text` does, so a library fault (the plain text
-     * drawn, ours not) or a platform change shows here. Both counts are logged.
+     * where the offset layer's bounds end; both must draw their ink there,
+     * so a library fault (the plain text drawn, ours not), a blank in both,
+     * or a platform change shows here. Both counts are logged.
      */
     @Test
     fun underAnOffsetLayerALongTextIsDrawnExactlyWhenAPlainTextIs() {
@@ -597,7 +605,9 @@ class LongTextTest {
         Log.i("OpenUICompose", "LongTextTest offset comparison: long text at ${ours.bounds} ink ${ours.ink}; plain Text at $bounds ink $plain")
         assertEquals("the plain Text is where the long text was", ours.bounds.left, bounds.left, 0.5f)
         assertEquals("the plain Text is as wide as the long text", ours.bounds.width, bounds.width, 0.5f)
-        assertEquals("under the offset layer the long text draws (${ours.ink}) exactly when a plain Text does ($plain)", plain > 50, ours.ink > 50)
+        // Both draw, not merely the same: equal blanks would hide a fault in either.
+        assertTrue("under the offset layer the plain Text draws its ink: $plain", plain > 50)
+        assertTrue("under the offset layer the long text draws its ink (plain Text $plain): ${ours.ink}", ours.ink > 50)
     }
 
     /**
@@ -692,5 +702,67 @@ class LongTextTest {
             }
             assertDrawnWhole(text, pieces)
         }
+    }
+    /**
+     * A long text narrowed from 300 px to 100 px while its worker is held
+     * back: until the worker publishes the 100 px layout, the 300 px one is
+     * the one drawn, and it draws only inside the text's new 100 px box, not
+     * across the 200 px it no longer has (where its old lines would lie over
+     * whatever its parent placed there). Read from unclipped bounds and ink;
+     * once the worker is released, the new layout draws inside the box.
+     */
+    @Test
+    fun aLongTextNarrowedWhileItsWorkerIsHeldDrawsNothingOutsideItsNewBox() {
+        val text = "ab ".repeat(2_000)
+        assertTrue(text.length > longTextFrom)
+        var widthPx by mutableStateOf(300)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                Surface {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        val width = with(androidx.compose.ui.platform.LocalDensity.current) { widthPx.toDp() }
+                        Box(Modifier.width(width)) { OpenUIText(text, MaterialTheme.typography.bodyLarge) }
+                    }
+                }
+            }
+        }
+        assertTrue("drawn at 300 px", compose.framesUntil {
+            compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().singleOrNull()?.layoutInfo?.width == 300 &&
+                layouts.lastOrNull()?.second?.first()?.layout?.width == 300
+        })
+        val wide = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        compose.framesUntil(frames = 200) { inkThere(androidx.compose.ui.geometry.Rect(wide.left + 101f, wide.top, wide.left + 300f, wide.top + 300f)) > 0 }
+        val inkWide = inkThere(androidx.compose.ui.geometry.Rect(wide.left + 101f, wide.top, wide.left + 300f, wide.top + 300f))
+        assertTrue("at 300 px its lines reach past 100 px: $inkWide", inkWide > 0)
+        val release = java.util.concurrent.CountDownLatch(1)
+        LongTextProbe.beforeLayout = { release.await(30, java.util.concurrent.TimeUnit.SECONDS) }
+        val held = ArrayList<String>()
+        try {
+            widthPx = 100
+            repeat(5) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                val node = compose.onNode(hasWholeText(text)).fetchSemanticsNode()
+                val rect = node.unclippedBoundsInRoot()
+                assertEquals("frame $frame: the box is 100 px", 100, node.layoutInfo.width)
+                assertEquals("frame $frame: the 300 px layout is still the one drawn", 300, layouts.last().second.first().layout.width)
+                val outside = inkThere(androidx.compose.ui.geometry.Rect(rect.left + 101f, rect.top, rect.left + 300f, rect.top + 300f))
+                val inside = inkThere(androidx.compose.ui.geometry.Rect(rect.left, rect.top, rect.left + 100f, rect.top + 300f))
+                held += "$frame:in=$inside,out=$outside"
+                assertEquals("frame $frame, worker held: no ink outside the 100 px box ($held)", 0, outside)
+                assertTrue("frame $frame, worker held: ink inside the box ($held)", inside > 0)
+            }
+        } finally {
+            release.countDown()
+            LongTextProbe.beforeLayout = null
+        }
+        Log.i("OpenUICompose", "LongTextTest narrowed while held: $held")
+        assertTrue("laid out at 100 px", compose.framesUntil { layouts.last().second.first().layout.width == 100 })
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val narrow = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        assertTrue("the new layout draws inside the box", inkThere(androidx.compose.ui.geometry.Rect(narrow.left, narrow.top, narrow.left + 100f, narrow.top + 300f)) > 0)
+        assertEquals("and nothing outside it", 0, inkThere(androidx.compose.ui.geometry.Rect(narrow.left + 101f, narrow.top, narrow.left + 300f, narrow.top + 300f)))
     }
 }

@@ -284,6 +284,7 @@ class LandscapeFormTest {
         f.everyFieldIsDrawn("landscape, keyboard up")
         assertTrue("the keyboard is up while every field is drawn", f.keyboardVisible())
         f.fillPickAndSubmit("landscape, keyboard up", keyboard = true)
-        f.everyFieldIsDrawn("landscape, host short of the keyboard, filled")
+        assertTrue("the keyboard is still up after the submit", f.keyboardVisible())
+        f.everyFieldIsDrawn("landscape, keyboard up, filled")
     }
 }

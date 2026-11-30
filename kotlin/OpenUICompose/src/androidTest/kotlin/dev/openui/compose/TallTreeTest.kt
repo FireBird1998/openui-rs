@@ -55,21 +55,25 @@ class TallTreeTest {
         shown.forEach(LiveProgram::dispose)
     }
 
+    private val perSp: Float = InstrumentationRegistry.getInstrumentation().targetContext.resources.let {
+        it.displayMetrics.density * it.configuration.fontScale
+    }
+
     /**
-     * The test's own line height, in pixels whatever the screen: 80 px (30 sp
-     * on the 2.625-density phone). In sp, as the theme takes it, a
-     * lower-density screen (GitHub's 160-density emulator) drew lines a third
-     * as tall, so a text tall enough needed more lines than the core's
-     * program size limit holds.
+     * The test's own line height in pixels: 30 sp, as these tests were
+     * written (78.75 px on the 2.625-density phone, 1080x2400, so the line
+     * counts there are the original ones). Only where 30 sp is under 40 px
+     * (GitHub's 160-density 320x640 emulator: 30 px) is it 80 px instead,
+     * with fewer lines for the same heights: three texts each 0.4 of the
+     * tallest layout in 30 px lines need 671,088 line breaks, 1.34 MB of
+     * program, past the core's 1 MiB program size limit; at 40 px or more
+     * they fit (1,006,632 bytes at exactly 40).
      */
-    private val linePx = 80f
+    private val linePx: Float = (30f * perSp).let { if (it >= 40f) it else 80f }
 
     /** The test's own text size and line height, so a text's height is known. */
-    private val typography: Typography = run {
-        val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        val perSp = metrics.displayMetrics.density * metrics.configuration.fontScale
-        Typography(bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = (linePx / perSp).sp))
-    }
+    private val typography: Typography =
+        Typography(bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = if (linePx == 30f * perSp) 30.sp else (linePx / perSp).sp))
 
     /** How many lines make a text about [share] of the tallest layout, in [typography]'s body line height. */
     private fun linesFor(share: Double): Int = (largestLayout * share / linePx).toInt()

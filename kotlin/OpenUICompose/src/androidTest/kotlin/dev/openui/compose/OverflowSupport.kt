@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.dp
  * wider together than the Card, which spill out of it toward the second
  * Card (the known hidden-ink case: the spill lies under the next Card's
  * opaque surface until #317 removes the default Card's surface; CSS paints
- * it above that background, CSS 2.1 Appendix E).
+ * flex items atomically in order-modified document order, CSS Flexible Box
+ * Layout Level 1 section 4.3, so a later opaque item covers it there too, and
+ * upstream shows it only because its default Card is transparent).
  */
 const val tree1 = "root = Stack([Card([Stack([TextContent(\"Alphabetical\"), TextContent(\"Bravissimo\"), TextContent(\"Charleston\")], \"row\")]), Card([TextContent(\"x\")])], \"row\")"
 val tree1Row = listOf("Alphabetical", "Bravissimo", "Charleston")
@@ -80,3 +82,10 @@ fun ComposeTestRule.drawnText(name: String): DrawnText {
 fun Rect.overlaps(other: Rect): Boolean =
     left < other.right && other.left < right && top < other.bottom && other.top < bottom &&
         width > 0f && height > 0f && other.width > 0f && other.height > 0f
+
+/**
+ * How many times a position read frame after frame changed: every change
+ * counts, so a return to an earlier position (A, B, A) is two moves, which
+ * counting distinct positions would call one.
+ */
+fun <T> movesIn(positions: List<T>): Int = positions.zipWithNext().count { (a, b) -> a != b }

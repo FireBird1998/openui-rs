@@ -30,6 +30,8 @@ internal object OwnMinProbe {
     @Volatile @JvmField var instances = 0
     /** How many elements the last cache used held. */
     @Volatile @JvmField var cacheSize = 0
+    /** How many long texts the last OwnMin used holds a minimum or a placeholder for. */
+    @Volatile @JvmField var longEntries = 0
 }
 
 /**
@@ -91,11 +93,20 @@ internal class OwnMin(
         if (longMins[text] == min) return
         longMins[text] = min
         longVersion.intValue++
+        countLong()
+    }
+
+    private fun countLong() {
+        OwnMinProbe.longEntries = IdentityHashMap<String, Unit>().apply {
+            longMins.keys.forEach { put(it, Unit) }
+            placeholders.keys.forEach { put(it, Unit) }
+        }.size
     }
 
     /** A long text's short placeholder (the text it was before it grew), whose minimum it has until its worker answers. */
     fun notePlaceholder(text: String, placeholder: String) {
         placeholders[text] = placeholder
+        countLong()
     }
 
     /**
