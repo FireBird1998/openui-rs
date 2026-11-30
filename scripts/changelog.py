@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Check CHANGELOG.md's "## Unreleased" list against one fragment per entry (#455).
 
-    scripts/changelog.py --check       # exit 1 if CHANGELOG.md is not what changes/ says
-    scripts/changelog.py --self-test   # the script's own tests, in memory
-    scripts/changelog.py --root DIR --check   # another checkout
+    python3 -B scripts/changelog.py --check       # exit 1 if CHANGELOG.md is not what changes/ says
+    python3 -B scripts/changelog.py --self-test   # the script's own tests, in memory
+    python3 -B scripts/changelog.py --root DIR --check   # another checkout
 
-The script only reads. It writes, renames and deletes nothing. A ticket's pull
+The script only reads. It writes, renames and deletes nothing, and it refuses
+to run without -B (or PYTHONDONTWRITEBYTECODE=1) so Python writes no bytecode.
+Every file it reads is checked in full on every run, the line-break scan
+first, and every problem is reported, not only the first. A ticket's pull
 request adds a fragment under `changes/` and touches neither CHANGELOG.md nor
 `changes/order.txt`, so two pull requests never conflict there. A release
 assembles the Unreleased list by hand from `changes/` in `order.txt` order and
@@ -38,11 +41,20 @@ from the next "## " heading on (the released sections), is not compared.
 CHANGELOG.md, `changes/`, `changes/order.txt` and every fragment must be a
 regular file (a folder for `changes/`), never a symbolic link.
 """
-import difflib
-import os
-import re
-import stat
 import sys
+
+# Read-only includes Python's own bytecode cache: the imports below would
+# write .pyc files without -B (or PYTHONDONTWRITEBYTECODE=1), so refuse first.
+if not sys.dont_write_bytecode:
+    sys.exit(
+        "changelog: run it as `python3 -B scripts/changelog.py --check` (or --self-test); "
+        "without -B Python may write .pyc files, and this check writes nothing"
+    )
+
+import difflib  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import stat  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHANGES = "changes"
@@ -118,13 +130,12 @@ def parse_name(name):
 
 
 def fragment_problems(path, ticket, text):
-    """What is wrong with one fragment's text, as messages naming `path`."""
+    """Everything wrong with one fragment's text, as messages naming `path`.
+
+    The line-break scan runs first, and the other checks still run after it."""
+    problems = line_break_problems(path, text)
     if text.strip() == "":
-        return [f"{path}: empty"]
-    breaks = line_break_problems(path, text)
-    if breaks:
-        return breaks
-    problems = []
+        return problems + [f"{path}: empty"]
     lines = text.split("\n")
     if not text.endswith("\n"):
         problems.append(f"{path}: does not end with a newline")
@@ -159,12 +170,14 @@ def fragment_problems(path, ticket, text):
     return problems
 
 
-def read_order(text, names):
-    """`changes/order.txt` as [(name, blank_line_before)]."""
+def order_problems(text, names):
+    """(`changes/order.txt` as [(name, blank_line_before)], its problems).
+
+    `names` are the fragment names in `changes/`, well formed or not, so the
+    file is checked in full whatever is wrong elsewhere. The line-break scan
+    runs first."""
     path = f"{CHANGES}/{ORDER}"
     problems = line_break_problems(path, text)
-    if problems:
-        raise ChangelogError(problems)
     order = []
     seen = set()
     blank = False
@@ -174,13 +187,13 @@ def read_order(text, names):
     for i, raw in enumerate(lines, 1):
         line = raw.strip()
         if line.startswith("#"):
-            if order:
+            if order or seen:
                 problems.append(f"{path}: comment on line {i} after the first fragment")
             continue
         if line == "":
-            if order and blank:
+            if (order or seen) and blank:
                 problems.append(f"{path}: two blank lines in a row at line {i}")
-            blank = bool(order)
+            blank = bool(order or seen)
             continue
         if parse_name(line) is None:
             problems.append(f"{path}: line {i}, {show(line)!r}, is not a fragment name")
@@ -188,23 +201,25 @@ def read_order(text, names):
             problems.append(f"{path}: duplicate: {line} is listed twice")
         elif line not in names:
             problems.append(f"{path}: line {i} lists {line}, which is not in {CHANGES}/")
+            seen.add(line)
         else:
             order.append((line, blank))
             seen.add(line)
         blank = False
     if blank:
         problems.append(f"{path}: ends with a blank line")
-    if problems:
-        raise ChangelogError(problems)
-    return order
+    return order, problems
 
 
-def load(files, problems=()):
-    """(fragments {name: (ticket, n, text)}, listed [(name, blank_before)], waiting [name]).
+def validate(files, reported=()):
+    """(fragments {name: (ticket, n, text)}, listed [(name, blank_before)],
+    waiting [name], problems): every file in `files` checked in full.
 
-    `files` maps each name in `changes/` to its text; `problems` are those
-    found reading the folder (a link, a folder, bad UTF-8)."""
-    problems = list(problems)
+    `files` maps each name in `changes/` that was read to its text; a file
+    that could not be read is absent here and its problem reported by the
+    reader, in `reported`. A name that is no fragment name is refused without
+    its text."""
+    problems = []
     fragments = {}
     for name in sorted(files):
         if name == ORDER:
@@ -220,12 +235,7 @@ def load(files, problems=()):
         ticket, n = parsed
         problems += fragment_problems(path, ticket, files[name])
         fragments[name] = (ticket, n, files[name])
-    if ORDER not in files and not any(p.startswith(f"{CHANGES}/{ORDER}:") for p in problems):
-        problems.append(
-            f"{CHANGES}/{ORDER}: missing; without it the assembled entries would lose "
-            f"their order. Restore it (after a release it holds its comment only)"
-        )
-    for name, (ticket, n, _) in fragments.items():
+    for name, (ticket, n, _) in sorted(fragments.items()):
         if n > 1:
             before = f"{ticket}.md" if n == 2 else f"{ticket}-{n - 1}.md"
             if before not in fragments:
@@ -239,15 +249,22 @@ def load(files, problems=()):
             )
         else:
             by_text[text] = name
-    if problems:
-        raise ChangelogError(problems)
-    listed = read_order(files[ORDER], set(fragments))
+    if ORDER in files:
+        listed, order_found = order_problems(files[ORDER], set(fragments))
+        problems += order_found
+    else:
+        listed = []
+        if not any(p.startswith((f"{CHANGES}/:", f"{CHANGES}/{ORDER}:")) for p in reported):
+            problems.append(
+                f"{CHANGES}/{ORDER}: missing; without it the assembled entries would lose "
+                f"their order. Restore it (after a release it holds its comment only)"
+            )
     names = {name for name, _ in listed}
     waiting = sorted(
         (name for name in fragments if name not in names),
         key=lambda k: (-fragments[k][0], fragments[k][1]),
     )
-    return fragments, listed, waiting
+    return fragments, listed, waiting, problems
 
 
 def body(fragments, order):
@@ -256,7 +273,8 @@ def body(fragments, order):
 
 
 def split_changelog(text):
-    """(through the Unreleased heading line, the released sections or "").
+    """(through the Unreleased heading line, the released sections or ""), or
+    None when there is no Unreleased heading line.
 
     Lines end at "\\n" only, so no other line break can make a heading."""
     lines = lines_of(text)
@@ -269,7 +287,15 @@ def split_changelog(text):
                 if lines[j].startswith("## "):
                     return head, "".join(lines[j:])
             return head, ""
-    raise ChangelogError([f"{LOG}: no {UNRELEASED!r} heading line"])
+    return None
+
+
+def log_problems(text):
+    """Everything wrong with CHANGELOG.md on its own; the line-break scan first."""
+    problems = line_break_problems(LOG, text)
+    if split_changelog(text) is None:
+        problems.append(f"{LOG}: no {UNRELEASED!r} heading line")
+    return problems
 
 
 def assemble(changelog, unreleased):
@@ -282,19 +308,20 @@ def assemble(changelog, unreleased):
 def check(log_text, files, problems=()):
     """--check on texts already read: (exit status, stdout lines, stderr lines).
 
-    `log_text` is CHANGELOG.md's text, or None when it could not be read (its
-    problem then in `problems`)."""
+    `log_text` is CHANGELOG.md's text, or None when it could not be read;
+    `problems` are the reader's (a file missing, a link, bad UTF-8). Every
+    file read is checked in full and every problem reported, in this order:
+    the reader's, CHANGELOG.md, the fragments by name, then order.txt. Only
+    when there is none is the Unreleased list compared."""
     problems = list(problems)
     if log_text is not None:
-        problems += line_break_problems(LOG, log_text)
-    try:
-        fragments, listed, waiting = load(files, problems)
-        if log_text is None:
-            raise ChangelogError(problems)
-        current = log_text
-        wanted = assemble(current, body(fragments, listed))
-    except ChangelogError as e:
-        return 1, [], [f"changelog: {p}" for p in e.problems]
+        problems += log_problems(log_text)
+    fragments, listed, waiting, found = validate(files, problems)
+    problems += found
+    if problems:
+        return 1, [], [f"changelog: {p}" for p in problems]
+    current = log_text
+    wanted = assemble(current, body(fragments, listed))
     if wanted == current:
         note = f": {', '.join(waiting)}" if waiting else ""
         return 0, [
@@ -377,7 +404,7 @@ def read_checkout(root):
     files = {}
     for name in names:
         if name != ORDER and parse_name(name) is None:
-            files[name] = ""  # load() refuses the name; its content is never read
+            files[name] = ""  # validate() refuses the name; its content is never read
             continue
         try:
             files[name] = read_regular(root, f"{CHANGES}/{name}")
@@ -444,6 +471,7 @@ def self_test():
         text = "\n".join(out + err)
         expect(status == 1, f"wanted exit 1, got {status}:\n{text}")
         expect(not out, f"a failure printed to stdout:\n{text}")
+        expect(max(len(line) for line in err) < 300, f"a message line over 300 characters:\n{text}")
         for needle in needles:
             expect(needle in text, f"wanted {needle!r} among the problems, got:\n{text}")
         return text
@@ -453,7 +481,7 @@ def self_test():
         # The listed order and its blank lines are kept, though they follow no
         # ticket order.
         fs = files({"12.md": c, "12-2.md": c2}, order="12-2.md\n40.md\n\n7.md\n12.md\n")
-        passes(head + "\n" + c2 + a + "\n" + b + c + "\n" + released, fs)
+        passes(head + "\n" + c2 + a + "\n" + b + c + "\n" + released, fs, "0 fragment(s) waiting")
         # No released section, and an empty list with no fragments.
         passes(head + "\n" + a + "\n" + b, files())
         passes(head, files(order=header, base=False), "0 fragment(s) waiting")
@@ -504,10 +532,10 @@ def self_test():
                 fails(listed_log, files({name: text}), f"{CHANGES}/{show(name)}", needle)
         fails(listed_log, files({"12.md": c, "12-3.md": c2}), f"{CHANGES}/12-3.md: no 12-2.md before it")
         fails(listed_log, files({"12-2.md": c2}), f"{CHANGES}/12-2.md: no 12.md before it")
-        fails(listed_log, files(order=listed_order + "12.md\n"), "lists 12.md, which is not in")
-        fails(listed_log, files(order=listed_order + "forty.md\n"), "is not a fragment name")
-        fails(listed_log, files(order=listed_order + "1" * 5000 + ".md\n"), "is not a fragment name")
-        fails(listed_log, files(order=header + "\n40.md\n\n\n7.md\n"), "two blank lines")
+        fails(listed_log, files(order=listed_order + "12.md\n"), f"{CHANGES}/{ORDER}: line 6 lists 12.md, which is not in")
+        fails(listed_log, files(order=listed_order + "forty.md\n"), f"{CHANGES}/{ORDER}: line 6", "is not a fragment name")
+        fails(listed_log, files(order=listed_order + "1" * 5000 + ".md\n"), f"{CHANGES}/{ORDER}: line 6", "is not a fragment name")
+        fails(listed_log, files(order=header + "\n40.md\n\n\n7.md\n"), f"{CHANGES}/{ORDER}: two blank lines")
         fails(listed_log, files(order=listed_order + "\n"), "order.txt: ends with a blank line")
         fails(listed_log, files(order=None), f"{CHANGES}/{ORDER}: missing")
         # Problems found reading the folder are reported with the rest, by name.
@@ -518,7 +546,7 @@ def self_test():
     def duplicate_refused():
         passes(listed_log, files({"41.md": a.replace("#40", "#41") + "  Named #40.\n"}))
         fails(listed_log, files({"40-2.md": a}), f"{CHANGES}/40-2.md: duplicate", f"{CHANGES}/40.md")
-        fails(listed_log, files(order=listed_order + "40.md\n"), "duplicate", "40.md is listed twice")
+        fails(listed_log, files(order=listed_order + "40.md\n"), f"{CHANGES}/{ORDER}: duplicate: 40.md is listed twice")
 
     def line_breaks_refused():
         # LINE_BREAKS is every character str.splitlines() breaks at but "\n".
@@ -549,6 +577,57 @@ def self_test():
         fails(listed_log.replace("Some words.", "Some\u2028## words."), files(),
               f"{LOG}: line 3 holds U+2028 LINE SEPARATOR")
 
+    def whitespace_only_breaks_named():
+        # A fragment of whitespace and a line break: the scan runs before the
+        # empty check, so the character is named with its line, and "empty" too.
+        variants = [("CR alone", "\r", "\r"), ("CRLF", "\r\n", "\r")]
+        variants += [(LINE_BREAKS[ch], f"  {ch} \n", ch) for ch in LINE_BREAKS if ch != "\r"]
+        expect(len(variants) == 10, f"{len(variants)} variants")
+        for label, text, ch in variants:
+            fails(listed_log, files({"456.md": text}),
+                  f"{CHANGES}/456.md: line 1 holds U+{ord(ch):04X} {LINE_BREAKS[ch]}",
+                  f"{CHANGES}/456.md: empty")
+
+    def every_file_checked():
+        # One problem in each of the three kinds of file: all three named in one run.
+        text = fails(listed_log.replace("Some words.", "Some\u2028words."),
+                     files({"456.md": "- Entry (#456).\u2029  More.\n"},
+                           order=listed_order.replace("7.md", "7.md\x85")),
+                     f"{LOG}: line 3 holds U+2028 LINE SEPARATOR",
+                     f"{CHANGES}/456.md: line 1 holds U+2029 PARAGRAPH SEPARATOR",
+                     f"{CHANGES}/{ORDER}: line 5 holds U+0085 NEXT LINE (NEL)")
+        expect(text.count("holds U+") == 3, f"wanted exactly three line-break problems:\n{text}")
+        # The same character, U+0085, in all three.
+        fails(listed_log.replace("Some words.", "Some\x85words."),
+              files({"456.md": "- Entry (#456).\x85  More.\n"},
+                    order=listed_order.replace("7.md", "7.md\x85")),
+              f"{LOG}: line 3 holds U+0085 NEXT LINE (NEL)",
+              f"{CHANGES}/456.md: line 1 holds U+0085 NEXT LINE (NEL)",
+              f"{CHANGES}/{ORDER}: line 5 holds U+0085 NEXT LINE (NEL)")
+        # Problems of other kinds do not hide each other either: no heading in
+        # CHANGELOG.md, a malformed fragment, a wrong name, a gap, a duplicate
+        # and a bad order.txt line, all in one run, with the reader's problems.
+        fails("# Changelog\n",
+              files({"456.md": "", "abc.md": c, "12-2.md": c2, "40-2.md": a},
+                    order=listed_order + "forty.md\n"),
+              f"{LOG}: no '## Unreleased' heading line",
+              f"{CHANGES}/456.md: empty",
+              f"{CHANGES}/abc.md: wrong name",
+              f"{CHANGES}/12-2.md: no 12.md before it",
+              f"{CHANGES}/40-2.md: duplicate",
+              f"{CHANGES}/{ORDER}: line 6, 'forty.md', is not a fragment name",
+              f"{CHANGES}/41.md: not a regular file",
+              problems=[f"{CHANGES}/41.md: not a regular file"])
+        # A line break in a file does not stop that file's other checks.
+        fails(listed_log, files(order=listed_order.replace("7.md", "7.md\x85") + "9.md\n"),
+              f"{CHANGES}/{ORDER}: line 5 holds U+0085", f"{CHANGES}/{ORDER}: line 6 lists 9.md")
+        fails(listed_log.replace("## Unreleased", "## Unreleased\u2028"), files(),
+              f"{LOG}: line 5 holds U+2028", f"{LOG}: no '## Unreleased' heading line")
+        # An order.txt that lists a malformed fragment still has its other lines checked.
+        fails(listed_log, files({"456.md": ""}, order=listed_order + "456.md\n\n\n9.md\n"),
+              f"{CHANGES}/456.md: empty", f"{CHANGES}/{ORDER}: two blank lines",
+              f"{CHANGES}/{ORDER}: line 9 lists 9.md")
+
     def no_mis_split():
         # The splitter breaks at "\n" only: no other character starts a heading.
         for ch in LINE_BREAKS:
@@ -570,6 +649,8 @@ def self_test():
         ("malformed fragment or order.txt refused by name", malformed_refused),
         ("duplicate refused", duplicate_refused),
         ("CR, U+2028 and other line breaks refused by name", line_breaks_refused),
+        ("whitespace-only fragment's line break named", whitespace_only_breaks_named),
+        ("every file checked, every problem reported", every_file_checked),
         ("split at \\n only", no_mis_split),
     ]
     for name, fn in cases:
