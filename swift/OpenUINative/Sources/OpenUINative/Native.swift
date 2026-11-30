@@ -614,12 +614,12 @@ struct TableView: View {
             let data = col.props.first { $0.name == "data" }?.value
             let cells: [PropValue]
             let isList: Bool
+            // react-ui: `asArray(c.props?.data ?? [])`, so a column without
+            // data is empty, and `c.props?.label ?? ""`.
             switch data {
             case let .list(items)?:
                 cells = items
                 isList = true
-            case nil where rows == nil && !props.element.partial && !col.partial:
-                throw PropReader.Unusable()
             case nil, .scalar(.null)?:
                 cells = []
                 isList = false
@@ -628,7 +628,7 @@ struct TableView: View {
                 isList = false
             }
             let colPath = ElementPath.child(of: columnsPath, String(index))
-            return Column(label: try reader.text("label").plain, type: reader.keyword("type", "string"),
+            return Column(label: try reader.optionalText("label")?.plain ?? "", type: reader.keyword("type", "string"),
                           data: cells, dataPath: ElementPath.child(of: colPath, "data"), isList: isList)
         }
         rowCount = columns.lazy.map(\.data.count).max() ?? 0
@@ -637,6 +637,16 @@ struct TableView: View {
     }
 
     var body: some View {
+        // react-ui returns null when no column is left once nulls are dropped.
+        // A bench table, with rows, keeps its header and divider.
+        if columns.isEmpty, rows == nil {
+            EmptyView()
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
             GridRow {
                 ForEach(columns.enumerated(), id: \.offset) { _, column in
@@ -712,6 +722,13 @@ struct TableView: View {
             Text(JSONValue.format(n)).monospacedDigit()
         case let .scalar(.string(s))?:
             Text(s)
+        case let .scalar(.bool(b))?:
+            // react-ui: `String(cell)`.
+            Text(b ? "true" : "false")
+        case let .list(items)?:
+            // react-ui passes an object cell to `renderNode`, which draws a
+            // list's items in turn.
+            HStack(spacing: 6) { Items(items: items, path: path(), stretch: false) }
         case let value?:
             Text(value.summary).foregroundStyle(.secondary)
         }
@@ -1072,38 +1089,51 @@ struct AxisTitles: ViewModifier {
 struct PieChartView: View {
     let slices: [ChartPoint]
     let donut: Bool
+    /// react-ui's chart returns null when it has no slices; the bench chart
+    /// draws an empty plot.
+    let drawsNothing: Bool
 
     init(_ props: PropReader) throws {
-        // Upstream looks for legacy Slice elements in labels when there are
-        // no parallel values.
-        let labelSlices: [Element]
-        if case let .list(labels)? = props.value("labels"),
-           try props.optionalList("values")?.isEmpty ?? true {
-            labelSlices = labels.compactMap { item in
-                guard case let .element(slice) = item, slice.typeName == "Slice" else { return nil }
-                return slice
+        // react-ui's props are labels and values; bench's is slices. A
+        // complete react-ui pie whose labels and values both evaluated to
+        // nothing has none of them, and upstream draws nothing for it.
+        let reactUI = props.value("labels") != nil || props.value("values") != nil
+            || (props.value("slices") == nil && !props.element.partial)
+        if reactUI {
+            let labels = try Self.asArray(props.value("labels"))
+            let values = try Self.asArray(props.value("values"))
+            var budget = Budget()
+            // Each point is appended on one line to `points`, the form the
+            // rendering differential (tools/viewer/Checks) instruments.
+            var points: [ChartPoint] = []
+            if !labels.isEmpty, !values.isEmpty {
+                // react-ui maps over labels. A missing or nonnumeric value is zero.
+                points.reserveCapacity(labels.count)
+                for (i, label) in labels.enumerated() {
+                    let value: Double
+                    if case let .scalar(.number(n))? = values.dropFirst(i).first, n.isFinite { value = n }
+                    else { value = 0 }
+                    points.append(ChartPoint(id: i, series: try Self.string(label, &budget), label: "", value: value))
+                }
+            } else {
+                // react-ui's `buildSliceData(props.labels)`: the labels'
+                // elements, of any type, by their category and value props.
+                for case let .element(slice) in labels {
+                    let category = slice.props.first { $0.name == "category" }?.value
+                    let value = slice.props.first { $0.name == "value" }?.value
+                    var series = "undefined"
+                    if let category { series = try Self.string(category, &budget) }
+                    let size = try Self.number(value, &budget)
+                    points.append(ChartPoint(id: points.count, series: series, label: "", value: size))
+                }
             }
-        } else {
-            labelSlices = []
-        }
-        if !labelSlices.isEmpty {
-            slices = try labelSlices.enumerated().map { i, slice in
-                try Self.slicePoint(slice, id: i)
-            }
-        } else if props.value("labels") != nil || props.value("values") != nil {
-            let labels = try props.strings("labels")
-            let values = try props.list("values")
-            // react-ui maps over labels. A missing or nonnumeric value is zero.
-            slices = values.isEmpty ? [] : labels.enumerated().map { i, label in
-                let value: Double
-                if case let .scalar(.number(n))? = values.dropFirst(i).first { value = n }
-                else { value = 0 }
-                return ChartPoint(id: i, series: label, label: "", value: value)
-            }
+            slices = points
+            drawsNothing = slices.isEmpty
         } else {
             slices = try props.elements("slices", of: "Slice").enumerated().map { i, entry in
                 try Self.slicePoint(entry.element, id: i)
             }
+            drawsNothing = false
         }
         donut = props.keyword("variant", "pie") == "donut"
     }
@@ -1114,11 +1144,116 @@ struct PieChartView: View {
     }
 
     var body: some View {
-        Chart(slices) { slice in
-            SectorMark(angle: .value("Value", slice.value), innerRadius: .ratio(donut ? 0.6 : 0), angularInset: 1)
-                .foregroundStyle(by: .value("Category", slice.series))
+        if drawsNothing {
+            EmptyView()
+        } else {
+            Chart(slices) { slice in
+                SectorMark(angle: .value("Value", slice.value), innerRadius: .ratio(donut ? 0.6 : 0), angularInset: 1)
+                    .foregroundStyle(by: .value("Category", slice.series))
+            }
+            .frame(minHeight: 180)
         }
-        .frame(minHeight: 180)
+    }
+
+    /// react-ui's `asArray`: a list as it is, nothing as empty, anything else
+    /// as a list of one. A value that wasn't evaluated can't be drawn.
+    private static func asArray(_ value: PropValue?) throws(PropReader.Unusable) -> [PropValue] {
+        switch value {
+        case nil: return []
+        case let .list(items)?: return items
+        case .expression?: throw PropReader.Unusable()
+        case let value?: return [value]
+        }
+    }
+
+    /// What one chart may spend naming and sizing its slices. A host can
+    /// hand the drawing API a label that holds one list many times over, at
+    /// many levels, so its JavaScript string grows exponentially with its
+    /// size in memory. Past either limit the chart can't be drawn.
+    struct Budget {
+        static let maximumSteps = 100_000
+        static let maximumBytes = 1 << 20
+        var steps = maximumSteps
+        var bytes = maximumBytes
+
+        mutating func spend(_ cost: Int) throws(PropReader.Unusable) {
+            guard cost <= steps else { throw PropReader.Unusable() }
+            steps -= cost
+        }
+
+        mutating func append(_ piece: String, to out: inout String) throws(PropReader.Unusable) {
+            let count = piece.utf8.count
+            guard count <= bytes else { throw PropReader.Unusable() }
+            bytes -= count
+            out += piece
+        }
+    }
+
+    private enum StringStep {
+        case comma
+        case value(PropValue, nested: Bool)
+        case json(JSONValue, nested: Bool)
+    }
+
+    /// JavaScript's `String(x)`, which the chart names each slice with.
+    /// Lists, and arrays in scalars, join on commas with null items empty;
+    /// objects (elements and records included) are "[object Object]". Walks
+    /// an explicit stack and charges every step and byte to `budget`.
+    static func string(_ value: PropValue, _ budget: inout Budget) throws(PropReader.Unusable) -> String {
+        var out = ""
+        var work: [StringStep] = [.value(value, nested: false)]
+        while let step = work.popLast() {
+            try budget.spend(1)
+            switch step {
+            case .comma:
+                try budget.append(",", to: &out)
+            case let .value(.list(items), _):
+                // Charged before pushing, so a long list shared many times
+                // over can't grow the stack past what the budget allows.
+                try budget.spend(2 * items.count)
+                for (i, item) in items.enumerated().reversed() {
+                    work.append(.value(item, nested: true))
+                    if i > 0 { work.append(.comma) }
+                }
+            case let .value(.scalar(json), nested):
+                work.append(.json(json, nested: nested))
+            case .value(.expression, _):
+                throw PropReader.Unusable()
+            case .value:
+                try budget.append("[object Object]", to: &out)
+            case let .json(.array(items), _):
+                try budget.spend(2 * items.count)
+                for (i, item) in items.enumerated().reversed() {
+                    work.append(.json(item, nested: true))
+                    if i > 0 { work.append(.comma) }
+                }
+            case .json(.null, true):
+                break
+            case let .json(json, _):
+                // Not an array, so `JS.string` doesn't recurse.
+                try budget.append(JS.string(json), to: &out)
+            }
+        }
+        return out
+    }
+
+    /// The chart's `Number(value) || 0`. An infinite value counts as zero
+    /// here, where a browser's pie draws nothing. `Number` of an array is
+    /// `Number` of its `String` when it has one item, and that string is
+    /// charged to `budget`.
+    static func number(_ value: PropValue?, _ budget: inout Budget) throws(PropReader.Unusable) -> Double {
+        let n: Double
+        switch value {
+        case nil: n = .nan
+        case let .scalar(.array(items))?:
+            n = items.isEmpty ? 0 : items.count == 1 ? JS.number(try string(.scalar(.array(items)), &budget)) ?? .nan : .nan
+        case let .scalar(json)?: n = JS.number(json)
+        case let .list(items)?:
+            n = items.isEmpty ? 0 : items.count == 1 ? JS.number(try string(.list(items), &budget)) ?? .nan : .nan
+        case .expression?: throw PropReader.Unusable()
+        default: n = .nan
+        }
+        return n.isFinite ? n : 0
     }
 }
 

@@ -265,6 +265,285 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         let actual = try await pixels("root = " + columns, "react-ui")
         #expect(actual == expected)
     }
+
+    // MARK: #221, react-ui's own rules for invalid or unusual input
+
+    /// A react-ui program evaluated and drawn below a marker, so a root that
+    /// draws nothing still renders. Fails the test if any element is a
+    /// placeholder. Evaluation drops a prop whose value is undefined, as
+    /// `x.missing` is: that is how a required prop goes missing in a complete
+    /// program, since the parser drops a component written without one.
+    private func drawn(_ source: String, sourceLocation: SourceLocation = #_sourceLocation) async throws -> (Data, Element) {
+        let live = try await LiveProgram(library: importedLibrary("react-ui"))
+        try await live.show(response: source, streaming: false)
+        let root = try #require(live.root, sourceLocation: sourceLocation)
+        let asked = Asked()
+        let view = VStack(spacing: 0) {
+            Color.red.frame(width: 8, height: 8)
+            ElementView(live: live)
+        }
+        .environment(\.elementDrawing, ElementDrawing(fallback: { element, _ in
+            asked.fallbacks.append(element.typeName)
+            return AnyView(EmptyView())
+        }))
+        let data = try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data, sourceLocation: sourceLocation) as Data
+        #expect(asked.fallbacks.isEmpty, "Placeholder in \(source)", sourceLocation: sourceLocation)
+        return (data, root)
+    }
+
+    private func nothing() throws -> Data {
+        try #require(ImageRenderer(content: Color.red.frame(width: 8, height: 8)).cgImage?.dataProvider?.data) as Data
+    }
+
+    private func column(_ root: Element, _ index: Int) -> Element? {
+        guard case let .list(columns)? = root.props.first(where: { $0.name == "columns" })?.value,
+              case let .element(column)? = columns.dropFirst(index).first else { return nil }
+        return column
+    }
+
+    /// Upstream: `data: asArray(c.props?.data ?? [])`.
+    @Test func tableColumnWithoutDataDrawsAnEmptyColumn() async throws {
+        let (expected, _) = try await drawn(#"root = Table([Col("Fruit", ["Peach", "Plum"]), Col("Note", [])])"#)
+        let (actual, root) = try await drawn("x = {a: 1}\n" + #"root = Table([Col("Fruit", ["Peach", "Plum"]), Col("Note", x.missing)])"#)
+        let note = try #require(column(root, 1))
+        #expect(!note.props.contains { $0.name == "data" })
+        #expect(actual == expected)
+        // Neither image is blank: the cells and the Note header draw.
+        #expect(expected != (try nothing()))
+        #expect(expected != (try await drawn(#"root = Table([Col("Fruit", ["", ""]), Col("Note", [])])"#).0))
+        #expect(actual != (try await drawn(#"root = Table([Col("Fruit", ["Peach", "Plum"])])"#).0))
+    }
+
+    /// Upstream: `label: c.props?.label ?? ""`.
+    @Test func tableColumnWithoutLabelDrawsAnEmptyHeader() async throws {
+        let (expected, _) = try await drawn(#"root = Table([Col("", ["Peach"]), Col("", ["Plum"])])"#)
+        let (actual, root) = try await drawn("x = {n: null}\n" + #"root = Table([Col(x.missing, ["Peach"]), Col(x.n, ["Plum"])])"#)
+        let first = try #require(column(root, 0))
+        #expect(!first.props.contains { $0.name == "label" })
+        #expect(actual == expected)
+        // The cells draw, and the headers are empty rather than missing text.
+        #expect(actual != (try await drawn(#"root = Table([Col("", [""]), Col("", [""])])"#).0))
+        #expect(actual != (try await drawn(#"root = Table([Col("A", ["Peach"]), Col("B", ["Plum"])])"#).0))
+    }
+
+    /// Upstream: `if (!colDefs.length) return null`, after dropping null columns.
+    @Test(arguments: [#"root = Table([])"#, #"root = Table([null, null])"#])
+    func tableWithNoColumnsDrawsNothing(_ source: String) async throws {
+        #expect(try await drawn(source).0 == nothing())
+    }
+
+    /// Upstream: with no values or no labels there are no slices, and
+    /// `PieChart` returns null.
+    @Test(arguments: [
+        "x = {a: [\"P\"]}\nroot = PieChart(x.a, x.missing)",
+        "x = {a: [1]}\nroot = PieChart(x.missing, x.a)",
+        #"root = PieChart(["P"], [])"#,
+        "x = {a: 1}\nroot = PieChart(x.missing, x.missing)",
+        "x = {n: null}\nroot = PieChart(x.n, x.n)",
+    ])
+    func pieWithoutSlicesDrawsNothing(_ source: String) async throws {
+        #expect(try await drawn(source).0 == nothing())
+    }
+
+    /// Upstream: an object cell goes through `renderNode`, which draws a
+    /// list's elements; each sits at its own path under the cell.
+    @Test func tableListCellDrawsItsElementsAtTheirPaths() async throws {
+        let source = #"root = Table([Col("Tags", [[Tag("A"), Tag("B")], Tag("C")]), Col("Note", ["x", [Tag("D")]])])"#
+        let step = try await Core().parseOneShot(source, library: importedLibrary("react-ui"))
+        let root = try #require(step.result.root)
+        var paths = Set<String>()
+        let asked = Asked()
+        let drawing = ElementDrawing(chrome: { view, element, path in
+            if element.typeName == "Tag" { paths.insert(path) }
+            return view
+        }, fallback: { element, _ in
+            asked.fallbacks.append(element.typeName)
+            return AnyView(EmptyView())
+        })
+        _ = ImageRenderer(content: ElementView(element: root).environment(\.elementDrawing, drawing)).cgImage
+        #expect(asked.fallbacks.isEmpty)
+        #expect(paths == ["/columns/0/data/0/0", "/columns/0/data/0/1", "/columns/0/data/1", "/columns/1/data/1/0"])
+    }
+
+    /// Upstream: a scalar cell is `String(cell ?? "")`.
+    @Test func tableBooleanCellDrawsPlainText() async throws {
+        let (expected, _) = try await drawn(#"root = Table([Col("Ok", ["true", "false"])])"#)
+        #expect(try await drawn(#"root = Table([Col("Ok", [true, false])])"#).0 == expected)
+        // The cells draw their text, in order.
+        #expect(expected != (try await drawn(#"root = Table([Col("Ok", ["", ""])])"#).0))
+        #expect(expected != (try await drawn(#"root = Table([Col("Ok", ["false", "true"])])"#).0))
+    }
+
+    /// Kept on purpose (see CONFORMANCE.md): in a parse result, a column's
+    /// unevaluated data is one grey cell with its source, as in bench tables,
+    /// not a placeholder.
+    @Test func tableUnevaluatedDataDrawsOneSourceCell() async throws {
+        let step = try await Core().parseOneShot("x = {a: [1, 2]}\n" + #"root = Table([Col("A", x.a)])"#,
+                                                 library: importedLibrary("react-ui"))
+        let root = try #require(step.result.root)
+        let table = try TableView(PropReader(element: root), path: "/")
+        let cells = try #require(table.columns.first?.data)
+        #expect(cells.count == 1)
+        guard case .expression? = cells.first else {
+            Issue.record("Expected the data's source, got \(cells)")
+            return
+        }
+        let summary = try #require(cells.first?.summary)
+        #expect(summary.hasPrefix("ƒ "))
+        let asked = Asked()
+        func image(_ element: Element) throws -> Data {
+            let view = ElementView(element: element).environment(\.elementDrawing, ElementDrawing(fallback: { element, _ in
+                asked.fallbacks.append(element.typeName)
+                return AnyView(EmptyView())
+            }))
+            return try #require(ImageRenderer(content: view).cgImage?.dataProvider?.data) as Data
+        }
+        func handTable(_ data: PropValue) -> Element {
+            let col = Element(typeName: "Col", props: [Prop(name: "label", value: .scalar(.string("A"))), Prop(name: "data", value: data)],
+                              partial: false, hasDynamicProps: false)
+            return Element(typeName: "Table", props: [Prop(name: "columns", value: .list([.element(col)]))],
+                           partial: false, hasDynamicProps: false)
+        }
+        let drawn = try image(root)
+        #expect(asked.fallbacks.isEmpty)
+        // The cell draws: the table isn't the same as one whose one cell is
+        // empty text, which has the same rows.
+        #expect(drawn != (try image(handTable(.list([.scalar(.string(""))])))))
+        // And it draws in grey: the same text in the primary colour differs.
+        #expect(drawn != (try image(handTable(.list([.scalar(.string(summary))])))))
+    }
+
+    // The parser drops a literal label that isn't a string, and a Slice in a
+    // `labels` literal, as lang-core's validateArrayValue does, so these
+    // labels arrive through evaluated values, which it doesn't check.
+
+    /// Upstream: with no values, `buildSliceData(props.labels)` reads the
+    /// label list's elements.
+    @Test(arguments: [
+        #"d = {s: [Slice("Peach", 7), null, "skipped", Slice("Plum", 3)]}"# + "\nroot = PieChart(d.s, d.missing)",
+        #"d = {s: [Slice("Peach", 7), Slice("Plum", 3)]}"# + "\nroot = PieChart(d.s, [])",
+    ])
+    func pieDrawsSliceElementsGivenAsLabels(_ source: String) async throws {
+        let (actual, root) = try await drawn(source)
+        let chart = try PieChartView(PropReader(element: root))
+        #expect(chart.slices.map(\.series) == ["Peach", "Plum"])
+        #expect(chart.slices.map(\.value) == [7, 3])
+        // The chart draws, as the same slices given as labels and values do.
+        let (expected, _) = try await drawn(#"root = PieChart(["Peach", "Plum"], [7, 3])"#)
+        #expect(expected != (try nothing()))
+        #expect(actual == expected)
+    }
+
+    nonisolated struct PieCase: Sendable, CustomTestStringConvertible {
+        let source: String
+        let series: [String]
+        let values: [Double]
+        var testDescription: String { source }
+    }
+
+    nonisolated static let pieCases: [PieCase] = [
+        PieCase(source: #"d = {l: [true, null, 2.5, ["a", null, 1], {k: 1}, Tag("T")], v: [1, 2, 3, 4, "5", 6]}"#
+                    + "\nroot = PieChart(d.l, d.v)",
+                series: ["true", "null", "2.5", "a,,1", "[object Object]", "[object Object]"], values: [1, 2, 3, 4, 0, 6]),
+        PieCase(source: "x = {l: \"Only\", v: 4}\nroot = PieChart(x.l, x.v)", series: ["Only"], values: [4]),
+        PieCase(source: #"x = {n: null, t: true, one: 1, two: "2", lx: ["x"], l7: [" 7 "], bad: "x", inf: "Infinity"}"#
+                    + "\nd = {s: [Slice(x.n, x.t), Slice(x.one, x.two), Slice(x.missing, x.missing), "
+                    + #"Slice(x.lx, x.l7), Slice("bad", x.bad), Slice("big", x.inf)]}"#
+                    + "\nroot = PieChart(d.s, [])",
+                series: ["null", "1", "undefined", "x", "bad", "big"], values: [1, 2, 0, 7, 0, 0]),
+        PieCase(source: "x = {s: Slice(\"One\", 1)}\nroot = PieChart(x.s, [])", series: ["One"], values: [1]),
+    ]
+
+    /// Upstream's chart names each slice `String(category)` and sizes it
+    /// `Number(value) || 0`.
+    @Test(arguments: pieCases)
+    func pieNamesAndSizesSlicesAsJavaScriptDoes(_ pie: PieCase) async throws {
+        let (source, series, values) = (pie.source, pie.series, pie.values)
+        let (actual, root) = try await drawn(source)
+        let chart = try PieChartView(PropReader(element: root))
+        #expect(chart.slices.map(\.series) == series)
+        #expect(chart.slices.map(\.value) == values)
+        // The chart draws, as the same names and sizes written as literals do.
+        let literal = "root = PieChart([" + series.map { "\"\($0)\"" }.joined(separator: ", ") + "], ["
+            + values.map { "\($0)" }.joined(separator: ", ") + "])"
+        let (expected, _) = try await drawn(literal)
+        #expect(expected != (try nothing()))
+        #expect(actual == expected)
+    }
+
+    // MARK: #221 review: the pie's conversions are bounded
+
+    nonisolated static func doubled(_ leaf: PropValue, _ levels: Int) -> PropValue {
+        var value = leaf
+        for _ in 0..<levels { value = .list([value, value]) }
+        return value
+    }
+
+    nonisolated static func doubled(_ leaf: JSONValue, _ levels: Int) -> JSONValue {
+        var value = leaf
+        for _ in 0..<levels { value = .array([value, value]) }
+        return value
+    }
+
+    nonisolated static func pie(labels: [PropValue], values: [PropValue]) -> Element {
+        Element(typeName: "PieChart", props: [Prop(name: "labels", value: .list(labels)), Prop(name: "values", value: .list(values))],
+                partial: false, hasDynamicProps: false)
+    }
+
+    nonisolated static func slice(_ category: PropValue, _ value: PropValue) -> PropValue {
+        .element(Element(typeName: "Slice", props: [Prop(name: "category", value: category), Prop(name: "value", value: value)],
+                         partial: false, hasDynamicProps: false))
+    }
+
+    nonisolated struct BoundCase: Sendable, CustomTestStringConvertible {
+        let name: String
+        let element: Element
+        var testDescription: String { name }
+    }
+
+    /// Each label is small in memory, as a host can build it and hand it to
+    /// the drawing API, but its JavaScript string is millions of bytes, or
+    /// takes millions of steps.
+    nonisolated static let unboundedPies: [BoundCase] = [
+        BoundCase(name: "a list shared 20 levels deep",
+                  element: pie(labels: [doubled(PropValue.scalar(.string("a")), 20)], values: [.scalar(.number(1))])),
+        BoundCase(name: "a JSON array shared 20 levels deep",
+                  element: pie(labels: [.scalar(doubled(JSONValue.string("a"), 20))], values: [.scalar(.number(1))])),
+        // Only commas, half a MiB of them: within the size limit, past the work limit.
+        BoundCase(name: "an empty string shared 19 levels deep",
+                  element: pie(labels: [doubled(PropValue.scalar(.string("")), 19)], values: [.scalar(.number(1))])),
+        BoundCase(name: "a 64 KiB string shared 32 times",
+                  element: pie(labels: [doubled(PropValue.scalar(.string(String(repeating: "x", count: 1 << 16))), 5)],
+                               values: [.scalar(.number(1))])),
+        BoundCase(name: "a Slice category shared 20 levels deep",
+                  element: pie(labels: [slice(doubled(PropValue.scalar(.string("a")), 20), .scalar(.number(1)))], values: [])),
+        BoundCase(name: "a Slice value whose one item is shared 20 levels deep",
+                  element: pie(labels: [slice(.scalar(.string("A")), .scalar(.array([doubled(JSONValue.string("1"), 20)])))],
+                               values: [])),
+    ]
+
+    /// Past the chart's work or size limit, the pie is a placeholder, not a
+    /// hang or a label of millions of bytes.
+    @Test(arguments: unboundedPies)
+    func pieLabelsPastTheLimitAreUnusable(_ pie: BoundCase) throws {
+        #expect(throws: PropReader.Unusable.self) { try PieChartView(PropReader(element: pie.element)) }
+        let asked = Asked()
+        _ = ImageRenderer(content: ElementView(element: pie.element).environment(\.elementDrawing, ElementDrawing(fallback: { element, _ in
+            asked.fallbacks.append(element.typeName)
+            return AnyView(EmptyView())
+        }))).cgImage
+        #expect(asked.fallbacks == ["PieChart"])
+    }
+
+    /// The limits leave room for a large but ordinary label.
+    @Test func pieLabelsWithinTheLimitAreNamed() throws {
+        let label = Self.doubled(PropValue.scalar(.string("a")), 10)
+        let chart = try PieChartView(PropReader(element: Self.pie(labels: [label, .scalar(.string(String(repeating: "y", count: 500_000)))],
+                                                                values: [.scalar(.number(1)), .scalar(.number(2))])))
+        #expect(chart.slices.map(\.series) == [Array(repeating: "a", count: 1 << 10).joined(separator: ","), String(repeating: "y", count: 500_000)])
+        let one = Self.slice(.scalar(.string("A")), .scalar(.array([Self.doubled(JSONValue.string(" 3 "), 0)])))
+        #expect(try PieChartView(PropReader(element: Self.pie(labels: [one], values: []))).slices.map(\.value) == [3])
+    }
 }
 
 extension NativeUITests {

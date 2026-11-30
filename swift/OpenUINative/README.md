@@ -10,7 +10,10 @@ own gets the default placeholder.
 per page. A short column leaves empty cells. A cell containing an element
 draws at its original place in the tree, including its buttons and actions.
 `PieChart(labels, values)` draws a sector for each paired value and supports
-the donut variant. The native chart uses a circular plot.
+the donut variant. The native chart uses a circular plot. Unusual input,
+such as a column without data or label, a table without columns, or
+`Slice` elements given as labels, draws as react-ui draws it. See
+CONFORMANCE.md (#221).
 
 The bench library's `Table(columns, rows)` and `PieChart(slices)` also draw.
 Bench tables retain their action buttons for strings in an action column.

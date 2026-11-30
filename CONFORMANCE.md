@@ -1548,6 +1548,59 @@ from upstream's styles; the pixels are not compared with a browser.
   until the library's own Button (#174) can be shared. When the line is
   too narrow they wrap under the time.
 
+### OpenUINative react-ui Table and PieChart edge cases (#221)
+
+These follow react-ui's `genui-lib/Table/index.tsx`, `Charts/PieChart.ts`
+and `helpers.ts` at `47b9cae`. Some of these cases are valid output: an
+empty `columns` or `values` list, and boolean or list cells, which the
+schema admits. The others come only from output the schema rejects. The
+parser drops a component that is written without a required prop. It also
+drops a literal list item of the wrong type, such as a `Slice` or a boolean
+in `labels`, as lang-core's `validateArrayValue` does. So those cases
+arrive through evaluated values, which lang-core doesn't check. For
+example, `Col("Note", x.missing)` evaluates to a column with no `data`
+prop.
+
+Upstream can show a loading skeleton for an empty table or pie while a
+query is still running. OpenUINative draws nothing for an empty table or
+pie, whether or not a query is pending.
+
+- A `Col` with no `data` draws an empty column, and a missing or null
+  label draws an empty header, as `asArray(c.props?.data ?? [])` and
+  `c.props?.label ?? ""` do.
+- A column-oriented table whose `columns` list is empty, or holds only
+  nulls, draws nothing. A bench table, which has `rows`, still draws its
+  header row and divider.
+- A boolean cell draws `true` or `false` as plain text. A cell holding a
+  list draws its items side by side, as `renderNode` does. Each element
+  sits at `…/data/<row>/<item>`. react-lang's `renderNode` is not
+  vendored, so a list's non-element items follow OpenUINative's list
+  rules: strings as text, nulls skipped, anything else as grey source.
+- PieChart reads `labels` and `values` through `asArray`, so a single
+  label or value counts as a list of one. With both non-empty, each label
+  is named with JavaScript's `String` (`true`, `null`, `a,,1`,
+  `[object Object]`), and a value that isn't a number counts as 0.
+  Otherwise the slices are the elements in `labels`, as
+  `buildSliceData` reads them. Any element type counts, and other items
+  are skipped. Each slice is named `String(category)`, with `undefined`
+  when the category is missing, and sized `Number(value) || 0`. A react-ui
+  pie with no slices draws nothing, as `PieChart` returns null. This holds
+  while streaming too, before the values arrive, and when `labels` and
+  `values` both evaluate to nothing. A complete pie with none of `labels`,
+  `values` and `slices` is read as react-ui's. A bench pie that is still
+  streaming with no slices draws an empty plot.
+- Three differences remain. A slice value that converts to an infinite
+  number counts as 0, where a browser's pie draws nothing. Labels or
+  values that were not evaluated (an `ƒ` expression) still draw the
+  chart's placeholder. Naming and sizing one chart's slices may take at
+  most 100,000 steps and 1 MiB of text. A host can build a small label
+  that holds one list many times over, and its `String` would grow
+  exponentially. Past either limit, the chart draws its placeholder.
+- When a column's `data` was not evaluated (a parse-only view, or after
+  the evaluation failed), the table draws one grey `ƒ …` cell showing the
+  source. A placeholder isn't drawn, and bench tables do the same.
+  Upstream has no unevaluated state to compare against.
+
 ### Intelligent UI function values at the JSON boundary
 
 The Swift host sees U+FFFD for each unpaired UTF-16 surrogate and null for
