@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -82,7 +82,7 @@ fun SemanticsNode.unclippedBoundsInRoot(): Rect {
 }
 
 /** How many of the root's pixels in [area] are dark (ink on a light surface), from a screenshot. */
-fun ComposeContentTestRule.inkIn(area: Rect): Int {
+fun ComposeTestRule.inkIn(area: Rect): Int {
     val bitmap = onRoot().captureToImage().asAndroidBitmap()
     var dark = 0
     for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(bitmap.height)) {
@@ -96,7 +96,7 @@ fun ComposeContentTestRule.inkIn(area: Rect): Int {
 }
 
 /** Makes a call on the main dispatcher, as an app makes it (ADR 0020), and waits for it on the test's thread. */
-fun ComposeContentTestRule.onMain(call: suspend () -> Unit) {
+fun ComposeTestRule.onMain(call: suspend () -> Unit) {
     runBlocking { CoroutineScope(AndroidUiDispatcher.Main).launch { call() }.join() }
     waitForIdle()
     mainClock.advanceTimeByFrame()
@@ -107,7 +107,7 @@ fun ComposeContentTestRule.onMain(call: suspend () -> Unit) {
  * little between them while work off the main thread finishes. The count
  * only bounds the wait; nothing is concluded from how long it took.
  */
-fun ComposeContentTestRule.framesUntil(frames: Int = 2400, drawn: () -> Boolean): Boolean {
+fun ComposeTestRule.framesUntil(frames: Int = 2400, drawn: () -> Boolean): Boolean {
     repeat(frames) {
         mainClock.advanceTimeByFrame()
         waitForIdle()

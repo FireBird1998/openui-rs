@@ -214,8 +214,8 @@ class DeepTreeTest {
     @Test
     fun cardsToTheCoresMaximumAreDrawnWithAWrapperInALazyList() =
         // An app's wrapper is a layout this library doesn't own, so it is not
-        // asked its minimum width (ItemKind): at this depth the column gives
-        // the wrapped text no room, its box is 0 wide, and the text keeps its
-        // minimum width itself and spills (keepsMinWidth).
-        drawsTheDeepest(card, ElementDrawing(wrapper = { _, content -> Box { content() } }), lazy = true, cardsAbove = { it }, box = { 0 })
+        // asked its minimum width (ItemKind); the item is still this library's
+        // element, whose minimum the column works out from it (OwnMin), so
+        // the wrapped text's box is its minimum width, as unwrapped.
+        drawsTheDeepest(card, ElementDrawing(wrapper = { _, content -> Box { content() } }), lazy = true, cardsAbove = { it })
 }

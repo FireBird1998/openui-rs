@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.unit.dp
 
@@ -62,14 +62,14 @@ class DrawnText(val name: String, val box: Int, val rect: Rect, val ink: Int) {
 }
 
 /** Every node drawing exactly [name], read back. */
-fun ComposeContentTestRule.drawnTexts(name: String): List<DrawnText> =
+fun ComposeTestRule.drawnTexts(name: String): List<DrawnText> =
     onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().map { node ->
         val rect = node.unclippedBoundsInRoot()
         DrawnText(name, node.layoutInfo.width, rect, inkIn(rect))
     }
 
 /** The one node drawing [name]. */
-fun ComposeContentTestRule.drawnText(name: String): DrawnText {
+fun ComposeTestRule.drawnText(name: String): DrawnText {
     val all = drawnTexts(name)
     check(all.size == 1) { "one node draws $name, not ${all.size}" }
     return all.single()

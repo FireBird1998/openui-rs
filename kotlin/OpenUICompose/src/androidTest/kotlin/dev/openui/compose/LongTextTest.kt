@@ -21,6 +21,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -186,7 +189,10 @@ class LongTextTest {
     @Test
     fun aTextTallerThanALayoutCanBeScrollsWithinItselfRatherThanStoppingTheApp() {
         // 500,000 line breaks, each written \n: well past the 16,777,215
-        // pixels Compose lets one layout be, inside a scrolling column.
+        // pixels Compose lets one layout be, inside a scrolling column, in a
+        // theme whose lines are 64 px tall on any screen (24 sp on the
+        // 2.625-density phone; on a 160-density screen 24 sp lines made the
+        // text shorter than a layout can be).
         val text = "first" + "\\n".repeat(500_000) + "last"
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
         runBlocking { live.show(prefix + text + suffix) }
@@ -194,7 +200,9 @@ class LongTextTest {
         val drawnText = "first" + "\n".repeat(500_000) + "last"
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
+            val base = androidx.compose.material3.Typography()
+            val perSp = androidx.compose.ui.platform.LocalDensity.current.let { it.density * it.fontScale }
+            MaterialTheme(colorScheme = lightColorScheme(), typography = base.copy(bodyLarge = base.bodyLarge.copy(lineHeight = (64f / perSp).sp))) {
                 Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } }
             }
         }
@@ -459,8 +467,11 @@ class LongTextTest {
         runBlocking { live.show("root = $inner") }
         assertFalse(live.depthLimited || live.sizeLimited)
         compose.mainClock.autoAdvance = false
+        var shift by mutableStateOf(IntOffset.Zero)
         compose.setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) { Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } } }
+            MaterialTheme(colorScheme = lightColorScheme()) {
+                Surface { Column(Modifier.verticalScroll(rememberScrollState())) { Box(Modifier.offset { shift }) { ElementView(live) } } }
+            }
         }
         assertTrue("drawn whole", compose.framesUntil { compose.onAllNodes(hasWholeText(text)).fetchSemanticsNodes().isNotEmpty() })
         compose.mainClock.advanceTimeByFrame()
@@ -468,14 +479,22 @@ class LongTextTest {
         val widest = pieces.maxOf { it.minWidth }
         assertTrue("its minimum width is its widest word: $widest", widest > 0f)
         assertTrue("laid out at least that wide", pieces.all { it.layout.width >= widest })
-        val bounds = compose.onNode(hasWholeText(text)).fetchSemanticsNode().boundsInRoot
-        assertTrue("drawn at its minimum width or more: $bounds", bounds.width >= widest && bounds.height > 0f)
-        // Ink in its place: the Cards' surfaces end well left of it, so what is
-        // painted there is its text.
+        // Where it is laid out, unclipped: twenty Cards' padding puts it at or
+        // past the right edge of a small screen (320 px at density 1), where
+        // its clipped bounds are empty though it is drawn there.
+        val bounds = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        assertTrue("laid out at its minimum width or more: $bounds", bounds.width >= widest && bounds.height > 0f)
+        // Ink in its place: the drawing moved (placement only) so the text's
+        // top left is on the screen; the Cards' surfaces end left of it.
+        shift = IntOffset(-bounds.left.toInt(), -bounds.top.toInt())
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        val moved = compose.onNode(hasWholeText(text)).fetchSemanticsNode().unclippedBoundsInRoot()
+        assertEquals("moved, not laid out again", bounds.width, moved.width, 0.5f)
         val pixels = compose.onRoot().captureToImage().toPixelMap()
         var ink = 0
-        for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(pixels.width)) {
-            for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(pixels.height)) {
+        for (x in moved.left.toInt().coerceAtLeast(0) until moved.right.toInt().coerceAtMost(pixels.width)) {
+            for (y in moved.top.toInt().coerceAtLeast(0) until moved.bottom.toInt().coerceAtMost(pixels.height)) {
                 if (pixels[x, y].luminance() < 0.5f) ink++
             }
         }

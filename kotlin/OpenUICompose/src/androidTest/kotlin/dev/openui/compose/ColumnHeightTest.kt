@@ -200,7 +200,7 @@ class ColumnHeightTest {
         draw("root = Stack([TextContent(\"app\"), TextContent(\"after\")])", appComponent(buttons))
         val app = compose.onNodeWithTag("app", useUnmergedTree = true).fetchSemanticsNode()
         val width = app.layoutInfo.width
-        val bound = Constraints.fitPrioritizingHeight(0, width, 0, tallestInline).maxHeight
+        val bound = Constraints.fitPrioritizingWidth(0, width, 0, tallestInline).maxHeight
         Log.i("OpenUICompose", "ColumnHeightTest tall app Column: ${app.layoutInfo.height} px at width $width, bound $bound")
         assertEquals("laid out at the bound", bound, app.layoutInfo.height)
         val after = compose.drawnText("after")

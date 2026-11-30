@@ -23,8 +23,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A measure, not a check (#262's A/B; it runs with the suite and fails only
- * when the core cuts its tree): the time one layout
+ * A measure, not a check (#262's A/B; it fails only when the core cuts its
+ * tree), outside the device suite: it is compiled into the device tests only
+ * with `-Popenui.costProbe=true` (build.gradle.kts), so it runs only when
+ * asked, on a quiet machine. The time one layout
  * pass, the measure and the placement of a freshly composed tree, takes,
  * timed inside the pass (not from the test's start), median of 21 passes
  * after one warm-up, logged under the tag LayoutCost. It checks nothing.
