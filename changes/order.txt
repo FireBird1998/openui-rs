@@ -1,6 +1,6 @@
 # The fragments CHANGELOG.md's Unreleased list holds, in its order. A blank
-# line here is a blank line there. scripts/changelog.py --write keeps this
-# file: a ticket's pull request adds its fragment and leaves this file and
+# line here is a blank line there. A release adds the waiting fragments here
+# by hand; a ticket's pull request adds its fragment and leaves this file and
 # CHANGELOG.md alone (docs/agents/changelog.md).
 
 331.md
