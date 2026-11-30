@@ -157,6 +157,10 @@ would squeeze it, and never an unbounded height, which Compose refuses for a
 vertical scroller such as a `LazyColumn` ("measured with an infinity maximum
 height constraints").
 
+The library bounds every size it hands to Compose in a normal host. A host
+that sizes the drawing by `IntrinsicSize`, with content or minimum sizes at
+Compose's own limits, can still meet Compose's limit (#454).
+
 ### Limits
 
 - **Anything a wrapper adds squeezes or moves the content.** The element is
