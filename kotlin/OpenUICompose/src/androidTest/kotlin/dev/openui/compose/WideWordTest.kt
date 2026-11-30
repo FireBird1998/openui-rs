@@ -3,6 +3,7 @@ package dev.openui.compose
 import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
@@ -39,8 +40,11 @@ import org.junit.runner.RunWith
  * the row fits the constraints (#262 round 6), so the word is given that
  * width and breaks inside itself onto more lines, where CSS would lay it out
  * on one line and let it spill (the same platform bound as #426's height,
- * sideways; README, Limits). Nothing is cut: every character is laid out,
- * and every character sampled across each line draws its ink.
+ * sideways; README, Limits). This is the short-text path (a Material `Text`
+ * of 4,096 units or fewer): a long text works its minimum out from pieces
+ * of at most 2,048 units, each laid out on its own lines. Nothing is cut:
+ * every character is laid out, and ink is sampled along every line, each
+ * line supplying its own samples.
  */
 @RunWith(AndroidJUnit4::class)
 class WideWordTest {
@@ -64,7 +68,7 @@ class WideWordTest {
     private var shift by mutableStateOf(IntOffset.Zero)
 
     @Test
-    fun aWordWiderThanConstraintsHoldBreaksInsideItselfAndEveryCharacterDrawsItsInk() {
+    fun aWordWiderThanConstraintsHoldBreaksInsideItselfAndInkIsSampledAlongEveryLine() {
         // 4,000 units: a Material Text (4,096 or fewer), so the row's fitted width is what breaks it.
         val word = "W".repeat(4_000)
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
@@ -102,6 +106,7 @@ class WideWordTest {
         val screen = compose.onRoot().fetchSemanticsNode().size
         val checked = ArrayList<Int>()
         val blank = ArrayList<String>()
+        val perLine = IntArray(text.lineCount)
         for (line in 0 until text.lineCount) {
             val first = text.getLineStart(line)
             val last = text.getLineEnd(line) - 1
@@ -124,6 +129,7 @@ class WideWordTest {
                     if (box.left >= 0f && box.right <= screen.width && box.top >= 0f && box.bottom <= screen.height) {
                         val ink = darkIn(bitmap, box)
                         checked += ink
+                        perLine[line]++
                         if (ink == 0) blank += "line $line char $i at $box"
                     }
                     i++
@@ -132,9 +138,39 @@ class WideWordTest {
         }
         shift = IntOffset.Zero
         compose.waitForIdle()
-        Log.i("OpenUICompose", "WideWordTest: ${checked.size} characters sampled across ${text.lineCount} lines, ink per character min ${checked.minOrNull()} max ${checked.maxOrNull()}, blank ${blank.size}")
-        assertTrue("characters were sampled on every line: ${checked.size}", checked.size >= text.lineCount * 26)
+        Log.i("OpenUICompose", "WideWordTest: ${checked.size} characters sampled, by line ${perLine.toList()}, ink per character min ${checked.minOrNull()} max ${checked.maxOrNull()}, blank ${blank.size}")
+        // Each line supplies its own samples: at least one character in each of its 26 windows.
+        for (line in 0 until text.lineCount) assertTrue("line $line sampled in each of its 26 windows: ${perLine.toList()}", perLine[line] >= 26)
         assertTrue("every character sampled draws its ink; blank: ${blank.take(10)}", blank.isEmpty())
+    }
+
+    /**
+     * A host that asks the drawing for its minimum width
+     * (`Modifier.width(IntrinsicSize.Min)`) around the same wide word:
+     * Compose turns the reported intrinsic width into `Constraints.fixedWidth`
+     * before applying its own bounds, and a word wider than Constraints hold
+     * (356,000 px) threw there. The library reports no intrinsic size that
+     * Constraints can't hold, so the word is laid out and its ink drawn.
+     */
+    @Test
+    fun aHostAskingTheMinimumWidthOfAWordWiderThanConstraintsHoldGetsItDrawn() {
+        val word = "W".repeat(4_000)
+        val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+        runBlocking { live.show("root = Stack([TextContent(\"$word\")], \"row\")") }
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(), typography = typography) {
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize()) {
+                        ElementView(live, Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Min))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val drawn = compose.drawnText(word)
+        Log.i("OpenUICompose", "WideWordTest IntrinsicSize.Min: $drawn")
+        assertTrue("laid out: $drawn", drawn.rect.width > 0f && drawn.rect.height > 0f)
+        assertTrue("its part on the screen draws ink: $drawn", drawn.ink > 0)
     }
 
     /** Dark pixels (ink on the light surface) inside [area] of [bitmap]. */
