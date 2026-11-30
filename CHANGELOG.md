@@ -19,6 +19,8 @@
   dimensions. The donut has a recessed track, and the stacked legend moves
   beside the plot at 400 points.
 
+- A wrapping row Stack in OpenUINative applies justify and align to each row.
+  An oversized child shrinks to the row as far as its minimum width permits.
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click

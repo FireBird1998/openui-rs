@@ -4322,6 +4322,16 @@ track, and the legend's swatches below the plot.
 296-point row and the plot and legend positions at the breakpoint.
 The image includes space around the whole chart to expose overflowing paint.
 
+## React-ui wrapping row Stack (#336)
+
+`WrappingStackTests` draws programs against the imported react-ui schema
+through `ElementView` and SwiftUI's offscreen renderer. Geometry probes read
+the entire child frames, including overflow. The tests pin every justification
+on a two-child row and a one-child row, and every alignment using children
+with unequal heights and baselines. Native TextContent reflows in a 100-point
+host, and a separate width probe checks the minimum-width floor and where
+each justification places the overflow. The suite runs without a display.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded
