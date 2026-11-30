@@ -187,7 +187,7 @@ class ControlsScreenTest {
      * From a clearly scrolled column (its end) where the screen allows,
      * portrait and landscape: the offset, and the controls in view, survive
      * recreation, the background, the display sleeping, locking and
-     * unlocking, and another app in front. On 1080x2400 in portrait the
+     * unlocking, another app in front, and Home then brought back. On 1080x2400 in portrait the
      * column has nothing to scroll, so there its offset is 0 throughout
      * (logged); at 320x640 and in landscape at both sizes it scrolls.
      */
@@ -224,6 +224,20 @@ class ControlsScreenTest {
             }
             keepsItsPlace("another app in front", orientation) {
                 stoppedThenResumed({ shell("am start -W -a android.settings.SETTINGS") }, { shell("input keyevent KEYCODE_BACK") })
+            }
+            keepsItsPlace("minimised (Home) and brought back", orientation) {
+                // A phone has no window to minimise: the Home key stops the
+                // activity as leaving the app does; it is brought back by its
+                // component, the same activity, not recreated.
+                val before = screen.activity
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                stoppedThenResumed({ shell("input keyevent KEYCODE_HOME") }, {
+                    context.startActivity(
+                        android.content.Intent(context, ControlsActivity::class.java)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                    )
+                })
+                org.junit.Assert.assertSame("minimised ($orientation): the same activity, brought back", before, screen.activity)
             }
         }
     }
