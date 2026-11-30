@@ -63,7 +63,7 @@ private enum TriggerTask {
     }
 }
 
-private struct PopoverSlot: View {
+struct PopoverSlot: View {
     let inlineItems: [AttributedString]?
     let children: [LayoutChild]
     let path: String
@@ -71,12 +71,26 @@ private struct PopoverSlot: View {
     init(value: PropValue, name: String, path: String) {
         self.path = path
         if case let .string(string)? = value.ruleScalar {
-            inlineItems = Self.inline(string, allowsLinks: name == "content")
+            inlineItems = Self.inline(string, allowsLinks: name == "content").map(Self.markingExactBytes)
             children = []
         } else {
             inlineItems = nil
             children = Element.layoutChildren(value, at: name)
         }
+    }
+
+    /// Marks each formatting run with its own bytes, so SwiftUI's comparison
+    /// of the stored items sees an equivalent respelling and runs the body.
+    /// Each run carries only its own bytes: the whole item's on every run
+    /// would make comparing an item of many runs quadratic.
+    static func markingExactBytes(_ item: AttributedString) -> AttributedString {
+        var marked = AttributedString()
+        for run in item.runs {
+            var piece = AttributedString(item[run.range])
+            piece[ExactBytesAttribute.self] = ExactText(text: String(piece.characters))
+            marked.append(piece)
+        }
+        return marked
     }
 
     @ViewBuilder var body: some View {
@@ -85,7 +99,8 @@ private struct PopoverSlot: View {
                 let item = inlineItems[index]
                 if let first = item.characters.firstIndex(where: { $0 != " " }),
                    let last = item.characters.lastIndex(where: { $0 != " " }) {
-                    Text(AttributedString(item[first...last]))
+                    let trimmed = AttributedString(item[first...last])
+                    Text(trimmed).id(ExactText(text: String(trimmed.characters)))
                 }
             }
         } else {
@@ -215,7 +230,7 @@ struct LayoutPopover: View {
         .focused($triggerFocused)
         .intelligentForegroundStyle(hover ? theme.muted : nil)
         .onHover { hover = $0 }
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(exactly: label))
         .background {
             if open {
                 SourceDismissal { refocus in
@@ -423,7 +438,7 @@ struct PopoverPanel: View {
         .presentationCornerRadius(theme.radiusLg)
         .presentationBackground(theme.canvas.color)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
+        .accessibilityLabel(Text(exactly: label))
         .defaultFocus($focused, .first)
         .onAppear { focused = .first }
         .onChange(of: focused) { _, new in

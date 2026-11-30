@@ -3954,6 +3954,45 @@ Without a screen, clicks on the AppKit block go to its hit target, as in
 Code's tests. The other twelve Math tests and the text respelling test run
 headlessly and on the macOS CI runner.
 
+### Respelled text in the remaining places (#287)
+
+`RespellingTests.swift` replaces a composed "é" with "e" and a combining
+accent and compares UTF-8 bytes, never Swift `String`s, which would match
+either spelling. Each test mounts the registered library in an offscreen
+`TextWindow` with accessibility on, shows the program again with the other
+spelling and requires the accessible strings to hold the new bytes and none to
+hold the old: a bare layout string in a Col and a Row, two list markers, Code's
+language label, the Cartesian and pie legend buttons, and both Popover
+trigger forms. The photo test instead uses a `CollectionWindow` and the
+`PhotoLoopback` fixture, which listens only on 127.0.0.1, so no test request
+leaves the machine. It waits for the photo's one request and for its raster to
+be charged to the window's budget, which happens only while the photo view
+holds it, then respells and requires the empty photo's and the loaded photo's
+labels to hold the new bytes, with the same raster still held and no second
+request. A failed load falls back to the empty photo, whose label is the same,
+so this proves the label observed is the loaded view's. SwiftUI builds no
+accessible text for non-selectable `Text` unless accessibility is on, so the
+bare-string test also turns on text selection around the library, as a host
+may. It selects the old bytes first and requires that no selection survives
+the change, which is #185's behaviour (the native text is replaced). The
+Cartesian tooltip and the Popover panel are mounted directly, as they draw
+on hover and on a click. Before the fix every one of these tests failed.
+`aPopoverSlotCarriesEachByteForComparisonOnce` builds a Popover slot whose one
+item has 1,024 italic spans inside a bold span, over two thousand formatting
+runs, and requires the bytes each run carries for SwiftUI's comparison to add
+up to the item's bytes exactly. Carrying the whole item on every run made that
+comparison quadratic: the test then counted 14,678,016 carried bytes and took
+11 seconds instead of a tenth of one.
+
+Nothing here observes Swift Charts' axis category labels, the polar chart
+tooltips or radar's Canvas labels. The axis and Canvas labels have no
+accessible text, the polar tooltips are private views shown only on hover,
+and the system font draws both spellings of "é" with one glyph, so
+the screen cannot tell them apart. The axis labels and polar tooltips take
+the same byte identity anyway; radar's Canvas labels are unchanged. All of
+these tests run without a screen except the photo test, which shows its
+window as the other loopback photo tests do and needs local port binding.
+
 ### HtmlView drawing (#183)
 
 `HtmlViewDocumentTests` checks the policy and base styles against the

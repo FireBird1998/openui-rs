@@ -69,6 +69,27 @@ struct ExactText: Hashable {
     }
 }
 
+/// Carries a text's exact bytes as an attribute. `AttributedString` equality
+/// compares attribute values with their own equality, so SwiftUI's comparison
+/// of a `Text` made from it sees an equivalent respelling as a change.
+enum ExactBytesAttribute: AttributedStringKey {
+    typealias Value = ExactText
+    static let name = "OpenUIIntelligentUI.exactBytes"
+}
+
+extension Text {
+    /// Verbatim text that SwiftUI compares by its UTF-8 bytes, for an
+    /// accessibility label on a view whose identity owns state, such as a
+    /// photo's load or a button's focus, so it cannot take an `.id(ExactText)`.
+    /// Not for drawn text: a selectable native text view keeps its old bytes
+    /// through this change, so drawn text takes `.id(ExactText)` instead.
+    init(exactly text: String) {
+        var attributed = AttributedString(text)
+        attributed[ExactBytesAttribute.self] = ExactText(text: text)
+        self.init(attributed)
+    }
+}
+
 /// Strings compared by their UTF-8 bytes, in order, as `ExactText` compares one.
 struct ExactTexts: Equatable {
     let texts: [String]
