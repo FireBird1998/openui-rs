@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -284,6 +285,28 @@ internal data class Typesetting(
 )
 
 /**
+ * What a long text in [style] is laid out with, at [density], in
+ * [typeface] (the style's font as resolved now, or the platform's default
+ * when it has not loaded), in direction [rtl]. The long text and OwnMin
+ * both work it out with this, so a minimum the worker found is used only
+ * for the typesetting it was found in.
+ */
+internal fun typesettingOf(style: TextStyle, density: Density, typeface: Typeface, rtl: Boolean): Typesetting {
+    val sizePx = fontSizePx(style.fontSize, density)
+    return Typesetting(
+        typeface,
+        sizePx,
+        lineHeightPx(style.lineHeight, sizePx, density),
+        letterSpacingEm(style.letterSpacing, sizePx, density),
+        rtl,
+    )
+}
+
+/** The typeface a long text draws [resolved] (the resolver's answer for its font) with: the font once loaded, else the platform's default in its weight and style. */
+internal fun typefaceOf(resolved: Any?, weight: FontWeight, fontStyle: FontStyle): Typeface =
+    resolved as? Typeface ?: Typeface.create(Typeface.DEFAULT, weight.weight, fontStyle == FontStyle.Italic)
+
+/**
  * A text's font size in pixels, as Compose's own text resolves it: in sp at
  * the density, in em as a multiple of the size a new text paint starts with
  * (Compose's paragraph multiplies its paint's size by it, with nothing set
@@ -343,16 +366,7 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     val resolved = remember(resolver, style.fontFamily, weight, fontStyle) {
         resolver.resolve(style.fontFamily, weight, fontStyle)
     }
-    val typeface = resolved.value as? Typeface
-        ?: Typeface.create(Typeface.DEFAULT, weight.weight, fontStyle == FontStyle.Italic)
-    val sizePx = fontSizePx(style.fontSize, density)
-    val typesetting = Typesetting(
-        typeface,
-        sizePx,
-        lineHeightPx(style.lineHeight, sizePx, density),
-        letterSpacingEm(style.letterSpacing, sizePx, density),
-        rtl,
-    )
+    val typesetting = typesettingOf(style, density, typefaceOf(resolved.value, weight, fontStyle), rtl)
     val window = LocalWindowInfo.current.containerSize
 
     // A lane of its own: a layout waits for the one before it, and one
@@ -375,7 +389,13 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
     // wrapper. Nothing measures the text on the main thread.
     var found by remember { mutableStateOf<FoundMin?>(null) }
     val ownMin = LocalOwnMin.current
-    if (placeholder != null) ownMin?.notePlaceholder(text, placeholder)
+    // OwnMin holds this text's minimum and placeholder while it is drawn,
+    // and lets them go when it is not (a new text, or gone from the screen).
+    // By the text's identity, as OwnMin keys it.
+    DisposableEffect(ownMin, SameText(text)) {
+        ownMin?.holdLong(text, placeholder)
+        onDispose { ownMin?.releaseLong(text) }
+    }
     val memo = remember { PieceMemo() }
 
     LaunchedEffect(text, wanted, typesetting) {
@@ -388,7 +408,7 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
         if (found?.text !== text || found?.typesetting != typesetting || found?.min != mins.minWidth) {
             found = FoundMin(text, typesetting, mins.minWidth)
         }
-        ownMin?.publishLong(text, mins.minWidth)
+        ownMin?.publishLong(text, typesetting, mins.minWidth)
         LongTextProbe.minFound?.invoke(mins.minWidth, given)
         if (given < mins.minWidth) withTimeoutOrNull(widerWidthWaitMs) { awaitCancellation() }
         prepared = withContext(lane) { layoutOf(text, given, typesetting, before, mins) }
@@ -566,6 +586,12 @@ internal fun minWidthOf(text: String, paint: TextPaint): Float {
         end = breaks.next()
     }
     return widest
+}
+
+/** A text, equal to another only when it is the same string object: a key by identity, as OwnMin's. */
+private class SameText(val text: String) {
+    override fun equals(other: Any?): Boolean = other is SameText && other.text === text
+    override fun hashCode(): Int = System.identityHashCode(text)
 }
 
 /** A long text's minimum width as its worker found it, for one text and typesetting. */
