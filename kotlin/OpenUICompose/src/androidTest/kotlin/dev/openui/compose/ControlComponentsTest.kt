@@ -893,7 +893,7 @@ class ControlComponentsTest {
         val bitmap = shot()
         // Its glyph boxes hold nothing but the fill: no label of any colour,
         // and the fill behind the label, in the gaps between the glyphs too.
-        assertOnlyFill("a transparent label", bitmap, glyphsOf(label()), scheme.surface, scheme.primary)
+        assertOnlyFill("a transparent label", bitmap, glyphsOf(label()), scheme.primary)
         // The plant's fill is drawn in the button's own bounds, outside the
         // label (which a fill check must not read), and not below them.
         val button = compose.onNode(hasText("Send") and isButton).fetchSemanticsNode().unclippedBoundsInRoot()

@@ -46,7 +46,7 @@ import kotlin.math.sqrt
  * portrait and landscape (calibration() logs it): the smallest per-glyph
  * share of an em box counted at a cutoff of 0.3 / 0.5 / 0.7 was
  * 0.124 / 0.101 / 0.101 for the table rows, 0.175 / 0.136 / 0.063 for the
- * tall cells' lines (an "r" at 12 px), and 0.29 / 0.25 / 0.15 or more for
+ * tall cells' lines (an "r" at 12 px), and 0.294 / 0.247 / 0.151 or more for
  * labels and tabs. At 0.5 every glyph keeps twice [GLYPH_INK_RATIO]; 0.7
  * would leave the tall "r" at 1.3 times it, and 0.3 would count more of the
  * blend toward the surface (a tinted row's 4% lies at 0.04).
@@ -76,7 +76,7 @@ internal const val PAST_COLOUR = 0.1
  * font size in pixels (an em-tall box). Measured on the correct renders, the
  * smallest share of any glyph checked was 0.101 (a "1" of "row 11", 12 px at
  * 320x640/160) and 0.104 at 1080x2400/420; the tall cells' smallest 0.136
- * and 0.167; labels and tabs 0.25 and up. Half the smallest, 0.05, leaves a
+ * and 0.167; labels and tabs 0.247 and up. Half the smallest, 0.05, leaves a
  * glyph a margin of two while one with no ink of its own (moved away,
  * hidden, another colour) has none or the odd blended pixel.
  */
@@ -256,34 +256,29 @@ internal fun farthest(bitmap: Bitmap, glyphs: List<Glyph>, surface: Color): Stri
 }
 
 /**
- * Every pixel in [glyphs]' boxes is [fill] drawn on [surface] (on that line,
- * at least [FILL_SHARE] of the way, within [LINE_TOLERANCE]): a planted label
- * drawn transparent shows nothing but its button's fill behind it, in the
- * gaps between its glyphs too, and a label of any colour fails.
+ * Every pixel in [glyphs]' boxes is exactly [fill]: a planted label drawn
+ * transparent shows nothing but its button's fill behind it, in the gaps
+ * between its glyphs too. Exact, since the correct renders are: every pixel
+ * of the boxes was the fill to the bit (0 of 4505 at 1080x2400, 0 of 720 at
+ * 320x640), so a label of any colour fails, even one 95% the fill's.
  */
-internal fun assertOnlyFill(what: String, bitmap: Bitmap, glyphs: List<Glyph>, surface: Color, fill: Color) {
+internal fun assertOnlyFill(what: String, bitmap: Bitmap, glyphs: List<Glyph>, fill: Color) {
     assertTrue("$what has glyphs", glyphs.isNotEmpty())
-    val from = surface.toArgb()
-    val to = fill.toArgb()
+    val exact = fill.toArgb() and 0xFFFFFF
     var pixels = 0
     var other = 0
-    var least = Double.MAX_VALUE
-    var most = 0.0
-    var worstOff = 0.0
     var example = ""
     for (g in glyphs) for (y in g.box.top.toInt().coerceAtLeast(0) until ceil(g.box.bottom).toInt().coerceAtMost(bitmap.height)) {
         for (x in g.box.left.toInt().coerceAtLeast(0) until ceil(g.box.right).toInt().coerceAtMost(bitmap.width)) {
             pixels++
-            val c = bitmap.getPixel(x, y)
-            val (t, off) = alongLine(c, from, to)
-            least = minOf(least, t); most = maxOf(most, t); worstOff = maxOf(worstOff, off)
-            if (t < FILL_SHARE || t > 1 + PAST_COLOUR || off > LINE_TOLERANCE) {
-                if (other == 0) example = "#%06X at $x,$y".format(c and 0xFFFFFF)
+            val c = bitmap.getPixel(x, y) and 0xFFFFFF
+            if (c != exact) {
+                if (other == 0) example = "#%06X at $x,$y".format(c)
                 other++
             }
         }
     }
-    val line = "$other of $pixels pixels are not the fill (first $example); along the line ${"%.3f".format(least)}..${"%.3f".format(most)}, off it at most ${"%.2f".format(worstOff)}"
+    val line = "$other of $pixels pixels are not exactly the fill #%06X (first $example)".format(exact)
     Log.i(TAG, "$what (only the fill expected) @${bitmap.width}x${bitmap.height}: $line")
     assertTrue("$what: nothing but the fill in its glyph boxes: $line", pixels > 0 && other == 0)
 }

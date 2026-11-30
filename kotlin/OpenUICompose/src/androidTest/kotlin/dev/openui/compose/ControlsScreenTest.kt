@@ -99,7 +99,7 @@ class ControlsScreenTest {
         val offset = column.offset
         // The second page fits the screen in portrait at both sizes (range 0),
         // so this offset is 0; restoration from a scrolled offset is
-        // theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepLockAndAnotherApp's.
+        // theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepAnotherAppAndHome's.
         logInk("before recreation: offset $offset px of a range ${column.range} px")
 
         screen.activityRule.scenario.recreate()
@@ -161,10 +161,14 @@ class ControlsScreenTest {
         shell("wm dismiss-keyguard")
     }
 
-    private fun stoppedThenResumed(leave: () -> Unit, back: () -> Unit) {
+    /** [leave], until the activity is no longer resumed ([stopped]: until it is stopped, CREATED), then [back], until it is resumed. */
+    private fun stoppedThenResumed(leave: () -> Unit, back: () -> Unit, stopped: Boolean = false) {
         try {
             leave()
-            screen.waitUntil(timeoutMillis = 60_000) { screen.activityRule.scenario.state != Lifecycle.State.RESUMED }
+            screen.waitUntil(timeoutMillis = 60_000) {
+                val state = screen.activityRule.scenario.state
+                if (stopped) state == Lifecycle.State.CREATED else state != Lifecycle.State.RESUMED
+            }
         } finally {
             back()
         }
@@ -186,13 +190,14 @@ class ControlsScreenTest {
     /**
      * From a clearly scrolled column (its end) where the screen allows,
      * portrait and landscape: the offset, and the controls in view, survive
-     * recreation, the background, the display sleeping, locking and
-     * unlocking, another app in front, and Home then brought back. On 1080x2400 in portrait the
+     * recreation, the background, the display sleeping, sleep then wake and
+     * the keyguard dismissed (no lock: the emulator's lockscreen is not
+     * enabled), another app in front, and Home then brought back. On 1080x2400 in portrait the
      * column has nothing to scroll, so there its offset is 0 throughout
      * (logged); at 320x640 and in landscape at both sizes it scrolls.
      */
     @Test
-    fun theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepLockAndAnotherApp() {
+    fun theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepAnotherAppAndHome() {
         for ((orientation, turn) in listOf("portrait" to (UiAutomation.ROTATION_FREEZE_0 to Surface.ROTATION_0), "landscape" to (UiAutomation.ROTATION_FREEZE_90 to Surface.ROTATION_90))) {
             @Suppress("DEPRECATION")
             if (screen.activity.windowManager.defaultDisplay.rotation == turn.second) {
@@ -218,8 +223,11 @@ class ControlsScreenTest {
             keepsItsPlace("the display sleeping", orientation) {
                 stoppedThenResumed({ shell("input keyevent KEYCODE_SLEEP") }, ::awake)
             }
-            keepsItsPlace("locking and unlocking", orientation) {
-                // Off, then on under the keyguard, then the keyguard dismissed.
+            keepsItsPlace("sleep, wake and dismiss", orientation) {
+                // The display off, woken, then `wm dismiss-keyguard`. This is
+                // not a lock: the emulator logs "lockscreen not enabled"
+                // (DOZING -> GONE), so no keyguard engages, and a lockscreen
+                // is not enabled on the shared AVD. Locking is not covered.
                 stoppedThenResumed({ shell("input keyevent KEYCODE_SLEEP") }, { shell("input keyevent KEYCODE_WAKEUP"); awake() })
             }
             keepsItsPlace("another app in front", orientation) {
@@ -236,8 +244,19 @@ class ControlsScreenTest {
                         android.content.Intent(context, ControlsActivity::class.java)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
                     )
-                })
-                org.junit.Assert.assertSame("minimised ($orientation): the same activity, brought back", before, screen.activity)
+                }, stopped = true)
+                // In portrait it must be the same activity. In landscape the
+                // launcher (portrait on this emulator) may turn the display while
+                // the activity is stopped, and Android then recreates it for that
+                // configuration change on its way back (seen once at 1080x2400 and
+                // once at 320x640, in different runs; other runs came back the
+                // same); only that is allowed, and the offset must still come
+                // back (checked after).
+                val back = screen.activity
+                if (back !== before) {
+                    assertTrue("minimised ($orientation): recreated only for a configuration change", orientation == "landscape" && before.isChangingConfigurations)
+                }
+                logInk("minimised ($orientation): ${if (back === before) "the same activity" else "recreated for the display's turn under the launcher"}")
             }
         }
     }
