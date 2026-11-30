@@ -1,0 +1,3 @@
+// title: Two cards in a row
+// note: Compare the two Card widths as the window resizes.
+root = Stack([Card([TextContent("World")], "sunk"), Card([TextContent("Technology and business")], "sunk")], "row")

@@ -1,0 +1,2 @@
+// title: Success callout
+root = Callout("success", "Edition status", "Review the latest changes before sending the edition.")

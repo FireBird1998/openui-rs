@@ -1,0 +1,2 @@
+// title: Continuous slider
+root = Slider("volume", "continuous", 0, 100, null, [40], "Volume")

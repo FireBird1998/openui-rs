@@ -1,0 +1,2 @@
+// title: Linear line
+root = LineChart(["Mon", "Tue", "Wed", "Thu", "Fri"], [Series("Web", [120, 180, 150, 210, 260]), Series("App", [80, 95, 140, 160, 190])], "linear", "Day", "Readers")

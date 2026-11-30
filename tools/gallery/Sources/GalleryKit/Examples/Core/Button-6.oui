@@ -1,0 +1,2 @@
+// title: Small button
+root = Button("Save draft", @ToAssistant("Saved the draft"), "primary", "normal", "small")

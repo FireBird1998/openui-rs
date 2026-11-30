@@ -1,0 +1,2 @@
+// title: Destructive button
+root = Button("Discard draft", @ToAssistant("Discarded the draft"), "primary", "destructive")

@@ -17,8 +17,16 @@ public struct GalleryView: View {
 
     public var body: some View {
         NavigationSplitView {
-            ExampleList(model: model)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            VStack(spacing: 0) {
+                Picker("Library", selection: Binding(get: { model.selectedLibrary }, set: { model.selectLibrary($0) })) {
+                    ForEach(GalleryLibrary.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(10)
+                ExampleList(model: model).id(model.selectedLibrary)
+            }
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             ExampleDetail(model: model)
         }
@@ -40,7 +48,6 @@ public struct GalleryView: View {
         .task { await model.start() }
         .onDisappear { model.stop() }
         .background(WindowCloseObserver { [model] in model.stop() })
-        .onChange(of: model.selection) { model.showSelected() }
     }
 }
 
@@ -132,7 +139,8 @@ private struct ExampleDetail: View {
                 if model.needsNetworkConsent {
                     NetworkConsent(example: example) { model.allowNetwork() }
                 } else if let live = model.live {
-                    Drawing(live: live, appearance: model.appearance, loopback: model.loopbackBase) { model.status = $0 }
+                    Drawing(live: live, library: model.selectedLibrary, appearance: model.appearance,
+                            loopback: model.loopbackBase) { model.status = $0 }
                 }
                 if model.showsProgram {
                     Divider()
@@ -197,18 +205,36 @@ private struct NetworkConsent: View {
 /// on the gallery's own server; any other address is named, not opened.
 private struct Drawing: View {
     let live: LiveProgram
+    let library: GalleryLibrary
     let appearance: GalleryAppearance
     let loopback: URL?
     let report: (String) -> Void
+    @Environment(\.colorScheme) private var systemScheme
 
     var body: some View {
+        if library == .core {
+            canvas.background(.background)
+                .environment(\.colorScheme, coreScheme)
+        } else {
+            canvas.modifier(Canvas())
+                .intelligentUIMode(appearance.mode)
+        }
+    }
+
+    private var coreScheme: ColorScheme {
+        switch appearance {
+        case .system: systemScheme
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    private var canvas: some View {
         ScrollView {
             ElementView(live: live)
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .modifier(Canvas())
-        .intelligentUIMode(appearance.mode)
         .environment(\.openURL, OpenURLAction { url in
             if let loopback, url.scheme == loopback.scheme, url.host == loopback.host, url.port == loopback.port {
                 report("Opened \(url.absoluteString)")

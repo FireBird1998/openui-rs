@@ -1,0 +1,2 @@
+// title: Stepped slider
+root = Slider("brightness", "discrete", 0, 100, 20, [40], "Brightness")

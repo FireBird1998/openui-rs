@@ -111,7 +111,7 @@ import Testing
         #expect(live.errors.map(\.message) == [])
     }
 
-    @Test(arguments: try GalleryExample.bundled())
+    @Test(arguments: try GalleryExample.bundled() + GalleryExample.bundled(for: .core))
     func reachesTheNetworkOnlyWhenItSaysSo(_ example: GalleryExample) throws {
         guard example.network == nil else { return }
         let addresses = try Regex(#"(?i)[a-z][a-z0-9+.-]*://[^\s"'<>)]*"#)
@@ -237,6 +237,48 @@ import Testing
         #expect(GalleryAppearance.system.mode == nil)
         #expect(GalleryAppearance.light.mode == .light)
         #expect(GalleryAppearance.dark.mode == .dark)
+    }
+
+    @Test func theLibraryPickerSwitchesExamplesAndTheirLiveProgram() async throws {
+        let model = GalleryModel()
+        defer { model.stop() }
+        await model.start()
+        #expect(model.selectedLibrary == .intelligentUI)
+        model.selection = "Card-1"
+        try await until { model.live?.root != nil }
+        model.appearance = .dark
+        model.showsProgram = true
+        model.replay()
+        #expect(model.isReplaying)
+        let previous = try #require(model.live)
+
+        model.selectLibrary(.core)
+        #expect(!model.isReplaying)
+        #expect(model.live !== previous)
+        #expect(model.selection == model.examples.first?.id)
+        #expect(model.appearance == .dark)
+        #expect(model.showsProgram)
+        #expect(Set(model.examples.map(\.component)) == NativeComponents.names)
+        model.selection = "Card-1"
+        try await until { model.live?.root?.typeName == "Card" }
+        model.selection = "PieChart-1"
+        try await until { model.live?.root?.typeName == "PieChart" }
+        #expect(model.live?.root?.props.contains { $0.name == "labels" } == true)
+        #expect(model.failure == nil)
+
+        model.stop()
+        #expect(model.live == nil)
+        #expect(model.loopbackBase == nil)
+        await model.start()
+        #expect(model.selectedLibrary == .core)
+        #expect(model.selection == "PieChart-1")
+        try await until { model.live?.root?.typeName == "PieChart" }
+
+        model.selectLibrary(.intelligentUI)
+        #expect(model.selection == model.examples.first?.id)
+        try await until { model.live?.root?.typeName == "Col" }
+        #expect(model.examples.contains { $0.id == "Image-1" })
+        #expect(model.failure == nil)
     }
 
     private func until(_ condition: () -> Bool) async throws {

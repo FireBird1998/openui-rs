@@ -1,0 +1,3 @@
+// title: Sunk card
+// note: Compare the inset, gap and surface across the three Card examples.
+root = Card([CardHeader("Readers today"), TextContent("12,480", "large-heavy")], "sunk")

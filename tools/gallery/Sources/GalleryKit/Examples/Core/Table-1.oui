@@ -1,0 +1,3 @@
+// title: Readers by desk
+// note: The last column draws Tag elements in its cells.
+root = Table([Col("Desk", ["World", "Tech", "Sport"]), Col("Readers", [5120, 3870, 2210], "number"), Col("Status", [Tag("Published", null, "sm", "success"), Tag("In review"), Tag("Draft")])])

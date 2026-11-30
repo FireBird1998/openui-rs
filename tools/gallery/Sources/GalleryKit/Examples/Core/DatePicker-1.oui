@@ -1,0 +1,2 @@
+// title: Single date
+root = DatePicker("publication", "single", null, "2026-11-27")
