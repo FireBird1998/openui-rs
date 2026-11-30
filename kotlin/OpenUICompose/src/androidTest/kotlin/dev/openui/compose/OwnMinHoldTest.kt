@@ -30,9 +30,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A long text behind an app's wrapper while its worker is held back (#442):
- * OwnMin answers the last minimum its worker found for the inputs the width
- * depends on now (font, size, letter spacing), never 0 when one is known.
+ * A long text while its worker is held back (#442): behind an app's wrapper
+ * OwnMin, and unwrapped the long text itself, answers the last minimum its
+ * worker found for the inputs the width depends on now (font, size, letter
+ * spacing), never 0 or another font's when one is known.
  * Each test draws the long text in a row after a word wider than the window,
  * so it is given exactly the minimum OwnMin answers and no more: the box it
  * is drawn in is that answer.
@@ -50,6 +51,7 @@ class OwnMinHoldTest {
         LongTextProbe.minFound = null
         LongTextProbe.beforeMinimum = null
         LongTextProbe.beforeLayout = null
+        LongTextProbe.laidOut = null
         shown.forEach(LiveProgram::dispose)
     }
 
@@ -66,8 +68,8 @@ class OwnMinHoldTest {
 
     private val text = longWords("Pneumonoultramicroscopicsilicovolcanoconiosis")
 
-    /** The long text, behind a Box, after a word wider than the window, its body style [body] of the default one. */
-    private fun draw(body: (TextStyle) -> TextStyle) {
+    /** The long text, behind a Box ([wrapped]) or not, after a word wider than the window, its body style [body] of the default one. */
+    private fun draw(wrapped: Boolean = true, body: (TextStyle) -> TextStyle) {
         val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
         runBlocking { live.show("root = Stack([TextContent(\"${"W".repeat(60)}\"), TextContent(\"$text\")], \"row\")") }
         assertTrue(live.validationErrors.toString(), live.validationErrors.isEmpty())
@@ -76,7 +78,7 @@ class OwnMinHoldTest {
         compose.setContent {
             val base = Typography()
             MaterialTheme(colorScheme = lightColorScheme(), typography = base.copy(bodyLarge = body(base.bodyLarge))) {
-                CompositionLocalProvider(LocalElementDrawing provides boxWrapper) {
+                CompositionLocalProvider(LocalElementDrawing provides if (wrapped) boxWrapper else ElementDrawing()) {
                     Surface { Column(Modifier.verticalScroll(rememberScrollState())) { ElementView(live) } }
                 }
             }
@@ -161,6 +163,44 @@ class OwnMinHoldTest {
         Log.i("OpenUICompose", "OwnMinHoldTest A to B to A: A's minimum $a, B's $b, boxes back in A while held $boxes")
         for ((frame, box) in boxes.withIndex()) {
             assertEquals("frame $frame, back in A, worker held: A's known minimum, never 0 or B's ($b): $boxes", a, box)
+        }
+        assertTrue("drawn at A's minimum once let go", compose.framesUntil { found.last() == a && box() == a })
+    }
+
+    /**
+     * Unwrapped, the long text answers its container itself: font A, then B
+     * (monospace) found and laid out, so the layout drawn is B's, then A
+     * again with the worker held. Every held frame answers A's minimum,
+     * found before, never B's (the last layout's) or 0; once let go, the
+     * text is drawn at A's minimum.
+     */
+    @Test
+    fun unwrappedAFontSwitchedAwayAndBackKeepsTheMinimumFoundInTheFirstFont() {
+        var mono by mutableStateOf(false)
+        val widths = CopyOnWriteArrayList<Int>()
+        LongTextProbe.laidOut = { _, pieces -> widths.add(pieces.first().layout.width) }
+        draw(wrapped = false) { if (mono) it.copy(fontFamily = FontFamily.Monospace) else it }
+        assertTrue("drawn at its minimum in A", compose.framesUntil { found.isNotEmpty() && box() == found.last() })
+        val a = found.last()
+        assertTrue("A's minimum is known: $a", a > 0)
+        val before = found.size
+        mono = true
+        assertTrue("B's minimum found, given and laid out", compose.framesUntil { found.size > before && box() == found.last() && widths.lastOrNull() == found.last() })
+        val b = found.last()
+        assertNotEquals("A and B have different minimums, so the test tells them apart", a, b)
+        val release = CountDownLatch(1)
+        LongTextProbe.beforeMinimum = { release.await(30, TimeUnit.SECONDS) }
+        val boxes: List<Int?>
+        try {
+            mono = false
+            boxes = fiveFrames()
+        } finally {
+            release.countDown()
+            LongTextProbe.beforeMinimum = null
+        }
+        Log.i("OpenUICompose", "OwnMinHoldTest unwrapped A to B to A: A's minimum $a, B's $b, boxes back in A while held $boxes")
+        for ((frame, box) in boxes.withIndex()) {
+            assertEquals("frame $frame, unwrapped, back in A, worker held: A's known minimum, never 0 or B's ($b): $boxes", a, box)
         }
         assertTrue("drawn at A's minimum once let go", compose.framesUntil { found.last() == a && box() == a })
     }
