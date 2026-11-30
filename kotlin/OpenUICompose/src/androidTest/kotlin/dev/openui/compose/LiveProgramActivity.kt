@@ -15,8 +15,12 @@ import kotlin.coroutines.CoroutineContext
 /**
  * The live program's worker dispatcher, which a test can hold: while held,
  * the work dispatched to it waits, in order, until [release]. A turn whose
- * core part is held has its turn (it holds the call lock and has entered
- * the session) and has not run it yet. Unheld, it is [Dispatchers.Default].
+ * worker part is held holds the call lock and has not run that part yet.
+ * It has not necessarily entered the session: an app turn is admitted
+ * before it reaches the worker, but a driver turn (a tool answer, a refresh,
+ * a drawing's pause or resume) is admitted on the worker, by its claim, so a
+ * held driver turn has not been admitted, and a dispose meanwhile refuses
+ * it. Unheld, it is [Dispatchers.Default].
  */
 class HeldWork : CoroutineDispatcher() {
     private val inner = Dispatchers.Default
