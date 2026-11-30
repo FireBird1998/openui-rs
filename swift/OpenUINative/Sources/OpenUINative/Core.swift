@@ -209,7 +209,9 @@ public struct Step: Sendable {
     /// A push/set result is a preview until finish succeeds. Clearing an app
     /// streaming flag cannot grant a preview interaction authority.
     public let isStreaming: Bool
-    public var result: ParseResult
+    public var result: ParseResult {
+        didSet { resultEdited = true }
+    }
     /// The JSON as it crossed, for comparing results exactly.
     public var json: String
     public var timings: Timings
@@ -220,6 +222,17 @@ public struct Step: Sendable {
     /// The parse result itself, for a runtime session to evaluate.
     let parsed: ParsedProgram
     var previewEndsAtLineBreak = false
+    /// The app has changed `result` since the library decoded it. Until then
+    /// the result is JSON `parse` read, so it cannot nest too deeply.
+    var resultEdited = false
+
+    /// Whether `result`, as an app may have edited it, nests deeper than
+    /// `parse` reads: its JSON, or its root element (one level inside it).
+    /// Measured on explicit stacks, and only after an edit.
+    var nestsTooDeeply: Bool {
+        guard resultEdited else { return false }
+        return result.json.nestsTooDeeply || result.root?.nestsTooDeeply(at: 1) == true
+    }
 
     /// A syntactically closed final expression can still grow in a prefix.
     /// Only a completed line can be treated as settled while input is arriving.
@@ -247,7 +260,7 @@ public struct Step: Sendable {
     /// preview without reparsing or granting it interaction authority.
     public func asStreamingPreview() -> Step {
         Step(isStreaming: true, result: result, json: json, timings: timings, program: program, response: response,
-             parsed: parsed, previewEndsAtLineBreak: previewEndsAtLineBreak)
+             parsed: parsed, previewEndsAtLineBreak: previewEndsAtLineBreak, resultEdited: resultEdited)
     }
 
     /// Calls the core, then decodes, timing each part. Core thread only.

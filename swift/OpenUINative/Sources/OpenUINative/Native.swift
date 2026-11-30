@@ -14,6 +14,9 @@ import SwiftUI
 public struct ElementView: View {
     private enum Source {
         case element(Element, path: String)
+        /// An element an app edited past the depth `parse` reads, kept
+        /// without its props and drawn as the app's fallback.
+        case refused(Element, path: String)
         case live(LiveProgram)
     }
 
@@ -23,8 +26,25 @@ public struct ElementView: View {
 
     /// Draws `element` at its own path in the evaluated tree it came from;
     /// `path` is used only for an element without one (a parse result's).
+    ///
+    /// An element an app edited past the depth `parse` reads draws as the
+    /// fallback, given it without its props. The view keeps nothing of it,
+    /// and what the view was handed is released without a call frame per
+    /// level.
     public init(element: Element, path: String = ElementPath.root) {
-        source = .element(element, path: element.path ?? path)
+        let path = element.path ?? path
+        if element.nestsTooDeeply() {
+            source = .refused(element.withoutProps, path: path)
+            Element.release(consume element)
+        } else {
+            source = .element(element, path: path)
+        }
+    }
+
+    /// Whether this view refused its element for its depth (for tests).
+    var refusedForDepth: Bool {
+        if case .refused = source { return true }
+        return false
     }
 
     /// Draws the live program's evaluated tree; nothing while it has no root.
@@ -40,6 +60,8 @@ public struct ElementView: View {
             } else {
                 drawing.fallback(element, path)
             }
+        case let .refused(element, path):
+            drawing.fallback(element, path)
         case let .live(live):
             LiveRoot(live: live).id(ObjectIdentifier(live))
         }
@@ -128,7 +150,9 @@ public enum NativeComponents {
     ]
 
     /// The native view for `element`, or nil to draw it as a labeled box.
+    /// An element an app edited past the depth `parse` reads gets nil.
     public static func view(for element: Element, path: String) -> AnyView? {
+        guard !element.nestsTooDeeply() else { return nil }
         let props = PropReader(element: element)
         do {
             switch element.typeName {
@@ -469,7 +493,7 @@ struct ButtonView: View {
             live.attempt {
                 guard let element = live.current(element, form: formName) else { throw LiveProgram.stale }
                 if let form, primary, Self.validates(PropReader(element: element).value("action")),
-                   !form.validation.validate(enclosing: element, in: live, formName: formName) {
+                   !(try form.validation.validate(enclosing: element, in: live, formName: formName)) {
                     return
                 }
                 try live.run("action", of: element, message: label.plain, form: formName)
@@ -694,7 +718,7 @@ struct TableView: View {
             guard let live, live.acceptsInteractions else { return }
             live.attempt {
                 guard let current = live.current(element, form: formName) else { throw LiveProgram.stale }
-                if let form, !form.validation.validate(enclosing: current, in: live, formName: formName) { return }
+                if let form, !(try form.validation.validate(enclosing: current, in: live, formName: formName)) { return }
                 try live.runActionCell(row: row, column: column, of: current, form: formName)
             }
         }

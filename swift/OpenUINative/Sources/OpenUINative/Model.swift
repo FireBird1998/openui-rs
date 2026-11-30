@@ -32,7 +32,9 @@ public struct ValidationIssue: Sendable {
 /// One component instance in the tree.
 public struct Element: Sendable {
     public var typeName: String
-    public var props: [Prop]
+    public var props: [Prop] {
+        didSet { propsEdited = true }
+    }
     /// Still arriving: the statement or one of its parts isn't complete yet.
     public var partial: Bool
     public var hasDynamicProps: Bool
@@ -41,6 +43,11 @@ public struct Element: Sendable {
     /// which evaluation, and where in the tree. What a click or a write from
     /// it checks before it acts.
     var origin: Origin? = nil
+    /// The props were changed after the library decoded them, here or in a
+    /// copy this was made from. Every change inside the element, however
+    /// deep, sets the props again, so until then the element is a part of
+    /// JSON `parse` read and cannot nest too deeply.
+    var propsEdited = false
 
     /// Where the element sits in the live program's evaluated tree it came
     /// from; nil for a parse result's elements. `ElementView` draws an element
@@ -337,5 +344,109 @@ extension PropValue {
         case let .plan(plan): .object([("steps", .array(plan.steps))])
         case let .expression(json), let .scalar(json): json
         }
+    }
+}
+
+/// What is left of a depth measure: a prop value or JSON, at its depth in
+/// the JSON the value is (see `Element.json`).
+private enum DepthStep {
+    case prop(PropValue, Int)
+    case json(JSONValue, Int)
+}
+
+extension Element {
+    /// Whether this element's JSON (`json`), placed at `depth`, would be
+    /// refused by `parse` as nested too deeply, as
+    /// `json.nestsTooDeeply(at: depth)` says, but measured on an explicit
+    /// stack without building it. An element no one edited since it was
+    /// decoded is answered without a walk (see `propsEdited`).
+    func nestsTooDeeply(at depth: Int = 0) -> Bool {
+        guard propsEdited else { return false }
+        let limit = JSONValue.depthLimit
+        var pending: [DepthStep] = [.prop(.element(self), depth)]
+        while let step = pending.popLast() {
+            switch step {
+            case let .prop(value, depth):
+                switch value {
+                case let .element(element):
+                    // `{type, typeName, props: {…}, partial, hasDynamicProps}`.
+                    guard depth + 1 < limit else { return true }
+                    guard !element.props.isEmpty else { continue }
+                    guard depth + 2 < limit else { return true }
+                    pending.append(contentsOf: element.props.lazy.map { .prop($0.value, depth + 2) })
+                case let .list(items):
+                    guard !items.isEmpty else { continue }
+                    guard depth + 1 < limit else { return true }
+                    pending.append(contentsOf: items.lazy.map { .prop($0, depth + 1) })
+                case let .record(fields):
+                    guard !fields.isEmpty else { continue }
+                    guard depth + 1 < limit else { return true }
+                    pending.append(contentsOf: fields.lazy.map { .prop($0.value, depth + 1) })
+                case let .plan(plan):
+                    // `{steps: [...]}`.
+                    guard depth + 1 < limit else { return true }
+                    guard !plan.steps.isEmpty else { continue }
+                    guard depth + 2 < limit else { return true }
+                    pending.append(contentsOf: plan.steps.lazy.map { .json($0, depth + 2) })
+                case let .binding(marker):
+                    pending.append(.json(marker.json, depth))
+                case let .expression(json), let .scalar(json):
+                    pending.append(.json(json, depth))
+                }
+            case let .json(value, depth):
+                switch value {
+                case let .array(items):
+                    guard !items.isEmpty else { continue }
+                    guard depth + 1 < limit else { return true }
+                    pending.append(contentsOf: items.lazy.map { .json($0, depth + 1) })
+                case let .object(entries):
+                    guard !entries.isEmpty else { continue }
+                    guard depth + 1 < limit else { return true }
+                    pending.append(contentsOf: entries.lazy.map { .json($0.value, depth + 1) })
+                case .null, .bool, .number, .string:
+                    continue
+                }
+            }
+        }
+        return false
+    }
+
+    /// The element with no props: what a drawing refusing it shows.
+    var withoutProps: Element {
+        Element(typeName: typeName, props: [], partial: partial, hasDynamicProps: hasDynamicProps,
+                statementId: statementId, origin: origin)
+    }
+
+    /// Releases `element`, when this holds its last reference, without a
+    /// call frame per level, as `JSONValue.release` does: each element, list
+    /// and record hands its parts to a worklist before it is freed, and the
+    /// JSON inside goes to `JSONValue.release`. Parts the app still holds
+    /// are left to it.
+    static func release(_ element: consuming Element) {
+        var pending: [PropValue] = [.element(consume element)]
+        var json: [JSONValue] = []
+        while var next = pending.popLast() {
+            switch next {
+            case let .element(element):
+                next = .scalar(.null)
+                pending.append(contentsOf: element.props.lazy.map(\.value))
+            case let .list(items):
+                next = .scalar(.null)
+                pending.append(contentsOf: items)
+            case let .record(fields):
+                next = .scalar(.null)
+                pending.append(contentsOf: fields.lazy.map(\.value))
+            case let .binding(marker):
+                next = .scalar(.null)
+                json.append(marker.json)
+            case let .plan(plan):
+                next = .scalar(.null)
+                json.append(contentsOf: plan.steps)
+            case let .expression(value), let .scalar(value):
+                next = .scalar(.null)
+                json.append(value)
+            }
+        }
+        JSONValue.release(.array(json))
     }
 }

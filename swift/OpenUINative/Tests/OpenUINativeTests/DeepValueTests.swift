@@ -212,6 +212,178 @@ private func randomValue(_ rng: inout SplitMix, depth: Int) -> JSONValue {
         await releaseOnLargeStack(c)
     }
 
+    /// #346: the library's release of a value it holds the last reference
+    /// to, 50,000 deep as nested arrays or as an object chain, on a
+    /// cooperative-pool thread. Swift's own release of a nested enum recurses
+    /// once per level; with no help it crashed at 30,000 levels on the main
+    /// thread (exit 139) and at 2,000 on a cooperative-pool thread in a debug
+    /// build, which is why an app's own deep value is the app's to release
+    /// (`JSONValue`'s documentation). Each runs in a child process, so a
+    /// crash fails this test alone and shows its signal.
+    @Test(arguments: [false, true])
+    func theLibrarysReleaseDismantlesAValueFiftyThousandDeep(objects: Bool) async {
+        await #expect(processExitsWith: .success) { [objects] in
+            await Task.detached {
+                guard pthread_main_np() == 0 else { exit(4) }
+                let depth = 50_000
+                let a = objects ? nestedObjects(depth) : nestedArrays(depth)
+                let b = objects ? nestedObjects(depth) : nestedArrays(depth)
+                guard a == b, a.nestsTooDeeply else { exit(2) }
+                JSONValue.release(consume a)
+                JSONValue.release(consume b)
+            }.value
+        }
+    }
+
+    /// The release frees only what it holds the last reference to: parts
+    /// the app still holds are untouched.
+    @Test func theReleaseLeavesWhatTheAppStillHolds() {
+        let inner = nestedObjects(10)
+        let shared = JSONValue.array([inner, .object([("again", inner)])])
+        let kept = shared
+        JSONValue.release(shared)
+        #expect(inner == nestedObjects(10))
+        #expect(kept == .array([nestedObjects(10), .object([("again", nestedObjects(10))])]))
+        JSONValue.release(nil)
+    }
+
+    /// The boundaries' depth check agrees with `parse`: a value is too deep
+    /// exactly when `parse` refuses its text as nested too deeply, around the
+    /// limit, for arrays and objects, a scalar or an empty container at the
+    /// bottom, and one deep branch among shallow siblings.
+    @Test func theDepthCheckAgreesWithParse() {
+        func refusedByParse(_ value: JSONValue) -> Bool {
+            do { _ = try JSONValue.parse(value.compact); return false } catch { return error.reason == "nested too deeply" }
+        }
+        var checked = 0
+        var tooDeep = 0
+        for depth in (JSONValue.depthLimit - 3)...(JSONValue.depthLimit + 3) {
+            for bottom in [JSONValue.number(1), .array([]), .object([])] {
+                var arrays = bottom, objects = bottom
+                for _ in 0..<depth {
+                    arrays = .array([arrays])
+                    objects = .object([("x", objects)])
+                }
+                let wide = JSONValue.array([.number(0), .object([("a", .array([]))]), arrays, .string("s")])
+                for value in [arrays, objects, wide] {
+                    #expect(value.nestsTooDeeply == refusedByParse(value), "depth \(depth), bottom \(bottom.compact)")
+                    checked += 1
+                    if value.nestsTooDeeply { tooDeep += 1 }
+                }
+            }
+        }
+        #expect(checked == 7 * 3 * 3)
+        // Both answers occur: the range straddles the limit.
+        #expect(tooDeep > 0 && tooDeep < checked)
+        #expect(!JSONValue.null.nestsTooDeeply && !JSONValue.array([]).nestsTooDeeply)
+    }
+
+    /// #346 round 3: placed at a depth inside other JSON (the store keeps a
+    /// state variable's value one level under its name), a value is too deep
+    /// exactly when `parse` refuses the JSON it sits in.
+    @Test func theDepthCheckAtADepthAgreesWithParse() {
+        func refusedByParse(_ value: JSONValue) -> Bool {
+            do { _ = try JSONValue.parse(value.compact); return false } catch { return error.reason == "nested too deeply" }
+        }
+        var checked = 0
+        var tooDeep = 0
+        for place in 0...3 {
+            for depth in (JSONValue.depthLimit - place - 3)...(JSONValue.depthLimit - place + 1) {
+                for value in [nestedArrays(depth), nestedObjects(depth), .array([.number(0), nestedArrays(depth)])] {
+                    var placed = value
+                    for _ in 0..<place { placed = .object([("$v", placed)]) }
+                    #expect(value.nestsTooDeeply(at: place) == refusedByParse(placed), "depth \(depth) at \(place)")
+                    checked += 1
+                    if value.nestsTooDeeply(at: place) { tooDeep += 1 }
+                }
+            }
+        }
+        #expect(checked == 4 * 5 * 3)
+        #expect(tooDeep > 0 && tooDeep < checked)
+    }
+
+    /// An element's depth measure agrees with its JSON's, around the limit,
+    /// for each kind of prop value an app can put in it; an element no one
+    /// edited is answered without a walk, and `ElementView` and
+    /// `NativeComponents` refuse only one that is too deep.
+    @MainActor @Test func theElementDepthCheckAgreesWithItsJSON() throws {
+        let text = #"{"root":{"type":"element","typeName":"Stack","props":{"children":[]},"partial":false,"hasDynamicProps":false},"meta":{}}"#
+        let decoded = try #require(ParseResult(json: text, depthLimited: false, sizeLimited: false).root)
+        #expect(!decoded.propsEdited && !decoded.nestsTooDeeply())
+        func wrapped(_ inner: PropValue, _ levels: Int, _ kind: Int) -> PropValue {
+            var value = inner
+            for _ in 0..<levels {
+                switch kind {
+                case 0: value = .list([value])
+                case 1: value = .record([Prop(name: "r", value: value)])
+                default:
+                    var element = decoded
+                    element.props = [Prop(name: "children", value: value)]
+                    value = .element(element)
+                }
+            }
+            return value
+        }
+        let bottoms: [PropValue] = [
+            .scalar(.number(1)), .scalar(.array([])), .list([]), .expression(.object([("k", .string("Ref"))])),
+            .binding(BindingMarker(target: "$v", json: .object([("__reactive", .string("assign"))]))),
+            .plan(ActionPlan(steps: [.object([("type", .string("Run"))])])), .plan(ActionPlan(steps: [])),
+        ]
+        var checked = 0
+        var tooDeep = 0
+        for kind in 0...2 {
+            let per = kind == 2 ? 2 : 1
+            for levels in ((JSONValue.depthLimit - 6) / per)...((JSONValue.depthLimit + 2) / per) {
+                for bottom in bottoms {
+                    var element = decoded
+                    element.props = [Prop(name: "children", value: wrapped(bottom, levels, kind))]
+                    for place in [0, 1] {
+                        let measured = element.nestsTooDeeply(at: place)
+                        #expect(measured == element.json.nestsTooDeeply(at: place), "kind \(kind), \(levels) levels at \(place)")
+                        checked += 1
+                        if measured { tooDeep += 1 }
+                    }
+                    #expect(ElementView(element: element).refusedForDepth == element.nestsTooDeeply())
+                    if element.nestsTooDeeply() { #expect(NativeComponents.view(for: element, path: "/") == nil) }
+                }
+            }
+        }
+        #expect(checked > 0 && tooDeep > 0 && tooDeep < checked)
+        #expect(!ElementView(element: decoded).refusedForDepth)
+    }
+
+    /// A step the app did not edit is not measured; one it edited is,
+    /// through its JSON or its root.
+    @Test func aStepIsMeasuredOnlyAfterAnEdit() async throws {
+        let library = try await Core().library(schema: #"{"$defs": {"TextContent": {"properties": {"text": {"type": "string"}}}}}"#)
+        let step = try await Core().parseOneShot("root = TextContent(\"hi\")", library: library)
+        #expect(!step.resultEdited && !step.nestsTooDeeply)
+        var edited = step
+        edited.result.json = nestedArrays(JSONValue.depthLimit - 1)
+        #expect(edited.resultEdited && !edited.nestsTooDeeply)
+        edited.result.json = nestedArrays(JSONValue.depthLimit)
+        #expect(edited.nestsTooDeeply && edited.asStreamingPreview().nestsTooDeeply)
+        var rooted = step
+        // The root sits one level inside the result, its props' values two
+        // more inside it.
+        rooted.result.root?.props[0].value = .scalar(nestedArrays(JSONValue.depthLimit - 4))
+        #expect(!rooted.nestsTooDeeply)
+        rooted.result.root?.props[0].value = .scalar(nestedArrays(JSONValue.depthLimit - 3))
+        #expect(rooted.nestsTooDeeply)
+    }
+
+    /// The element release frees only what it holds the last reference to.
+    @Test func theElementReleaseLeavesWhatTheAppStillHolds() throws {
+        let text = #"{"root":{"type":"element","typeName":"Stack","props":{"children":[]},"partial":false,"hasDynamicProps":false},"meta":{}}"#
+        var element = try #require(ParseResult(json: text, depthLimited: false, sizeLimited: false).root)
+        let inner = nestedObjects(10)
+        element.props[0].value = .list([.scalar(inner), .record([Prop(name: "e", value: .element(element))])])
+        let kept = element
+        Element.release(element)
+        #expect(inner == nestedObjects(10))
+        #expect(kept.json == element.json)
+    }
+
     /// The standard library's `Array ==` answers true for two arrays sharing
     /// one buffer without comparing elements; the old `==` relied on it.
     @Test func arrayEqualityShortcut() {

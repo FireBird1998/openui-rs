@@ -266,6 +266,10 @@ public final class LiveProgram {
     /// replacement is atomic, including initialization, evaluation and native
     /// display admission. A refused show preserves both sessions and drawings.
     public func show(_ step: Step, persisted: JSONValue? = nil) throws(OpenUIError) {
+        try Self.admit(persisted)
+        // The step is kept for as long as it is drawn, so one an app edited
+        // past the depth `parse` reads is refused before anything changes.
+        guard !step.nestsTooDeeply else { throw OpenUIError(.invalidJSON, JSONValue.nestsTooDeeplyReason) }
         let oldDisplay = display
         let oldCompleteDisplay = completeDisplay
         pendingResponse = nil
@@ -449,6 +453,7 @@ public final class LiveProgram {
     /// A preview projection refusal is reported in failure; the admitted
     /// complete write survives and is visible after discarding/finishing it.
     public func set(_ name: String, to value: JSONValue?) throws(OpenUIError) {
+        try Self.admit(value, at: 1)
         try bridged {
             _ = try onQueryClock { try $0.set(name: name, json: value?.compact) }
             let warning = mirror { _ = try $0.set(name: name, json: value?.compact) }
@@ -466,9 +471,11 @@ public final class LiveProgram {
     public func write(_ marker: BindingMarker, _ value: JSONValue) throws(OpenUIError) {
         guard acceptsInteractions else { throw interactionError }
         guard let origin = marker.origin, origin.program == id else { throw Self.stale }
+        try Self.admit(marker.json)
         if origin.generation != generation {
             guard case let .binding(now)? = locate(origin.steps)?.value, now.json == marker.json else { throw Self.stale }
         }
+        try Self.admit(value, at: 1)
         try bridged {
             _ = try onQueryClock { try $0.writeBinding(marker: marker.json.compact, json: value.compact) }
             try refresh()
@@ -500,6 +507,7 @@ public final class LiveProgram {
     /// that writes its field itself (such as Chips) gives its name. Complete
     /// admission determines success; preview refusals are reported in failure.
     public func setField(form: String?, componentType: String? = nil, name: String, to value: JSONValue?) throws(OpenUIError) {
+        try Self.admit(value)
         try bridged {
             _ = try onQueryClock { try $0.setField(form: form, componentType: componentType, name: name, json: value?.compact, save: true) }
             let warning = mirror {
@@ -519,6 +527,7 @@ public final class LiveProgram {
     /// single selection is cleared; a binding refuses undefined (`.refusedWrite`).
     public func enter(_ value: JSONValue?, into element: Element, form: String? = nil) throws(OpenUIError) {
         guard acceptsInteractions else { throw interactionError }
+        try Self.admit(element)
         guard let element = current(element, form: form) else { throw Self.stale }
         let props = PropReader(element: element)
         let name: String
@@ -567,6 +576,9 @@ public final class LiveProgram {
     package func current(_ element: Element, form: String?) -> Element? {
         guard let origin = element.origin, origin.program == id else { return nil }
         if origin.generation == generation { return element }
+        // An element deeper than the tree can hold is not what was drawn;
+        // it is not turned into JSON level by level to find that out.
+        guard !element.nestsTooDeeply() else { return nil }
         guard let found = locate(origin.steps), case let .element(now)? = found.value,
               found.form == form, now.json == element.json else { return nil }
         return now
@@ -597,6 +609,25 @@ public final class LiveProgram {
         return nil
     }
 
+    /// Refuses an app's value deeper than `parse` reads, as the core refuses
+    /// host JSON past its own depth limit, before anything changes. The app
+    /// keeps the value: this only borrows it. `depth` is where the value
+    /// will sit in what the library reads back: the store's snapshot keeps a
+    /// state variable's value one level under its name, so `set` and `write`
+    /// pass 1, and a value the store would keep but the snapshot could not
+    /// be read with is refused before the session takes it.
+    static func admit(_ value: JSONValue?, at depth: Int = 0) throws(OpenUIError) {
+        guard value?.nestsTooDeeply(at: depth) == true else { return }
+        throw OpenUIError(.invalidJSON, JSONValue.nestsTooDeeplyReason)
+    }
+
+    /// Refuses an element an app edited past the depth `parse` reads (its
+    /// props are public), as `admit` refuses a value: no tree holds one.
+    static func admit(_ element: Element) throws(OpenUIError) {
+        guard element.nestsTooDeeply() else { return }
+        throw OpenUIError(.invalidJSON, JSONValue.nestsTooDeeplyReason)
+    }
+
     static let stale = OpenUIError(.stale, "the program changed since this was drawn, so nothing was done")
     /// Why an interaction is refused while `acceptsInteractions` is false:
     /// the response bundle's error when it has one, otherwise streaming.
@@ -623,6 +654,7 @@ public final class LiveProgram {
     public func run(_ prop: String, of element: Element, message: String, form: String? = nil) throws(OpenUIError) {
         guard !bundleBlocksActions else { return }
         guard !isStreaming else { throw Self.streaming }
+        try Self.admit(element)
         guard let element = current(element, form: form), let origin = element.origin else { throw Self.stale }
         guard let found = locate(origin.steps + [prop]) else {
             throw OpenUIError(.invalidHandle, "nothing at \(origin.path) in the tree")
