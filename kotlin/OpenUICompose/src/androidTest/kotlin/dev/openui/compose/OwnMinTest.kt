@@ -331,6 +331,7 @@ class OwnMinTest {
                 fallback = { Box(Modifier.testTag("app")) },
             ),
         )
+        val wrong = ArrayList<String>()
         for ((name, overriding) in overrides) {
             // A new tree each time, so OwnMin starts empty under the overriding drawing.
             drawing = ElementDrawing()
@@ -344,8 +345,11 @@ class OwnMinTest {
             compose.waitForIdle()
             val switched = names.associateWith { compose.drawnText(it).let { d -> d.box to d.rect.left.toInt() } }
             Log.i("OpenUICompose", "OwnMinTest override switched from $name: unwrapped (box to left) $unwrapped, after the switch $switched")
-            for (word in names) assertEquals("after switching from $name, $word has its unwrapped box and place", unwrapped.getValue(word), switched.getValue(word))
+            for (word in names) if (unwrapped.getValue(word) != switched.getValue(word)) {
+                wrong += "after switching from $name, $word: (box, left) ${switched.getValue(word)}, unwrapped ${unwrapped.getValue(word)}"
+            }
         }
+        assertTrue("each word has its unwrapped box and place after each switch:\n" + wrong.joinToString("\n"), wrong.isEmpty())
     }
 
     /** Words of 2 to 5 letters, more than 4,096 units, then [word]: a long text whose minimum is [word]'s. */
