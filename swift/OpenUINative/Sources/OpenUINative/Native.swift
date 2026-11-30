@@ -1181,9 +1181,11 @@ private struct SemiCircularPie: View {
                         RoundedRectangle(cornerRadius: 2).fill(color(index))
                             .frame(width: 10, height: 10).frame(width: 32)
                             .accessibilityHidden(true)
-                        Text(verbatim: slice.series).lineLimit(1)
+                        // Plain String initialisers (a String variable is shown verbatim), so the
+                        // rendering differential's Text instrumentation sees the legend text.
+                        Text(slice.series).lineLimit(1)
                         Spacer(minLength: 2)
-                        Text((total > 0 ? value / total : 0), format: .percent.precision(.fractionLength(1)))
+                        Text((total > 0 ? value / total : 0).formatted(.percent.precision(.fractionLength(1))))
                     }
                     .font(.caption)
                     .padding(.horizontal, 8)
