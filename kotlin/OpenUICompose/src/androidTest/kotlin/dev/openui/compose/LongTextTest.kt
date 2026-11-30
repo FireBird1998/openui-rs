@@ -26,6 +26,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -719,8 +721,10 @@ class LongTextTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
-                Surface {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                // The whole window wide: a Surface clips to its own size, so
+                // one as narrow as the text would hide what spills past it.
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                         val width = with(androidx.compose.ui.platform.LocalDensity.current) { widthPx.toDp() }
                         Box(Modifier.width(width)) { OpenUIText(text, MaterialTheme.typography.bodyLarge) }
                     }
