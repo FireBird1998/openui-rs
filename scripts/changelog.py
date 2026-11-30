@@ -272,8 +272,9 @@ def run(root, mode):
         print(f"changelog: CHANGELOG.md holds every fragment ({took} taken in)")
         return 0
     if wanted == current:
-        note = f"; waiting for --write: {', '.join(waiting)}" if waiting else ""
-        print(f"changelog: CHANGELOG.md matches {CHANGES}/{ORDER}{note}")
+        note = f": {', '.join(waiting)}" if waiting else ""
+        print(f"changelog: CHANGELOG.md matches {CHANGES}/{ORDER}; "
+              f"{len(waiting)} fragment(s) waiting for --write, not yet in CHANGELOG.md{note}")
         return 0
     diff = list(
         difflib.unified_diff(
@@ -485,6 +486,7 @@ def self_test():
         tree(root, {"455.md": high}, changelog=listed)
         status, out = script(root, "--check")
         assert status == 0 and "455.md" in out, f"--check refused a waiting fragment:\n{out}"
+        assert "1 fragment(s) waiting" in out, f"--check did not count the waiting fragment:\n{out}"
         # A malformed fragment fails --check and --write, naming the file,
         # and --write then leaves both files alone.
         tree(root, {"456.md": ""})
