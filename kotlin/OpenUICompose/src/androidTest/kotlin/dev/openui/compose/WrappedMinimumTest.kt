@@ -105,9 +105,10 @@ class WrappedMinimumTest {
      * next Card's opaque surface hides its ink, wrapped or not (README, the
      * hidden-ink case). Its box and place are still checked. #317 removes the
      * default Card's surface, and its ink is asked for again then (CSS paints
-     * an earlier sibling's overflowing text above a later sibling's
-     * background, CSS 2.1 Appendix E, so upstream shows it even over a `sunk`
-     * Card).
+     * flex items atomically in order-modified document order, CSS Flexible
+     * Box Layout Level 1 section 4.3, so a later opaque item covers it in a
+     * browser too; upstream shows it only because its default Card is
+     * transparent).
      */
     private fun hiddenUnderTheNextCard(source: String): Set<String> {
         if (source != tree1) return emptySet()

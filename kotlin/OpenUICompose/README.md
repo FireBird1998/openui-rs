@@ -185,12 +185,13 @@ height constraints").
 - **Hidden ink under the next Card (until #317).** A row's content that
   overflows a growing Card lies under the next Card's opaque surface (tree 1:
   the third word under the second Card), the same with or without a wrapper.
-  Upstream shows it: in CSS an earlier sibling's overflowing text paints
-  above a later sibling's background, since within one stacking context
-  backgrounds paint before inline content (CSS 2.1, Appendix E), so it is
-  seen even over a `sunk` Card. #317 removes the default Card's surface
-  (upstream's default card has no visible surface), and the tests ask for
-  that ink again then.
+  CSS paints it the same way: flex items paint atomically, as inline blocks
+  do, in order-modified document order (CSS Flexible Box Layout Level 1,
+  section 4.3), so a later item, its background included, paints over an
+  earlier item's overflow. Upstream shows the word only because its default
+  Card is transparent (react-ui's default `card` variant has no surface); a
+  later `sunk` Card, which has one, covers it there too. #317 removes the
+  default Card's surface, and the tests ask for that ink again then.
 - **Scale and rotate.** A wrapper that scales or rotates draws outside the
   box by the app's choice; the layout is the unscaled one.
 - **An empty `Box {}` wrapper** draws nothing of the element.
@@ -282,10 +283,12 @@ shown, not in what a program means.
   border), `sunk` 18 px, `clear` 18 px at the sides only; here a Card has
   Material 3's 16 dp (4 dp for `clear`), so nested Cards run out of width
   sooner than upstream's, and their content spills sooner.
-- **Spilled content and the next item.** A browser paints overflowing text
-  above the next item's background; Compose draws the next item over what
-  spilled into it, so a Card's or Callout's surface beside a Card that shrank
-  in a row can cover the end of its content.
+- **Spilled content and the next item.** A later item is drawn over what
+  an earlier one spilled into it, as a browser paints flex items (atomically,
+  in order-modified document order: CSS Flexible Box Layout Level 1, section
+  4.3), so a Card's or Callout's surface beside a Card that shrank in a row
+  covers the end of its content. Upstream's default Card has no surface, so
+  there a default Card covers nothing; here it does until #317.
 - **A text's minimum width.** A Material `Text` (4,096 units or fewer) gives
   Compose's own minimum width, the widest of its ten longest runs between
   break opportunities, so a shorter but wider run can be broken inside the
