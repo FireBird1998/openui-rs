@@ -187,19 +187,39 @@ class FormInHost<A : ComponentActivity>(private val compose: AndroidComposeTestR
 
     /** Fills the form, opens the Select and picks, and submits; one event carries the form's state. */
     fun fillPickAndSubmit(where: String, keyboard: Boolean = false) {
+        // Where the real keyboard is, step by step, in the log.
+        fun step(name: String) {
+            if (!keyboard) return
+            compose.waitForIdle()
+            var focus = "none"
+            compose.runOnUiThread { focus = compose.activity.window.decorView.findFocus()?.javaClass?.simpleName ?: "none" }
+            Log.i("OpenUICompose", "FormInHost $where keyboard after $name: visible=${keyboardVisible()} focus=$focus")
+        }
+        step("start")
         type("Name", "Ada", keyboard)
         until("$where: the name is written") { live.value("\$name") == JsonPrimitive("Ada") }
+        step("the name")
         type("Email", "ada@example.com", keyboard)
         until("$where: the email is written") { stored("email") == JsonPrimitive("ada@example.com") }
+        step("the email")
+        // Typed into both fields with the real keyboard, it is still up. The
+        // Select's menu (a popup window) takes the focus next, and Android
+        // hides the keyboard then, as a browser closes it when a select is
+        // tapped: measured on the arm64 emulator, visible after the email,
+        // hidden once the menu opened, after the pick and after Send.
+        if (keyboard) assertTrue("$where: the keyboard is still up after typing both fields", keyboardVisible())
         bringIntoView("Colour")
         node("Colour").performTouchInput { click() }
         val inMenu = hasText("Blue") and hasAnyAncestor(isPopup())
         until("$where: the Select's menu opens") { compose.onAllNodes(inMenu).fetchSemanticsNodes().isNotEmpty() }
+        step("the Select's menu opened")
         compose.onNode(inMenu).performClick()
         until("$where: the pick is written") { stored("colour") == JsonPrimitive("blue") }
+        step("the pick")
         bringIntoView("Send")
         node("Send").performClick()
         until("$where: Send submits") { events.isNotEmpty() }
+        step("Send")
         compose.waitForIdle()
         assertEquals("$where: one submit", 1, events.size)
         val form = (events.single().formState as JsonObject)["signup"] as JsonObject
@@ -283,8 +303,10 @@ class LandscapeFormTest {
         Log.i("OpenUICompose", "LandscapeFormTest: host $before px before the keyboard, ${f.hostHeight()} px with it")
         f.everyFieldIsDrawn("landscape, keyboard up")
         assertTrue("the keyboard is up while every field is drawn", f.keyboardVisible())
+        // Asserts the keyboard is up after typing; the Select's menu then
+        // hides it (fillPickAndSubmit), so after the submit it is down and
+        // the host keeps its padding for it.
         f.fillPickAndSubmit("landscape, keyboard up", keyboard = true)
-        assertTrue("the keyboard is still up after the submit", f.keyboardVisible())
-        f.everyFieldIsDrawn("landscape, keyboard up, filled")
+        f.everyFieldIsDrawn("landscape, host short of the keyboard, filled")
     }
 }
