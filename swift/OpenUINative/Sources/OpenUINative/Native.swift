@@ -384,11 +384,19 @@ struct StackView: View {
         case "clear":
             content.padding(4)
         default:
+            // The shadow is the card's box only. On the whole card, SwiftUI
+            // shadows every element inside it, and nested cards shadowed each
+            // other's shadows: each level doubled the drawing work, so 20
+            // cards took seconds and the 128 the core admits never finished
+            // (#282).
             content
                 .padding(16)
-                .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                .background {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(.background)
+                        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+                }
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-                .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
         }
     }
 }
@@ -577,16 +585,41 @@ struct TagView: View {
     }
 }
 
+/// Callout and TextCallout, as the #282 audit records upstream's react-ui
+/// drawing them (packages/react-ui/src/genui-lib/Callout/index.tsx and
+/// TextCallout/index.tsx at the renderer commit in reference/UPSTREAM).
 struct CalloutView: View {
+    /// The look drawn, a `Tone` word.
     let variant: String
     let title: TextPiece?
     let description: TextPiece?
 
     init(_ props: PropReader) throws {
-        variant = props.keyword("variant", "neutral")
         title = try props.optionalText("title")
         description = try props.optionalText("description")
-        if title == nil, description == nil, !props.element.partial { throw PropReader.Unusable() }
+        if props.element.typeName == "TextCallout" {
+            // Every prop is optional: with no text it is an empty callout.
+            variant = props.keyword("variant", "neutral")
+        } else {
+            variant = Self.calloutLook(props.keyword("variant", "info"))
+            if title == nil, description == nil, !props.element.partial { throw PropReader.Unusable() }
+        }
+    }
+
+    init(variant: String, title: TextPiece?, description: TextPiece?) {
+        self.variant = variant
+        self.title = title
+        self.description = description
+    }
+
+    /// Callout's look for its variant: "error" takes the warning look, and an
+    /// absent or unknown variant the info look.
+    static func calloutLook(_ variant: String) -> String {
+        switch variant {
+        case "info", "warning", "success", "neutral": variant
+        case "error": "warning"
+        default: "info"
+        }
     }
 
     var body: some View {

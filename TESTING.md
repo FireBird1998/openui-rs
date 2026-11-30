@@ -4367,6 +4367,41 @@ track, and the legend's swatches below the plot.
 296-point row and the plot and legend positions at the breakpoint.
 The image includes space around the whole chart to expose overflowing paint.
 
+## React-ui callouts and the deepest layout nesting (#282)
+
+`CalloutDrawingTests` compares SwiftUI's offscreen pixels. A Callout drawn
+`"error"` matches one drawn `"warning"`. An absent or unknown variant matches
+`"info"`. The core drops a Callout whose required variant is null or not one
+of its words, so the test reaches those looks two ways: through a live
+program's evaluated `$v` (an unknown word, `"danger"`, `"ERROR"`, null, a
+number, a boolean) and through elements built directly (no variant prop, null,
+a number, a list). `info`, `warning`, `success` and `neutral` stay four
+distinct looks. TextCallout keeps its own variants, `"danger"` among them.
+With no title or description, a TextCallout draws an empty callout, not the
+fallback box. That empty callout is also checked on its pixels alone, so a
+blank picture cannot pass: a fill at the tone's 0.1, a stronger border, a
+rounded corner, and a near-opaque icon of at least 20 points in the leading
+padding, blue for `"info"` and grey for neutral.
+
+`NestingDrawingTests` holds Card, Stack and a mixed chain at the deepest
+nesting the core admits: 128 elements, either 128 containers with nothing in
+the innermost or 127 around a TextContent. One more is `depthLimited`. Each
+chain is drawn unscrolled, as wide as it needs. It is also drawn in a 640 by
+480 scroll view in a hosting view, because ImageRenderer leaves out a scroll
+view's content. The hosting view sits in a window far off screen, as in
+`LargeDataTests`: with no window, the scroll view lays none of its content
+out. The test scrolls it to the centre of the content, where the innermost
+element is. Every level must reach the drawing hook, and none may fall back.
+Where the innermost element draws something (the TextContent, or an empty
+Card's box), the picture must change when only that element is hidden, so it
+was painted, not only built. ImageRenderer paints no TextContent straight
+inside a plain Stack (its lazy column) at any depth, even one, so a leaf in a
+plain Stack is checked in the scroll view only. The mixed chain cycles
+through every Card variant and Stack shape. Before #282, Card's shadow covered the whole card, and nested
+cards shadowed each other's shadows: 20 cards took seconds, and the 128-level
+drawing ran past the 60-second test watchdog. Neither suite needs display
+frames.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded

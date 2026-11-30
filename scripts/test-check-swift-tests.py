@@ -587,6 +587,7 @@ sys.exit(gate([root]))
         "everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()",
     )
     FRAME_TESTS = (
+        "layoutContainersDrawAtTheDeepestNesting(_:_:)",
         "markdownTableSelectedTextCanBeCopied()",
         "codeCopyWritesToTheSystemPasteboard()",
         "codeHorizontalSwipeScrollsOnlyTheBody()",
