@@ -1,5 +1,7 @@
 # Changelog
 
+Entries since the last assembly are in `changes/`, waiting for `scripts/changelog.py --write` (see docs/agents/changelog.md).
+
 ## Unreleased
 
 - The Swift core library draws `Button` with variant `"ghost"` as tertiary,

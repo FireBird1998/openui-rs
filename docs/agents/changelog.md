@@ -11,7 +11,7 @@ CHANGELOG.md's "## Unreleased" list is assembled from `changes/` by `scripts/cha
 
 ## Assembling
 
-- **`python3 scripts/changelog.py --write`** takes the waiting fragments in: it puts them at the top of the Unreleased list, the highest ticket first (the list reads newest first) and a ticket's entries in their numbered order, a blank line after each, and adds them to `changes/order.txt`. Run it in a pull request of its own when the list should catch up, and before a release.
+- **`python3 scripts/changelog.py --write`** takes the waiting fragments in: it puts them at the top of the Unreleased list, the highest ticket first (the list reads newest first) and a ticket's entries in their numbered order, a blank line after each, and adds them to `changes/order.txt`. Run it only at a release, or when the maintainer asks to read the changelog, in a pull request of its own (PM, 2026-11-30): a regular assembling pull request would be one more thing to conflict and watch. Until then CHANGELOG.md is not complete; its first line says so, and `--check` prints how many fragments are waiting.
 - **`changes/order.txt`** lists the fragments CHANGELOG.md holds, in its order; a blank line there is a blank line in CHANGELOG.md. The 106 entries the list held on 2026-11-30 keep their order and spacing at its bottom.
 - **`--check`**, in CI's `changes` job and `scripts/check.sh`, fails when CHANGELOG.md's Unreleased list is not exactly the listed fragments: a hand edit, an entry added by hand, or a fragment edited without `--write`.
 - **`--self-test`** runs the script's own cases in a temporary folder, also in CI.
