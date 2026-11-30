@@ -20,4 +20,4 @@ CodeGraph first: run `scripts/codegraph.sh` once per checkout, then `codegraph e
 
 ### Changelog
 
-A pull request adds its entry as `changes/<ticket>.md` and never edits CHANGELOG.md or `changes/order.txt`; `python3 scripts/changelog.py --check` checks it. A release assembles the Unreleased list by hand from `changes/` in `order.txt` order, and `--check` verifies the result; an automated assembler is a separate future ticket (ticket to follow). See `docs/agents/changelog.md`.
+A pull request adds its entry as `changes/<ticket>.md` and never edits CHANGELOG.md or `changes/order.txt`; `python3 scripts/changelog.py --check` checks it. A release assembles the Unreleased list by hand from `changes/` in `order.txt` order, and `--check` verifies the result; an automated assembler is a separate future ticket (#464). See `docs/agents/changelog.md`.
