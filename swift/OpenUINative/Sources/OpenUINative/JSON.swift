@@ -2,6 +2,10 @@ import Foundation
 
 /// A JSON value that keeps object keys in the order they were written, which
 /// Foundation's decoders don't. Props are drawn in the core's order.
+///
+/// Swift frees a recursive enum recursively, so a value an app builds deeper
+/// than its thread's stack allows is the app's to release; the library
+/// refuses and safely releases what it is handed above the depth limit.
 public enum JSONValue: Sendable, Equatable {
     case null
     case bool(Bool)
@@ -179,6 +183,62 @@ extension JSONValue {
         reader.skipSpace()
         guard reader.at == reader.bytes.count else { throw reader.fail("trailing text") }
         return value
+    }
+
+    /// Whether `parse` would refuse this value's text as nested too deeply:
+    /// something in it sits at depth `Reader.maxDepth` or more (root is depth
+    /// zero; an empty array or object adds no level below it). Measured on an
+    /// explicit stack, so any depth is measured without overflowing.
+    var nestsTooDeeply: Bool { nestsTooDeeply(at: 0) }
+
+    /// The same, for this value placed at `depth` inside other JSON: the
+    /// store, say, keeps a state variable's value one level under its name.
+    func nestsTooDeeply(at depth: Int) -> Bool {
+        var pending: [(value: JSONValue, depth: Int)] = [(self, depth)]
+        while let (value, depth) = pending.popLast() {
+            switch value {
+            case let .array(items):
+                guard !items.isEmpty else { continue }
+                guard depth + 1 < Reader.maxDepth else { return true }
+                pending.append(contentsOf: items.lazy.map { ($0, depth + 1) })
+            case let .object(entries):
+                guard !entries.isEmpty else { continue }
+                guard depth + 1 < Reader.maxDepth else { return true }
+                pending.append(contentsOf: entries.lazy.map { ($0.value, depth + 1) })
+            case .null, .bool, .number, .string:
+                continue
+            }
+        }
+        return false
+    }
+
+    /// The depth `parse` refuses at, for the library's refusals of app values.
+    static var depthLimit: Int { Reader.maxDepth }
+
+    /// The reason given where an app's value nests deeper than `parse` reads,
+    /// in the core's wording for host JSON past its own limit.
+    static var nestsTooDeeplyReason: String { "JSON nests deeper than \(depthLimit) levels" }
+
+    /// Releases `value`, when this holds its last reference, without a call
+    /// frame per level: each array or object hands its children to a
+    /// worklist before it is freed, so each child is freed from the worklist
+    /// rather than from inside its parent. Parts the app still holds are left
+    /// to it.
+    static func release(_ value: consuming JSONValue?) {
+        guard let value = consume value else { return }
+        var pending: [JSONValue] = [consume value]
+        while var next = pending.popLast() {
+            switch next {
+            case let .array(items):
+                next = .null
+                pending.append(contentsOf: items)
+            case let .object(entries):
+                next = .null
+                pending.append(contentsOf: entries.lazy.map(\.value))
+            case .null, .bool, .number, .string:
+                continue
+            }
+        }
     }
 }
 

@@ -212,6 +212,14 @@ public struct QueryIssue: Sendable, Equatable {
         do {
             try Task.checkCancellation()
             let value = try await provider(name, parsed)
+            // A result deeper than `parse` reads is the call's tool error, as
+            // one past the core's limits is; this task holds its last
+            // reference, on a small cooperative-pool stack, so it is
+            // dismantled rather than freed level by level.
+            guard !value.nestsTooDeeply else {
+                JSONValue.release(consume value)
+                return failed("tool result nests deeper than the depth limit of \(JSONValue.depthLimit) levels")
+            }
             return JSONValue.object([("value", value)]).compact
         } catch let error as ToolProviderError {
             switch error {

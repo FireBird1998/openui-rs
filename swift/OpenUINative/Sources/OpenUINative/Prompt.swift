@@ -166,7 +166,20 @@ extension Core {
     /// `generateSystemPrompt({library, promptOptions})` gives it. `library`
     /// is the library's prompt spec (upstream's `library.toSpec()`).
     public func systemPrompt(library: JSONValue, options: PromptOptions = PromptOptions()) async throws(OpenUIError) -> String {
-        try await systemPrompt(spec: JSONValue.object([("library", library), ("promptOptions", options.json)]).compact)
+        let schemas = (options.tools ?? []).flatMap { tool -> [JSONValue?] in
+            guard case let .spec(spec) = tool else { return [] }
+            return [spec.inputSchema, spec.outputSchema]
+        }
+        try Self.admitSpec([library] + schemas)
+        return try await systemPrompt(spec: JSONValue.object([("library", library), ("promptOptions", options.json)]).compact)
+    }
+
+    /// Refuses an app's spec value deeper than `parse` reads, as the core
+    /// refuses a prompt spec past its own depth limit. Each value is checked
+    /// alone: the levels the spec wraps around it are the core's to judge.
+    private static func admitSpec(_ values: [JSONValue?]) throws(OpenUIError) {
+        guard values.contains(where: { $0?.nestsTooDeeply == true }) else { return }
+        throw OpenUIError(.invalidPromptSpec, "invalid prompt spec: " + JSONValue.nestsTooDeeplyReason)
     }
 
     /// OpenUI Cloud's config block, which takes the place of the system
@@ -181,6 +194,7 @@ extension Core {
         options: CloudPromptOptions = CloudPromptOptions(),
         instructions: String? = nil
     ) async throws(OpenUIError) -> String {
+        try Self.admitSpec([library])
         var spec: [(key: String, value: JSONValue)] = [("cloud", .bool(true))]
         if let library { spec.append(("library", library)) }
         spec.append(("promptOptions", options.json))

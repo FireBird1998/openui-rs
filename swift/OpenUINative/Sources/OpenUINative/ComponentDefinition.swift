@@ -161,6 +161,14 @@ private final class FunctionCallback: LibraryFunction {
         do {
             let arguments = try JSONValue.parse(argumentsJson)
             let result = try implementation(arguments)
+            // A result deeper than `parse` reads is refused as one too long
+            // is. The core calls this on a small stack and this holds the
+            // result's last reference, so it is dismantled, not freed level
+            // by level.
+            guard !result.nestsTooDeeply else {
+                JSONValue.release(consume result)
+                throw OpenUIError(.limitExceeded, "host function result depth limit")
+            }
             guard let json = result.compact(byteLimit: defaultHostByteLimit) else {
                 throw OpenUIError(.limitExceeded, "host function result byte limit")
             }

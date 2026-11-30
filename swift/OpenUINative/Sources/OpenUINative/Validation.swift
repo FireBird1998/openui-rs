@@ -373,7 +373,9 @@ package final class FormValidation {
     ]
 
     /// Read the current enclosing form for a current, already checked click.
-    func validate(enclosing element: Element, in live: LiveProgram, formName: String?) -> Bool {
+    /// Throws, checking nothing, when an app's registered reader returns a
+    /// value deeper than `parse` reads; the click's `attempt` reports it.
+    func validate(enclosing element: Element, in live: LiveProgram, formName: String?) throws(OpenUIError) -> Bool {
         guard let form = live.enclosingForm(of: element) else { return true }
         var fields: [(String, Element, [ValidationRule])] = []
         func walk(_ value: PropValue) {
@@ -407,7 +409,14 @@ package final class FormValidation {
         for (name, element, rules) in fields {
             let value: JSONValue?
             if let reader = live.validationComponents[element.typeName] {
-                value = reader(element, live, formName)
+                let read = reader(element, live, formName)
+                // This holds the read value's last reference: dismantle one
+                // that is too deep rather than free it level by level.
+                guard read?.nestsTooDeeply != true else {
+                    JSONValue.release(consume read)
+                    throw OpenUIError(.invalidJSON, "\(element.typeName) \"\(name)\" validation value: \(JSONValue.nestsTooDeeplyReason)")
+                }
+                value = read
             } else if element.typeName == "Chips" || element.typeName == "OptionCards" {
                 value = SelectionField.validationValue(PropReader(element: element), live: live, form: formName, name: name)
             } else {

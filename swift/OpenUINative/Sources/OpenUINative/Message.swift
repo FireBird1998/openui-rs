@@ -3,6 +3,8 @@ import OpenUIFFI
 // The message binding admits the JSON of the parts under MAX_PROGRAM_SIZE.
 private let messageByteLimit = 1024 * 1024
 private let messageTooLarge = OpenUIError(.limitExceeded, "message exceeds the program-size limit")
+/// The core's refusal of message JSON past its depth limit, word for word.
+private let messageTooDeep = OpenUIError(.limitExceeded, "message JSON exceeds the depth limit")
 
 /// The winning content section, its marker attributes, and any following context or end marker.
 public struct ParsedMessage: Sendable {
@@ -26,7 +28,10 @@ extension Core {
     public func buildMessage(content: String, context: JSONValue? = nil,
                              attributes: [(key: String, value: String)] = [],
                              end: Bool = false) async throws(OpenUIError) -> String {
-        try await run {
+        // A context deeper than `parse` reads is refused as the core refuses
+        // message JSON past its depth limit.
+        guard context?.nestsTooDeeply != true else { throw messageTooDeep }
+        return try await run {
             // Each attribute needs at least five bytes in the parts JSON ("":"").
             guard attributes.count <= messageByteLimit / 5 else { throw messageTooLarge }
             var parts: [(key: String, value: JSONValue)] = [("content", .string(content))]
@@ -80,6 +85,7 @@ extension Core {
     public func buildActionUserMessage(label: String, formState: JSONValue? = nil,
                                        context: JSONValue? = nil) async throws(OpenUIError) -> String {
         guard label.utf8.count <= messageByteLimit else { throw messageTooLarge }
+        guard formState?.nestsTooDeeply != true, context?.nestsTooDeeply != true else { throw messageTooDeep }
         var parts: [JSONValue] = [.string("User clicked: \(label)")]
         if let context {
             if let formState, formState != .null { parts.append(formState) }
