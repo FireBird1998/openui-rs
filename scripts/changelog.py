@@ -10,7 +10,7 @@ request adds a fragment under `changes/` and touches neither CHANGELOG.md nor
 `changes/order.txt`, so two pull requests never conflict there. A release
 assembles the Unreleased list by hand from `changes/` in `order.txt` order and
 `--check` verifies the result; an automated assembler is a separate future
-ticket (docs/agents/changelog.md).
+ticket, #464 (docs/agents/changelog.md).
 
 Fragments
   `changes/<ticket>.md` holds one list entry, as it reads in CHANGELOG.md: a
