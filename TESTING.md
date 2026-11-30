@@ -4309,6 +4309,15 @@ tip. It also records horizontal grid paint and both legend swatches, and
 checks that an explicit stacked bar still stacks. All measurements run
 offscreen.
 
+For #334, `semiCircularPieRecordsItsFrameAndSliceAngles` renders the parsed pie
+and donut programs offscreen at 240 points in light and dark. The plot measures
+240 by 130 points with a center at (120, 120) and a 108-point radius. Pixel samples check
+both ends of the half-circle, the unequal shares, the donut's gap and inner
+track, and the legend's swatches below the plot.
+`semiCircularPieMovesItsLegendBesideThePlotAtFourHundredPoints` checks the
+296-point row and the plot and legend positions at the breakpoint.
+The image includes space around the whole chart to expose overflowing paint.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded
