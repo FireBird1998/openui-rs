@@ -6,6 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -19,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -384,12 +386,16 @@ class ToolProviderScreenTest {
 
     /**
      * The stop's pause turn is admitted before the dispose and publishes
-     * after it (#385's rule, #268). The pause cancels the call in flight from
-     * inside its own turn on the worker, after its claim, and the provider's
-     * cancellation handler holds the turn there; the activity is then
-     * destroyed, disposing the live program, and only then is the turn let
-     * go. It publishes what it produced: the queries paused, nothing loading.
-     * The provider was called once, and nothing runs after.
+     * once after it (#385's rule, #268). The pause cancels the call in flight
+     * from inside its own turn on the worker, after its claim; a cancellation
+     * handler in the provider's call holds the turn there until the test lets
+     * it go. The activity is destroyed, disposing the live program, while it
+     * is held. Every publication is counted: none while held, exactly one
+     * after the dispose (the queries paused, nothing loading). The provider
+     * ignores its cancellation, as a network call might, and returns a late
+     * answer after all that; its call's coroutine was cancelled at the pause,
+     * so the answer is dropped there (the outcome is never written, no turn
+     * is queued) and nothing more is published.
      */
     @Test
     fun finishingTheActivityDisposesDuringAnAdmittedPauseTurnWhichStillPublishes() {
@@ -397,49 +403,76 @@ class ToolProviderScreenTest {
         val live = model.live
         val inPauseTurn = CountDownLatch(1)
         val letGo = CountDownLatch(1)
+        val released = AtomicReference<Boolean?>(null)
         val calls = AtomicInteger()
         val heldOn = AtomicReference<Thread?>(null)
+        val answer = CompletableDeferred<JsonElement>()
         screen.onMain {
             live.show(PROGRAM)
             live.attachToolProvider(scope) { _, _ ->
                 calls.incrementAndGet()
-                suspendCancellableCoroutine { continuation ->
-                    // Runs where the call is cancelled: the pause turn's
-                    // core part on the worker, once that turn was admitted.
-                    continuation.invokeOnCancellation {
-                        if (inPauseTurn.count == 1L) {
-                            heldOn.set(Thread.currentThread())
-                            inPauseTurn.countDown()
-                            letGo.await(60, TimeUnit.SECONDS)
+                // A child of the call's coroutine whose cancellation handler
+                // runs where the call is cancelled: the pause turn's core
+                // part on the worker, once that turn was admitted.
+                CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+                    suspendCancellableCoroutine<Unit> { continuation ->
+                        continuation.invokeOnCancellation {
+                            if (inPauseTurn.count == 1L) {
+                                heldOn.set(Thread.currentThread())
+                                inPauseTurn.countDown()
+                                released.set(letGo.await(60, TimeUnit.SECONDS))
+                            }
                         }
                     }
                 }
+                withContext(NonCancellable) { answer.await() }
             }
         }
         screen.eventually("the first call") { calls.get() == 1 }
         val before = live.queries
         assertEquals(listOf("q"), before.loading)
 
-        try {
-            screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-            assertTrue("the pause turn was admitted and is cancelling the call", inPauseTurn.await(60, TimeUnit.SECONDS))
-            assertFalse("held on the worker, not the main thread", heldOn.get() === android.os.Looper.getMainLooper().thread)
-            assertFalse("the pause turn has not published", live.queriesPaused)
-            assertSame("nothing published while it is held", before, live.queries)
-            screen.activityRule.scenario.moveToState(Lifecycle.State.DESTROYED)
-            assertTrue("the view model was cleared", model.cleared)
-        } finally {
-            letGo.countDown()
+        // Counts every publication: each writes the display that queries reads.
+        val displayState = HashSet<Any>()
+        Snapshot.observe(readObserver = { displayState += it }) { live.queries }
+        assertTrue("the display's state was found", displayState.isNotEmpty())
+        val disposed = AtomicBoolean(false)
+        val publishedBefore = AtomicInteger()
+        val publishedAfter = AtomicInteger()
+        val watching = Snapshot.registerGlobalWriteObserver { written ->
+            if (written in displayState) (if (disposed.get()) publishedAfter else publishedBefore).incrementAndGet()
         }
-        screen.eventually("nothing left running in the app's scope") { scopeJob.children.none() }
-        assertNewTurnRefusedAsDisposed(live)
-        assertTrue("the admitted pause turn published after the dispose", live.queriesPaused)
-        val paused = live.queries
-        assertNotSame("the pause turn published", before, paused)
-        assertEquals(emptyList<String>(), paused.loading)
-        assertEquals("the pause changed no value", before.values, paused.values)
-        assertEquals("Got none", (live.root?.prop("text") as? PropValue.Scalar)?.json?.content)
-        assertEquals(1, calls.get())
+        try {
+            try {
+                screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                assertTrue("the pause turn was admitted and is cancelling the call", inPauseTurn.await(60, TimeUnit.SECONDS))
+                assertFalse("held on the worker, not the main thread", heldOn.get() === android.os.Looper.getMainLooper().thread)
+                screen.activityRule.scenario.moveToState(Lifecycle.State.DESTROYED)
+                assertTrue("the view model was cleared", model.cleared)
+                disposed.set(true)
+            } finally {
+                letGo.countDown()
+            }
+            screen.eventually("the pause turn published") { live.queriesPaused }
+            val paused = live.queries
+            assertNotSame("the pause turn published", before, paused)
+            assertEquals(emptyList<String>(), paused.loading)
+            assertEquals("the pause changed no value", before.values, paused.values)
+
+            // The provider returns its late answer; the cancelled call drops it.
+            answer.complete(JsonPrimitive("late"))
+            screen.eventually("nothing left running in the app's scope") { scopeJob.children.none() }
+            assertNewTurnRefusedAsDisposed(live)
+            assertEquals("the test let the held pause turn go", true, released.get())
+            assertEquals("nothing published while the pause turn was held", 0, publishedBefore.get())
+            assertEquals("exactly one publication after the dispose", 1, publishedAfter.get())
+            assertSame("the late answer published nothing", paused, live.queries)
+            assertEquals("the late answer changed no value", before.values, live.queries.values)
+            assertEquals("Got none", (live.root?.prop("text") as? PropValue.Scalar)?.json?.content)
+            assertEquals(1, calls.get())
+        } finally {
+            watching.dispose()
+        }
     }
 
     /**
