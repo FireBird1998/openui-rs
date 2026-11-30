@@ -1007,15 +1007,19 @@ fn a_cascade_charges_the_previous_string_when_the_source_version_changes() {
     // refetch supplies the same object in both cases. Only the old string varies.
     // The raw result walk now costs another 1,029 units. At the original
     // W=13,750 both refetches cut. The short refetch takes 14,512 units,
-    // so W=14,750 distinguishes the cost of the longer previous value.
+    // so W=14,750 distinguished the cost of the longer previous value.
+    // Since #284 snapshot admission no longer measures the admitted
+    // 1,030-byte refetch twice more: the short refetch takes 10,392 units
+    // and the long one 10,903, 4,120 fewer each, so both limits move down
+    // by 4,120 and keep their margins.
     let new_field = "y".repeat(1_024);
     let args = format!(r#"{{"v":"{new_field}"}}"#);
     let new_result = openui_lang::parse_json(&args).unwrap();
     for (work, previous, expect_cut) in [
-        (13_750, 1, true),
-        (13_750, 512, true),
-        (14_750, 1, false),
-        (14_750, 512, true),
+        (9_630, 1, true),
+        (9_630, 512, true),
+        (10_630, 1, false),
+        (10_630, 512, true),
     ] {
         let old_text = "x".repeat(previous);
         let mut manager = QueryManager::with_limits(Limits::DEFAULT.with_work(work));

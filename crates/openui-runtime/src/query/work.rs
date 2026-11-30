@@ -65,6 +65,23 @@ impl Allowance {
         (out, session.flags())
     }
 
+    /// Charge a walk of `units` before it runs, so the balance can refuse
+    /// it first. A hash table walk is charged by its capacity, the buckets
+    /// it actually visits, not its length (#284 review).
+    pub(super) fn charge_walk(
+        &mut self,
+        limits: Limits,
+        units: usize,
+    ) -> Result<(), QueryCommandError> {
+        let (charged, flags) = self.phase(limits, |eval| eval.charge_work(units));
+        check_cuts(flags)?;
+        if charged {
+            Ok(())
+        } else {
+            Err(QueryCommandError::Limit(crate::admission::size_error()))
+        }
+    }
+
     /// Reader evaluation has its own input credit and local allowance.
     /// Pass the delivery balance through it alongside those local limits.
     pub(super) fn cascade<T>(

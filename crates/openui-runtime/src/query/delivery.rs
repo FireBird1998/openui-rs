@@ -129,9 +129,8 @@ impl ToolDelivery<'_> {
             )?;
             let mut snapshot = self.candidate.project_snapshot();
             changed = snapshot.changed(&self.manager.snapshot, limits, &mut self.work)?;
-            if changed {
-                snapshot.prepare_json(limits, &mut self.work);
-            }
+            // The flat JSON view is built on its first read, not here: a
+            // delivery costs what changed, not every held body again (#284).
             self.candidate.snapshot = Arc::new(snapshot);
         }
         let update =
@@ -256,10 +255,19 @@ impl QueryManager {
         outcome: ToolOutcome<'_>,
         refusal: Option<ResultLimit>,
     ) -> Result<ToolDelivery<'a>, QueryCommandError> {
-        let discard = self.discards_tool_outcome(id)?;
+        // As `discards_tool_outcome`, but the holder count's walk of the
+        // registrations is charged to this delivery before it runs, and is
+        // walked once for both uses (#284 review).
+        self.check_call(id)?;
+        let mut work = work::Allowance::new(self.limits);
+        let holders = if id.0.lifecycle.strong_count() == 0 || self.disposed {
+            (0, 0)
+        } else {
+            self.delivery_holders_in(id, &mut work)?
+        };
+        let discard = holders.0 == 0;
         let mut candidate = self.candidate();
         let mut refused = None;
-        let mut work = work::Allowance::new(self.limits);
         if let Some(call) = self.owned_call(id) {
             // A delivery pays for its data-derived lookup once. All preflight,
             // candidate and reader probes reuse the canonical key's digest.
@@ -269,14 +277,14 @@ impl QueryManager {
         let mut rebuild_snapshot = false;
         if !discard {
             if refusal.is_none() {
-                let (holders, tool_bytes) = self.delivery_holders(id);
-                outcome.admit_failure(tool_bytes, holders, self.limits, &mut work)?;
+                let (readers, tool_bytes) = holders;
+                outcome.admit_failure(tool_bytes, readers, self.limits, &mut work)?;
             }
             let success = matches!(
                 outcome,
                 ToolOutcome::Result(_) | ToolOutcome::ResultValue(_)
             );
-            let (applied, limit) = candidate.complete(id, outcome, &mut work)?;
+            let (applied, limit) = candidate.complete(id, outcome, holders.0, &mut work)?;
             rebuild_snapshot = applied;
             refused = refusal.or(limit);
             if candidate.admit_snapshot_values_in(&mut work).is_err() {
@@ -287,6 +295,7 @@ impl QueryManager {
                     candidate.complete(
                         id,
                         ToolOutcome::CallFailed(&limit.to_string()),
+                        holders.0,
                         &mut work,
                     )?;
                     refused = Some(limit);
@@ -302,7 +311,7 @@ impl QueryManager {
             }
         } else if id.0.lifecycle.strong_count() != 0 {
             // A previous-only entry may still own its pending call.
-            candidate.complete(id, ToolOutcome::Result(None), &mut work)?;
+            candidate.complete(id, ToolOutcome::Result(None), holders.0, &mut work)?;
         }
         candidate.release_unreferenced();
         if !discard

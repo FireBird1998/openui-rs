@@ -12,6 +12,7 @@ mod round_tests;
 mod runs;
 mod scripts;
 mod session;
+mod sizes;
 mod snapshot;
 mod work;
 use crate::tree::TreeScope;
@@ -246,6 +247,9 @@ pub struct QueryManager {
     // The cache cap and the bytes the live entries' data charge to it (#90).
     cache_limit: usize,
     cache_bytes: usize,
+    // Measured sizes of the bodies the snapshot projects, reused by
+    // admission while they stay projected (#284). A candidate forks it.
+    sizes: sizes::BodySizes,
 }
 
 // Hash the admitted key text once. Registrations and pending calls share the
@@ -405,6 +409,7 @@ impl QueryManager {
             snapshot: Arc::default(),
             cache_limit: limits.result_size(),
             cache_bytes: 0,
+            sizes: sizes::BodySizes::default(),
         };
         manager.rebuild_snapshot();
         manager
@@ -713,6 +718,9 @@ impl QueryManager {
             }
             false
         });
+        // Admission walks this table by its capacity. `retain` keeps every
+        // bucket, so let the capacity follow the length down (#284 review).
+        shrink_after_removal(&mut self.queries);
         if self.reader_limit.is_some() {
             // Retry only the registrations we evaluated. An incomplete id
             // keeps its last registration, including its reason for being idle.
@@ -807,11 +815,15 @@ impl QueryManager {
     }
 
     // A success is admitted under the limits before it is copied. A refused
-    // one is delivered as the call's failure and reported (#90).
+    // one is delivered as the call's failure and reported (#90). `readers`
+    // is the delivery's holder count for a query call: its current readers,
+    // counted (and charged) once before staging rather than walked again
+    // here, so even a delivery with no work left can settle a refusal.
     fn complete(
         &mut self,
         id: &ToolCallId,
         outcome: ToolOutcome<'_>,
+        readers: usize,
         work: &mut work::Allowance,
     ) -> Result<(bool, Option<ResultLimit>), QueryCommandError> {
         self.check_call(id)?;
@@ -832,11 +844,14 @@ impl QueryManager {
         };
         // A previous key keeps existing data alive. Only current readers can
         // accept new data or a failure. Leave an unsettled entry reusable.
-        if !self
-            .queries
-            .values()
-            .any(|query| !query.suspended() && query.key == pending.key)
-        {
+        debug_assert_eq!(
+            readers,
+            self.queries
+                .values()
+                .filter(|query| !query.suspended() && query.key == pending.key)
+                .count()
+        );
+        if readers == 0 {
             if let Some(entry) = self.cache.get_mut(&pending.key) {
                 entry.pending = None;
                 // A remembered run needs a current reader to deliver to.
@@ -908,6 +923,14 @@ impl QueryManager {
             self.snapshot = Arc::new(snapshot);
         }
         changed
+    }
+}
+
+/// Release a table's spare buckets once it holds under half its capacity,
+/// so a walk charged by capacity stays in proportion to the entries.
+fn shrink_after_removal<K: Eq + std::hash::Hash, V>(table: &mut HashMap<K, V>) {
+    if table.capacity() > table.len().saturating_mul(2) {
+        table.shrink_to_fit();
     }
 }
 

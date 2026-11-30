@@ -332,15 +332,37 @@ fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
     }
 }
 
+/// The capacity a `HashMap` reaches holding `len` entries inserted one by
+/// one, as a registration's table does. Since the #284 round-2 review a
+/// delivery charges each walk of the registrations by this capacity, the
+/// buckets the walk visits, not by the number of entries.
+fn table(len: usize) -> usize {
+    let mut table = HashMap::new();
+    for i in 0..len {
+        table.insert(i, ());
+    }
+    table.capacity()
+}
+
 #[test]
 fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
     const BYTES: usize = 16_384;
     // Raw validation (B + 2), snapshot admission (2B + 3), and one comparison (B).
     const LIMIT: usize = 4 * BYTES + 5;
+    // Since the #284 review the delivery charges its three walks of the
+    // registrations (holder count, cache admission, snapshot admission) by
+    // the table's capacity, and one unit for `s`'s projected result. A
+    // reader costs only its share of those walks, never another comparison.
+    let visits = |count: usize| 3 * table(count + 1) + 1;
     let lib = Library::from_json_schema(&JsonValue::Null);
     let source = r#"s=Query("s")"#;
     let value = s(&"x".repeat(BYTES));
-    for (count, limit) in [(0, LIMIT), (1, LIMIT), (128, LIMIT), (128, LIMIT - 1)] {
+    for (count, limit) in [
+        (0, LIMIT + visits(0)),
+        (1, LIMIT + visits(1)),
+        (128, LIMIT + visits(128)),
+        (128, LIMIT + visits(128) - 1),
+    ] {
         let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(limit));
         let store = Store::default();
         let mut calls = Calls::new();
@@ -386,10 +408,14 @@ fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
         let work = m.last_delivery_work().unwrap();
         assert_eq!(
             work.spent - work.publication,
-            if count == 0 { LIMIT - BYTES } else { limit }
+            if count == 0 {
+                LIMIT - BYTES + visits(0)
+            } else {
+                limit
+            }
         );
         assert_eq!(m.snapshot().get("s"), Some(&Value::from_json(&value)));
-        if limit == LIMIT {
+        if limit == LIMIT + visits(count) {
             assert!(m.reader_diagnostic().is_none());
             assert!(pending.iter().all(|c| c.id.is_pending()));
             assert_eq!(work.listing, 0);
@@ -417,7 +443,13 @@ reader=Query("reader",{v:src,p:$pref})"#,
         &Library::from_json_schema(&JsonValue::Null),
         None,
     );
-    for (len, expected) in [(8, 476), (2048, 29_036)] {
+    // Since #284 the result admitted at staging is not measured again by
+    // the cascade's and the final snapshot admission: 18 units fewer, 458
+    // and 29,018. Since the #284 review the delivery also charges its walks
+    // of the two-query table by capacity (the holder count, cache admission
+    // and three snapshot admissions) and one unit per projected body (three).
+    let walks = 5 * table(2) + 3;
+    for (len, expected) in [(8, 458 + walks), (2048, 29_018 + walks)] {
         let mut m = QueryManager::default();
         let mut store = Store::default();
         let pref = Value::Str("p".repeat(len));
@@ -519,11 +551,17 @@ fn default_limit_refetch_charges_raw_text_and_the_previous_reader_values() {
         text.push_str(&format!("\nr{i}=Query(\"r\",{{v:s==null}})"));
     }
     let p = parse(&text, &Library::from_json_schema(&JsonValue::Null), None);
+    // Since #284 snapshot admission no longer measures the admitted 65,000-
+    // character result again, so the cut moved from 31,603 up to 31,733;
+    // charging admission's query and body visits (#284 review) moved it back
+    // to 31,730, and charging the walks of the registrations by the table's
+    // capacity (round-2 review) to 31,724. Found by bisection with a
+    // temporary probe, since deleted.
     for (previous, cut) in [
-        (31_602, false),
-        (31_603, true),
-        (31_635, true),
-        (31_636, true),
+        (31_723, false),
+        (31_724, true),
+        (31_756, true),
+        (31_757, true),
     ] {
         let mut m = QueryManager::default();
         let mut calls = Calls::new();
@@ -562,9 +600,14 @@ fn mutation_result_validation_spends_the_delivery_allowance() {
         &Library::from_json_schema(&JsonValue::Null),
         None,
     );
+    // Since the #284 round-2 review, summing the other registrations' data
+    // for the cache cap charges the walk of the one-mutation table first.
     for (json, units) in [
-        (s("tea"), 5),
-        (openui_lang::parse_json(r#"{"a":["茶"]}"#).unwrap(), 10),
+        (s("tea"), 5 + table(1)),
+        (
+            openui_lang::parse_json(r#"{"a":["茶"]}"#).unwrap(),
+            10 + table(1),
+        ),
     ] {
         for native in [false, true] {
             let mut m = QueryManager::default();
@@ -715,11 +758,12 @@ fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balan
         );
         assert_eq!(work.publication, work.spent);
         assert_eq!(work.listing, 0);
-        if bytes == 8 {
-            assert!((8 * bytes..1024).contains(&work.publication));
-        } else {
-            assert_eq!(work.publication, 1024);
-        }
+        // Before #284 publication serialized the whole snapshot again,
+        // eight retained results included: at least 64 units at 8 bytes and
+        // the whole 1,024 balance from 256. Now the ninth completion leaves
+        // the retained bodies shared and spends nothing on them, whatever
+        // their size; the flat JSON is built when it is first read.
+        assert_eq!(work.publication, 0);
         let before = m.snapshot_json().to_owned();
         let published_buffer = m.snapshot_json().as_ptr();
         let Value::Obj(last) = m.snapshot().get("m8").unwrap() else {
@@ -779,8 +823,13 @@ fn a_store_derived_cache_key_is_charged_once_on_delivery() {
             "store {bytes}: {} ordinary, {} publication",
             work.spent, work.publication
         );
-        // Both the serialized argument and its state dependency contain the token.
-        assert_eq!(work.spent - work.publication, 4 + 28 + 2 * bytes);
+        // Both the serialized argument and its state dependency contain the
+        // token. The delivery's three walks of the one-query table, charged
+        // by capacity, and `s`'s projected result cost the rest (#284 review).
+        assert_eq!(
+            work.spent - work.publication,
+            4 + 28 + 3 * table(1) + 1 + 2 * bytes
+        );
         assert_eq!(work.listing, 0);
     }
 }

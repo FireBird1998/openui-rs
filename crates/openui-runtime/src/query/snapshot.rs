@@ -11,18 +11,34 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub(super) fn values(&self) -> &Arc<JsObject<Value>> {
-        self.values.get_or_init(|| {
-            let mut values = JsObject::with_capacity(self.fields.len());
-            for (id, value) in self.fields.iter_unordered() {
-                values.define(id, value.as_ref().clone());
-            }
-            Arc::new(values)
-        })
+        self.values.get_or_init(|| Arc::new(self.flatten()))
+    }
+
+    fn flatten(&self) -> JsObject<Value> {
+        let mut values = JsObject::with_capacity(self.fields.len());
+        for (id, value) in self.fields.iter_unordered() {
+            values.define(id, value.as_ref().clone());
+        }
+        values
     }
 
     pub(super) fn json(&self) -> &str {
         self.json
             .get_or_init(|| crate::tree::value_json(&Value::Obj(self.values().clone())))
+    }
+
+    /// The JSON view without building or keeping either lazy view. A
+    /// candidate compares against the live snapshot this way, so a refused
+    /// candidate leaves the live views exactly as they were (#284 review).
+    pub(super) fn json_unkept(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(json) = self.json.get() {
+            return json.as_str().into();
+        }
+        let values = match self.values.get() {
+            Some(values) => values.clone(),
+            None => Arc::new(self.flatten()),
+        };
+        crate::tree::value_json(&Value::Obj(values)).into()
     }
 
     // The changed flag is required even when no work is left to flatten the
@@ -71,19 +87,6 @@ impl Snapshot {
             self.json = previous.json.clone();
         }
         Ok(changed)
-    }
-
-    // Eager serialization is optional. Keep the shared projection on a cut;
-    // the first external read can still materialize the exact same snapshot.
-    pub(super) fn prepare_json(&self, limits: Limits, work: &mut work::Allowance) {
-        let (fits, flags) = work.phase(limits, |eval| {
-            self.fields
-                .iter_unordered()
-                .all(|(_, value)| eval.reserve_value(value))
-        });
-        if fits && check_cuts(flags).is_ok() {
-            self.json();
-        }
     }
 }
 

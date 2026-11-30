@@ -191,6 +191,7 @@ struct Cost {
     reference_passes: usize,
     applied: usize,
     compared: usize,
+    cache_scans: usize,
 }
 thread_local! { static COST: Cell<Cost> = Cell::new(Cost::default()); }
 pub(super) fn snapshot_pass() {
@@ -219,6 +220,14 @@ pub(super) fn compared() {
     let c = COST.get();
     COST.set(Cost {
         compared: c.compared + 1,
+        ..c
+    });
+}
+
+pub(super) fn cache_scan() {
+    let c = COST.get();
+    COST.set(Cost {
+        cache_scans: c.cache_scans + 1,
         ..c
     });
 }
@@ -392,5 +401,94 @@ fn a_refused_drawing_rolls_back_the_reader_cascade_receipts_and_clock() {
     assert_eq!(
         update.calls[0].arguments_json().as_deref(),
         Some(r#"{"v":7}"#)
+    );
+}
+
+/// Cache admission walks the registrations to find what a success would
+/// release. With no work left after validating the result, that walk must
+/// not run (#284 round-2 review: 129 queries, a 16,000-unit allowance and a
+/// 15,998-byte string that spends all of it in raw validation).
+#[test]
+fn cache_admission_does_not_walk_the_registrations_with_no_work_left() {
+    let lib = openui_lang::Library::from_json_schema(&JsonValue::Null);
+    let p = openui_lang::parse(&("s=Query(\"s\")".to_owned() + &fillers(128)), &lib, None);
+    assert_eq!(p.query_statements.len(), 129);
+    let scans_for = |len: usize| {
+        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(16_000))
+            .with_cache_limit(usize::MAX);
+        let calls = m
+            .apply(QueryCommand::Evaluate {
+                program: &p,
+                store: &Store::default(),
+            })
+            .unwrap()
+            .calls;
+        let source = calls.iter().find(|c| c.tool_name == "s").unwrap();
+        let body = Value::Str("x".repeat(len));
+        COST.set(Cost::default());
+        m.apply(QueryCommand::Complete {
+            id: &source.id,
+            outcome: ToolOutcome::ResultValue(&body),
+        })
+        .unwrap();
+        assert!(!source.id.is_pending());
+        (COST.get().cache_scans, m.snapshot().get("s") == Some(&body))
+    };
+    // With work to spare the walk runs once and the result is admitted.
+    assert_eq!(scans_for(2), (1, true));
+    // Raw validation spent the whole allowance: no walk, no admission.
+    assert_eq!(scans_for(15_998), (0, false));
+    // The walk's own charge decides, not only an empty balance: one byte
+    // more leaves less work than the table's capacity, and the walk never
+    // starts. (One byte less walks, admits, and then snapshot admission
+    // refuses the result for lack of work to measure its copy.)
+    assert_eq!(scans_for(15_550), (1, false));
+    assert_eq!(scans_for(15_551), (0, false));
+}
+
+/// Registration removes queries with `retain`, which keeps the table's
+/// buckets. Admission scans walk those buckets, so a large registration
+/// replaced by a small one must not leave a large walk behind: the table
+/// shrinks to what a fresh small registration has, and a later completion
+/// spends exactly the same work (#284 round-2 review).
+#[test]
+fn a_small_registration_after_a_large_one_walks_and_pays_for_a_small_table() {
+    let lib = openui_lang::Library::from_json_schema(&JsonValue::Null);
+    let small = openui_lang::parse("s=Query(\"s\")\nq0=Query(\"t\")", &lib, None);
+    let large = openui_lang::parse(&("s=Query(\"s\")".to_owned() + &fillers(2000)), &lib, None);
+    let completion = |programs: &[&ParseResult]| {
+        let mut m = QueryManager::default().with_cache_limit(usize::MAX);
+        let mut calls = Vec::new();
+        for program in programs {
+            calls.extend(
+                m.apply(QueryCommand::Evaluate {
+                    program,
+                    store: &Store::default(),
+                })
+                .unwrap()
+                .calls,
+            );
+        }
+        let capacity = m.queries.capacity();
+        let source = calls.iter().find(|c| c.tool_name == "s").unwrap();
+        m.apply(QueryCommand::Complete {
+            id: &source.id,
+            outcome: ToolOutcome::ResultValue(&Value::Str("ok".into())),
+        })
+        .unwrap();
+        (capacity, m.last_delivery_work().unwrap().spent)
+    };
+    let fresh = completion(&[&small]);
+    let replaced = completion(&[&large, &small]);
+    assert_eq!(replaced, fresh);
+    // While the large registration stays, its table is walked and paid for
+    // by capacity: the holder count, cache admission and snapshot admission
+    // each walk it once.
+    let live = completion(&[&large]);
+    assert!(live.0 > 2001, "{live:?}");
+    assert_eq!(
+        live.1 - fresh.1,
+        3 * (live.0 - fresh.0),
+        "{live:?} {fresh:?}"
     );
 }

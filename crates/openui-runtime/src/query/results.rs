@@ -75,13 +75,17 @@ pub(super) fn result_limit(limits: Limits) -> usize {
 
 /// The one admission of a result. `None` for an outcome that is a failure.
 /// A missing query result is `null`; a missing mutation result has no data.
-/// `fits` answers for the cache cap, `cap`, given the result's bytes.
+/// `fits` answers for the cache cap, `cap`, given the result's bytes. It
+/// walks `walk` units of tables, charged before it runs: a result whose
+/// validation left no work for that walk is refused at the size limit, as
+/// one whose measurement ran out of work is (#284 review).
 pub(super) fn admit(
     outcome: &ToolOutcome<'_>,
     limits: Limits,
     missing_is_null: bool,
     cap: usize,
     work: &mut work::Allowance,
+    walk: usize,
     fits: impl FnOnce(usize) -> bool,
 ) -> Result<Option<Admitted>, QueryCommandError> {
     let size = result_limit(limits);
@@ -102,6 +106,7 @@ pub(super) fn admit(
         };
         Ok(Some(match measured {
             Err(limit) => Admitted::Refused(limit),
+            Ok(_) if !charge(walk) => Admitted::Refused(ResultLimit::Size(size)),
             Ok(bytes) if !fits(bytes) => Admitted::Refused(ResultLimit::Cache(cap)),
             Ok(bytes) => Admitted::Data(
                 match outcome {
@@ -184,6 +189,10 @@ impl QueryManager {
             true,
             self.cache_limit,
             work,
+            // The registrations and the mutations, for their data's bytes.
+            self.queries
+                .capacity()
+                .saturating_add(self.mutations.capacity()),
             |bytes| self.cache_after_success(key, bytes) <= self.cache_limit,
         )
     }
@@ -192,6 +201,8 @@ impl QueryManager {
     // effect: the entry's data replaced and each current reader's previous
     // entry released if no other query holds it (ADR 0013).
     fn cache_after_success(&self, key: &CacheKey, bytes: usize) -> usize {
+        #[cfg(test)]
+        round_tests::cache_scan();
         let mut drops: HashMap<&CacheKey, usize> = HashMap::new();
         for query in self
             .queries

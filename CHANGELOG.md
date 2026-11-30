@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- A tool-call completion now costs in proportion to what changed, not to
+  all the result data the session holds (#284). Snapshot admission
+  remembers the exact size of each result and error body it has already
+  measured and walks only bodies new to the snapshot, and a completion no
+  longer serializes the whole snapshot again: the JSON is built when it is
+  first read. Beside an 8 MiB held result, a 2-byte completion spent 33.5
+  million work units and allocated 33.6 MB; it now spends 22 and allocates
+  9.2 KB, as it does beside 1 KB. Each held result still costs one counted
+  unit for visiting its body, whatever its size, and each walk of the
+  registered queries is charged by the table's capacity before it runs; the
+  table shrinks when a registration removes most of its queries. A
+  registration the host refuses no longer builds the live snapshot's JSON
+  while comparing against it. Since less
+  of the 64 million unit work limit goes on re-measuring, some deliveries
+  that were cut at that limit now complete. A completion that wakes a query
+  reading its result still prepares every held result as a reference for
+  it.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

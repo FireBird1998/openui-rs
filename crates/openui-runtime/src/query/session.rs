@@ -170,6 +170,7 @@ impl QueryManager {
             snapshot: self.snapshot.clone(),
             cache_limit: self.cache_limit,
             cache_bytes: self.cache_bytes,
+            sizes: self.sizes.fork(),
         }
     }
 
@@ -181,7 +182,10 @@ impl QueryManager {
         self.admit_snapshot_values()?;
         self.release_unreferenced();
         let snapshot = self.project_snapshot();
-        let changed = snapshot.json() != previous.snapshot.json();
+        // `previous` is the live manager: nothing may change it before the
+        // host's read can refuse this candidate, not even its lazy snapshot
+        // views (#284 review). Only the candidate's own view is kept.
+        let changed = snapshot.json() != previous.snapshot.json_unkept();
         self.snapshot = Arc::new(snapshot);
         let hidden_change = self
             .mutations
@@ -218,27 +222,34 @@ impl QueryManager {
         #[cfg(test)]
         round_tests::snapshot_pass();
         // The same entry can be projected at many statement ids. Reserve all
-        // result and error bodies together before copying/serializing them.
-        let ((), flags) = work.phase(self.limits, |eval| {
-            // Suspended queries project null and their separately admitted error row.
-            for q in self.queries.values().filter(|q| !q.suspended()) {
-                // The fixed null placeholder is visible even before a call.
-                // A fetched null, like every delivered result, is charged.
-                let default = q.defaults.as_deref().filter(|v| !matches!(v, Value::Null));
-                for value in [
-                    self.data(q).or(default),
-                    q.error.as_ref().filter(|_| !q.withheld),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !eval.reserve_value(value) {
-                        return;
-                    }
-                }
+        // result and error bodies together; a body already measured for an
+        // earlier admission spends its known room and one unit of work for
+        // the visit, never a walk of its bytes (#284).
+        // Every registered query is visited; charge the walk of the table,
+        // its capacity, before it runs (#284 review). Each query projects at
+        // most a result and an error.
+        work.charge_walk(self.limits, self.queries.capacity())?;
+        let mut bodies = Vec::with_capacity(self.queries.len().saturating_mul(2));
+        // Suspended queries project null and their separately admitted error row.
+        for q in self.queries.values().filter(|q| !q.suspended()) {
+            // The fixed null placeholder is visible even before a call.
+            // A fetched null, like every delivered result, is charged.
+            let default = q
+                .defaults
+                .as_ref()
+                .filter(|v| !matches!(v.as_ref(), Value::Null));
+            if let Some(data) = self
+                .data_entry(q)
+                .and_then(|entry| entry.data.as_ref())
+                .or(default)
+            {
+                bodies.push(sizes::Projected::Shared(data));
             }
-        });
-        check_cuts(flags)
+            if let Some(error) = q.error.as_ref().filter(|_| !q.withheld) {
+                bodies.push(sizes::Projected::Inline(error));
+            }
+        }
+        self.sizes.admit(&bodies, self.limits, work)
     }
 
     /// Validate a capability before reading or copying a host outcome.
@@ -271,6 +282,19 @@ impl QueryManager {
         let call = target.upgrade()?;
         let held = self.cache.get(&call.key)?.pending.as_ref()?;
         Arc::ptr_eq(held, &call).then_some(call)
+    }
+
+    /// [`Self::delivery_holders`] within a delivery: a query's holder count
+    /// walks the registrations, so that walk is charged first.
+    pub(super) fn delivery_holders_in(
+        &self,
+        id: &ToolCallId,
+        work: &mut work::Allowance,
+    ) -> Result<(usize, usize), QueryCommandError> {
+        if matches!(id.0.target, CallTarget::Query(_)) && self.owned_call(id).is_some() {
+            work.charge_walk(self.limits, self.queries.capacity())?;
+        }
+        Ok(self.delivery_holders(id))
     }
 
     pub(super) fn delivery_holders(&self, id: &ToolCallId) -> (usize, usize) {
