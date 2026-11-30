@@ -381,7 +381,10 @@ struct Known {
 // A value's shape as the walk before #141 read it: an array or object is
 // entered only within the depth limit, and one past it counts as one level
 // unread. So the walk holds at most `depth` open levels, however tall the
-// value is.
+// value is. It also remembers one shape for each distinct shared body it
+// has read whole or cut, which the depth limit does not bound: its memory is
+// `depth` open levels plus one entry per distinct shared body within the
+// limit (#125 item 13). Each entry is charged as its body is entered.
 //
 // Reading a body with `room` levels decides everything the limit can need of
 // it at any place with that much room or less: its height up to `room` + 1
@@ -402,78 +405,98 @@ struct Known {
 // value is refused anyway. Allocates one iterator per body it enters.
 fn shape(value: &Value, depth: usize, charge: &impl Fn(usize) -> bool) -> Option<Shape> {
     let mut known: HashMap<usize, Known> = HashMap::new();
+    // The level being read is `open`; `path` holds the levels around it,
+    // outermost first. The walk ends when the outermost level closes.
+    let mut open = match read(value, depth, &known, charge)? {
+        Reading::Done(shape) => return Some(shape),
+        Reading::Open(open) => open,
+    };
     let mut path: Vec<Open<'_>> = Vec::new();
-    let mut next = Some(value);
-    'walk: loop {
-        let done = 'read: {
-            let Some(value) = next.take() else {
-                let Some(open) = path.last_mut() else {
-                    return Some(SCALAR);
-                };
-                if let Some(member) = open.members.next() {
-                    next = Some(member);
-                    continue 'walk;
-                }
-                let Some(open) = path.pop() else {
-                    return Some(SCALAR);
-                };
-                if let Some(address) = open.shared {
-                    let (room, shape) = (open.room, open.shape);
-                    known.insert(address, Known { room, shape });
-                }
-                break 'read open.shape;
-            };
-            if !charge(1) {
-                return None;
+    loop {
+        if let Some(member) = open.members.next() {
+            // The open levels are `path` and `open`.
+            let room = depth.saturating_sub(path.len().saturating_add(1));
+            match read(member, room, &known, charge)? {
+                Reading::Done(shape) => open.shape.contain(shape),
+                Reading::Open(inner) => path.push(std::mem::replace(&mut open, inner)),
             }
-            let (address, count) = match value {
-                Value::Element(_) | Value::Ast(_) => {
-                    break 'read Shape {
-                        height: 0,
-                        syntax: Some(0),
-                    };
-                }
-                Value::Arr(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items)),
-                Value::Obj(fields) => (Arc::as_ptr(fields).cast::<()>(), Arc::strong_count(fields)),
-                _ => break 'read SCALAR,
-            };
-            // Past the depth limit an array or object is too deep, unread.
-            let room = depth.saturating_sub(path.len());
-            if room == 0 {
-                break 'read Shape {
-                    height: 1,
-                    syntax: None,
-                };
-            }
-            let shared = (count > 1).then_some(address as usize);
-            if let Some(known) = shared
-                .and_then(|address| known.get(&address))
-                .filter(|known| known.room >= room || known.shape.height <= known.room)
-            {
-                break 'read known.shape;
-            }
-            let members: Box<dyn Iterator<Item = &Value>> = match value {
-                Value::Arr(items) => Box::new(items.iter()),
-                Value::Obj(fields) => Box::new(fields.iter_unordered().map(|(_, item)| item)),
-                _ => break 'read SCALAR,
-            };
-            path.push(Open {
-                shared,
-                room,
-                members,
-                shape: Shape {
-                    height: 1,
-                    syntax: None,
-                },
-            });
-            continue 'walk;
+            continue;
+        }
+        if let Some(address) = open.shared {
+            let (room, shape) = (open.room, open.shape);
+            known.insert(address, Known { room, shape });
+        }
+        let Some(outer) = path.pop() else {
+            return Some(open.shape);
         };
-        let Some(parent) = path.last_mut() else {
-            return Some(done);
-        };
-        parent.shape.height = parent.shape.height.max(done.height.saturating_add(1));
-        let around = done.syntax.map(|around| around.saturating_add(1));
-        parent.shape.syntax = match (parent.shape.syntax, around) {
+        let done = std::mem::replace(&mut open, outer).shape;
+        open.shape.contain(done);
+    }
+}
+
+// A value met with `room` levels left: decided at once, or an array or
+// object to enter. `None` when the allowance is spent.
+enum Reading<'a> {
+    Done(Shape),
+    Open(Open<'a>),
+}
+
+fn read<'a>(
+    value: &'a Value,
+    room: usize,
+    known: &HashMap<usize, Known>,
+    charge: &impl Fn(usize) -> bool,
+) -> Option<Reading<'a>> {
+    if !charge(1) {
+        return None;
+    }
+    let (address, count) = match value {
+        Value::Element(_) | Value::Ast(_) => {
+            return Some(Reading::Done(Shape {
+                height: 0,
+                syntax: Some(0),
+            }));
+        }
+        Value::Arr(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items)),
+        Value::Obj(fields) => (Arc::as_ptr(fields).cast::<()>(), Arc::strong_count(fields)),
+        _ => return Some(Reading::Done(SCALAR)),
+    };
+    // Past the depth limit an array or object is too deep, unread.
+    if room == 0 {
+        return Some(Reading::Done(Shape {
+            height: 1,
+            syntax: None,
+        }));
+    }
+    let shared = (count > 1).then_some(address as usize);
+    if let Some(known) = shared
+        .and_then(|address| known.get(&address))
+        .filter(|known| known.room >= room || known.shape.height <= known.room)
+    {
+        return Some(Reading::Done(known.shape));
+    }
+    let members: Box<dyn Iterator<Item = &Value>> = match value {
+        Value::Arr(items) => Box::new(items.iter()),
+        Value::Obj(fields) => Box::new(fields.iter_unordered().map(|(_, item)| item)),
+        _ => return Some(Reading::Done(SCALAR)),
+    };
+    Some(Reading::Open(Open {
+        shared,
+        room,
+        members,
+        shape: Shape {
+            height: 1,
+            syntax: None,
+        },
+    }))
+}
+
+impl Shape {
+    // Count a member's shape into its array or object's.
+    fn contain(&mut self, member: Shape) {
+        self.height = self.height.max(member.height.saturating_add(1));
+        let around = member.syntax.map(|around| around.saturating_add(1));
+        self.syntax = match (self.syntax, around) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -849,5 +872,83 @@ mod tests {
         }
         assert!(cases > 50_000, "{cases} cases");
         eprintln!("the bounded walk agreed with the old walk on {cases} cases");
+    }
+
+    // A copy of `value` in which no array or object body is shared.
+    fn unshared(value: &Value) -> Value {
+        match value {
+            Value::Arr(items) => Value::Arr(Arc::new(items.iter().map(unshared).collect())),
+            Value::Obj(fields) => {
+                let mut copy = JsObject::new();
+                for (name, item) in fields.iter_unordered() {
+                    copy.define(name, unshared(item));
+                }
+                Value::Obj(Arc::new(copy))
+            }
+            other => other.clone(),
+        }
+    }
+
+    // The positions inside at most `depth` arrays and objects.
+    fn within(value: &Value, depth: usize) -> usize {
+        let members: Vec<&Value> = match value {
+            Value::Arr(items) if depth > 0 => items.iter().collect(),
+            Value::Obj(fields) if depth > 0 => fields.iter_unordered().map(|(_, v)| v).collect(),
+            _ => Vec::new(),
+        };
+        members
+            .into_iter()
+            .fold(1, |sum, member| sum + within(member, depth - 1))
+    }
+
+    #[test]
+    fn the_walk_reads_each_position_within_the_depth_limit_once() {
+        // #125 item 15. The oracle above compares decisions only, and one
+        // level more or less of room decides the same: a level past the
+        // limit is too deep whether it is entered or not. So the reads are
+        // pinned too. Without shared bodies the walk reads exactly the
+        // positions inside at most `depth` arrays and objects, each once,
+        // and an array or object at the limit is read but not entered.
+        let mut lcg = Lcg(0x125);
+        let mut values = Vec::new();
+        let mut pool = leaves();
+        for _ in 0..200 {
+            let members = (0..lcg.below(4))
+                .map(|_| pool[pool.len() - 1 - lcg.below(pool.len().min(6))].clone())
+                .collect();
+            let built = container(&mut lcg, members);
+            if positions(&built, 512).is_some() {
+                values.push(unshared(&built));
+                pool.push(built);
+            }
+        }
+        for levels in [1usize, 2, 255, 256, 257] {
+            let side = Value::Str(String::new());
+            values.push((0..levels).fold(Value::Null, |inner, _| {
+                Value::Arr(Arc::new(vec![side.clone(), inner]))
+            }));
+        }
+        let mut cases = 0;
+        for value in &values {
+            let tall = height(value);
+            for depth in [0, 1, 2, 3, 4, 255, 256, usize::MAX].into_iter().chain([
+                tall.saturating_sub(1),
+                tall,
+                tall + 1,
+            ]) {
+                let reads = std::cell::Cell::new(0usize);
+                shape(value, depth, &|n| {
+                    reads.set(reads.get() + n);
+                    true
+                });
+                assert_eq!(
+                    reads.get(),
+                    within(value, depth),
+                    "depth {depth} height {tall}"
+                );
+                cases += 1;
+            }
+        }
+        assert!(cases > 1_000, "{cases} cases");
     }
 }

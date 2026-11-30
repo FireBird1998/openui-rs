@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- When a program registers after another program's registrations, the
+  session ends the query calls it held for that program in one pass over
+  the queries. Until now it compared every query's key for each held call,
+  so the work grew with the square of the program (#239, from #125). The
+  walk over the held calls is charged to the work limit, one unit a call.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

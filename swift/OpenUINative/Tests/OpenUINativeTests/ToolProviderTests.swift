@@ -14,6 +14,11 @@ import Testing
 /// The continuous clock, recording each deadline someone sleeps until and
 /// when they asked. Each driver timer sleeps once, so this sees every timer,
 /// however briefly it lived.
+///
+/// The history is in the order the sleeps began, which is not always the
+/// order the driver armed its timers: the driver cancels a timer's task and
+/// then starts its replacement, and a cancelled task that had not yet run
+/// still begins its sleep, possibly after the replacement began its own.
 final class RecordingContinuousClock: Clock, Sendable {
     typealias Instant = ContinuousClock.Instant
     struct Request: Sendable {
@@ -24,6 +29,7 @@ final class RecordingContinuousClock: Clock, Sendable {
 
     private let base = ContinuousClock()
     private let requests = Mutex<[Request]>([])
+    private let wakes = Mutex(0)
 
     var now: Instant { base.now }
     var minimumResolution: Duration { base.minimumResolution }
@@ -31,10 +37,15 @@ final class RecordingContinuousClock: Clock, Sendable {
     func sleep(until deadline: Instant, tolerance: Duration?) async throws {
         requests.withLock { $0.append(Request(deadline: deadline, at: base.now, tolerance: tolerance)) }
         try await base.sleep(until: deadline, tolerance: tolerance)
+        // Counted before the sleeper goes on, so before a timer's refresh.
+        wakes.withLock { $0 += 1 }
     }
 
-    /// Every sleep asked for, in order.
+    /// Every sleep asked for, in the order the sleeps began.
     var requested: [Request] { requests.withLock { $0 } }
+
+    /// How many sleeps have reached their deadline, not cancelled.
+    var woken: Int { wakes.withLock { $0 } }
 }
 
 /// A tool provider whose calls wait until the test answers them.
@@ -444,10 +455,13 @@ private func inMs(_ duration: Duration) -> String {
         let calls = Mutex(0)
         let clock = RecordingContinuousClock()
         let origin = clock.now
+        // Only a call made after a timer woke is the refresh. Any other
+        // second call, one a timer did not cause, is answered "first" again,
+        // so it cannot pass for the timer's refresh.
         try live.attachToolProvider(clock: clock) { _, _ in
             calls.withLock { calls in
                 calls += 1
-                return .string(calls > 1 ? "refreshed" : "first")
+                return .string(calls > 1 && clock.woken > 0 ? "refreshed" : "first")
             }
         }
         defer { try? live.detachToolProvider() }
@@ -467,7 +481,12 @@ private func inMs(_ duration: Duration) -> String {
         if history.isEmpty { Issue.record("deadline history: no timer was installed") }
         // Each timer's deadline is later than the one before it: a re-arm
         // after a wake is a period after it, and the driver keeps its timer
-        // for an equal deadline (Queries.swift:186).
+        // for an equal deadline (Queries.swift:186). The history is in the
+        // order the sleeps began (RecordingContinuousClock): a timer replaced
+        // before its task ran could begin its sleep after its replacement and
+        // fail this check though the driver armed them in order. That false
+        // failure is possible in theory and not ruled out here; it names
+        // both deadlines, so it can be told from a real one.
         for (earlier, later) in zip(history, history.dropFirst()) where later.deadline <= earlier.deadline {
             Issue.record("deadline history: a timer for \(inMs(later.deadline - origin)) isn't after the \(inMs(earlier.deadline - origin)) one before it, in \(deadlines)")
         }

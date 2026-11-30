@@ -424,9 +424,8 @@ impl SessionCore {
         let Some(manager) = self.manager.as_mut() else {
             return;
         };
-        self.query_effects
-            .calls
-            .retain(|call| !manager.abandon_unperformed_call(&call.id));
+        // One pass over the queries for all the held calls (#125 item 18).
+        manager.abandon_unperformed_calls(&mut self.query_effects.calls, |call| &call.id);
     }
 
     /// The manager whose snapshot speaks for the drawn program, if any.

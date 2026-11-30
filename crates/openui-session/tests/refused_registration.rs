@@ -1067,8 +1067,15 @@ fn a_late_result_of_the_other_program_reports_no_redraw_or_round_cut() {
 /// Allocation requests of each command on the unregistered path (#125 item
 /// 10, #142), for programs of `n` queries: the refused replacement, a late
 /// result whose `n` readers' calls are held, a draw, a drain, and the
-/// registration that leaves the state and ends the held calls.
-fn unregistered_costs(n: usize) -> [usize; 5] {
+/// registration that leaves the state and ends the held calls; and the cache
+/// key comparisons of that registration, the exit path (#125 item 10b).
+///
+/// With `kept`, the replacement reuses the readers' statement ids with other
+/// arguments, so each held call's key stays held by its reader's previous
+/// slot and the manager ends the call itself. Otherwise the replacement's
+/// ids are new, the held calls' entries are released with their readers and
+/// the calls are dropped unasked.
+fn unregistered_costs(n: usize, kept: bool) -> ([usize; 5], usize, usize) {
     let mut f = Fixture::with_result_size(65_536);
     let readers: String = (0..n)
         .map(|i| format!("r{i}=Query(\"follow\",{{v:q,i:{i}}})\n"))
@@ -1083,8 +1090,9 @@ fn unregistered_costs(n: usize) -> [usize; 5] {
         first.evaluation_error
     );
     f.grow_state_to(48_000);
+    let id = if kept { "r" } else { "s" };
     let others: String = (0..n)
-        .map(|i| format!("s{i}=Query(\"other\",{{i:{i}}})\n"))
+        .map(|i| format!("{id}{i}=Query(\"other\",{{i:{i}}})\n"))
         .collect();
     let replacement = format!("{others}q=Query(\"new\",{{term:$n+$n}},\"fresh\")\nroot=Box(q)");
     let p = program(&f.lib, &replacement);
@@ -1111,9 +1119,13 @@ fn unregistered_costs(n: usize) -> [usize; 5] {
     costs[3] = test_alloc::allocation_calls() - before;
     assert!(held.calls.is_empty() && !held.changed);
     let before = test_alloc::allocation_calls();
+    let compared = openui_runtime::cache_key_comparisons();
+    let ended = openui_runtime::ended_unperformed_calls();
     f.s.set(&refs(), "$n".into(), Some(r#""b""#.into()))
         .unwrap();
     costs[4] = test_alloc::allocation_calls() - before;
+    let comparisons = openui_runtime::cache_key_comparisons() - compared;
+    let ended = openui_runtime::ended_unperformed_calls() - ended;
     let registered = f.drain();
     assert!(registered.evaluation_error.is_none());
     assert_eq!(
@@ -1121,28 +1133,72 @@ fn unregistered_costs(n: usize) -> [usize; 5] {
         n + 1,
         "the new program's calls only"
     );
-    costs
+    assert!(
+        registered
+            .calls
+            .iter()
+            .all(|call| call.tool_name != "follow"),
+        "no held call goes out"
+    );
+    (costs, comparisons, ended)
 }
 
 #[test]
 fn each_command_on_the_unregistered_path_costs_in_proportion_to_the_program() {
-    let small = unregistered_costs(100);
-    let large = unregistered_costs(200);
-    eprintln!("allocation requests at 100 and 200 queries: {small:?} {large:?}");
-    for (name, (small, large)) in [
-        "refused replacement",
-        "late result",
-        "draw",
-        "drain",
-        "registration",
-    ]
-    .into_iter()
-    .zip(small.into_iter().zip(large))
-    {
-        assert!(
-            large <= small * 5 / 2 + 64,
-            "{name}: {small} allocation requests at 100 queries, {large} at 200"
+    for kept in [false, true] {
+        let (small, small_comparisons, small_ended) = unregistered_costs(100, kept);
+        let (large, large_comparisons, large_ended) = unregistered_costs(200, kept);
+        // With the ids kept, the registration itself ends every held call;
+        // otherwise the readers' entries are released first and none
+        // reaches that path. Either way the counts below are of a real run.
+        let expected = if kept { [100, 200] } else { [0, 0] };
+        assert_eq!(
+            [small_ended, large_ended],
+            expected,
+            "held calls the registration ended, readers' ids kept: {kept}"
         );
+        eprintln!(
+            "readers' ids kept: {kept}; allocation requests at 100 and 200 queries: \
+             {small:?} {large:?}"
+        );
+        // The registration ends the `n` held calls. A scan of every query's
+        // key for each of them allocates nothing, so only the comparisons
+        // show it (#125 item 10b): n² of them, four times as many at twice
+        // the queries.
+        eprintln!(
+            "readers' ids kept: {kept}; cache key comparisons on the registration \
+             at 100 and 200 queries: {small_comparisons} {large_comparisons}"
+        );
+        // Every call ended looks up its key's entry, and the registration
+        // looks up each of the `n` new queries' keys, so a counter that
+        // stopped recording would read below `n`.
+        assert!(
+            small_comparisons >= 100.max(small_ended) && large_comparisons >= 200.max(large_ended),
+            "registration, readers' ids kept: {kept}: {small_comparisons} and \
+             {large_comparisons} key comparisons are fewer than the queries or the \
+             calls ended"
+        );
+        assert!(
+            large_comparisons <= small_comparisons * 5 / 2 + 64,
+            "registration, readers' ids kept: {kept}: {small_comparisons} key \
+             comparisons at 100 queries, {large_comparisons} at 200"
+        );
+        for (name, (small, large)) in [
+            "refused replacement",
+            "late result",
+            "draw",
+            "drain",
+            "registration",
+        ]
+        .into_iter()
+        .zip(small.into_iter().zip(large))
+        {
+            assert!(
+                large <= small * 5 / 2 + 64,
+                "{name}, readers' ids kept: {kept}: {small} allocation requests at \
+                 100 queries, {large} at 200"
+            );
+        }
     }
 }
 

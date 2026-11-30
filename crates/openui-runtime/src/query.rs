@@ -279,10 +279,38 @@ impl Hash for CacheKey {
 
 impl PartialEq for CacheKey {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "query-audit")]
+        KEY_COMPARISONS.set(KEY_COMPARISONS.get().saturating_add(1));
         Arc::ptr_eq(&self.text, &other.text) || (self.hash == other.hash && self.text == other.text)
     }
 }
 impl Eq for CacheKey {}
+
+#[cfg(feature = "query-audit")]
+thread_local! {
+    static KEY_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static ENDED_UNPERFORMED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test hook: how many unperformed query calls this thread's managers have
+/// ended through [`QueryManager::abandon_unperformed_call`] or
+/// [`QueryManager::abandon_unperformed_calls`]. A cost test reads it to show
+/// the calls it measures reached that path. Outside the supported interface.
+#[doc(hidden)]
+#[cfg(feature = "query-audit")]
+pub fn ended_unperformed_calls() -> usize {
+    ENDED_UNPERFORMED.get()
+}
+
+/// Test hook: how many times this thread has compared two cache keys, by
+/// any path. An allocation count misses a scan that compares every query's
+/// key for each call, as it allocates nothing (#125 item 10b). Outside the
+/// supported interface.
+#[doc(hidden)]
+#[cfg(feature = "query-audit")]
+pub fn cache_key_comparisons() -> usize {
+    KEY_COMPARISONS.get()
+}
 
 impl fmt::Display for CacheKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

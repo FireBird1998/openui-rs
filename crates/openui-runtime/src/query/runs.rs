@@ -242,10 +242,7 @@ impl QueryManager {
     /// another manager's, a completed identity, a call the manager no longer
     /// holds, or a key still current.
     pub fn abandon_unperformed_call(&mut self, id: &ToolCallId) -> bool {
-        if self.check_call(id).is_err() {
-            return false;
-        }
-        let Some(pending) = self.owned_call(id) else {
+        let Some(pending) = self.unperformed(id) else {
             return false;
         };
         if self
@@ -255,12 +252,77 @@ impl QueryManager {
         {
             return false;
         }
+        self.end_unperformed(id, &pending);
+        true
+    }
+
+    /// Session integration, outside the supported interface: the session
+    /// ends the query calls it held for another program's registrations.
+    /// [`Self::abandon_unperformed_call`] for each of `calls` in order,
+    /// keeping the calls it does not end. The keys the queries hold as
+    /// current are read once for all of them, so the work is linear in the
+    /// calls and the queries (#125 item 18). Ending a call changes no
+    /// query's key, so each call is decided as it would be alone.
+    ///
+    /// Each call decided is charged one unit of the work limit. Calls past
+    /// the limit are not looked at and are kept as they are, so the walk is
+    /// bounded by the work limit however many calls are supplied.
+    #[doc(hidden)]
+    pub fn abandon_unperformed_calls<T>(
+        &mut self,
+        calls: &mut Vec<T>,
+        id: impl Fn(&T) -> &ToolCallId,
+    ) {
+        let decided = calls.len().min(self.limits.work_for(usize::MAX));
+        if decided == 0 {
+            return;
+        }
+        let current: HashSet<CacheKey> = self
+            .queries
+            .values()
+            .filter(|query| !query.suspended())
+            .map(|query| query.key.clone())
+            .collect();
+        let mut ended = Vec::new();
+        for (at, call) in calls[..decided].iter().enumerate() {
+            let id = id(call);
+            if let Some(pending) = self.unperformed(id).filter(|p| !current.contains(&p.key)) {
+                self.end_unperformed(id, &pending);
+                ended.push(at);
+            }
+        }
+        // Remove the ended calls from the decided prefix only; the calls
+        // past it move once, without being looked at.
+        if !ended.is_empty() {
+            let mut at = 0;
+            let mut ended = ended.into_iter().peekable();
+            let kept: Vec<T> = calls
+                .drain(..decided)
+                .filter(|_| {
+                    let end = ended.next_if_eq(&at).is_some();
+                    at += 1;
+                    !end
+                })
+                .collect();
+            calls.splice(..0, kept);
+        }
+    }
+
+    // The query call `id` names, if it is this manager's, not completed, and
+    // still held by its entry.
+    fn unperformed(&self, id: &ToolCallId) -> Option<Arc<PendingCall>> {
+        self.check_call(id).ok()?;
+        self.owned_call(id)
+    }
+
+    fn end_unperformed(&mut self, id: &ToolCallId, pending: &PendingCall) {
         if let Some(entry) = self.cache.get_mut(&pending.key) {
             entry.pending = None;
             entry.run_again = None;
         }
         id.0.consumed.store(true, Ordering::Relaxed);
-        true
+        #[cfg(feature = "query-audit")]
+        ENDED_UNPERFORMED.set(ENDED_UNPERFORMED.get().saturating_add(1));
     }
 }
 
@@ -291,5 +353,108 @@ pub(super) fn start_call(
         id,
         tool_name: request.tool_name.clone(),
         args: request.args.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn evaluate(manager: &mut QueryManager, source: &str, store: &Store) -> Vec<ToolCall> {
+        let library = openui_lang::Library::from_json_schema(&JsonValue::Null);
+        let program = openui_lang::parse(source, &library, None);
+        manager
+            .apply(QueryCommand::Evaluate {
+                program: &program,
+                store,
+            })
+            .unwrap()
+            .calls
+    }
+
+    // A manager with runs of `q` and `p` left on keys only previous slots
+    // hold, and those two runs' calls, then given a work limit of `work`.
+    // Registration needs more work than one unit, so the limit is lowered
+    // after the calls exist.
+    fn two_abandonable_runs(work: usize) -> (QueryManager, Vec<ToolCall>) {
+        let source = "$f = 0\nq = Query(\"t\", {f: $f}, \"q\")\np = Query(\"u\", {f: $f}, \"p\")";
+        let mut store = Store::default();
+        store.set("$f", Some(Value::Num(0.0))).unwrap();
+        let mut manager = QueryManager::default();
+        for call in evaluate(&mut manager, source, &store) {
+            let value = JsonValue::String("zero".into());
+            manager
+                .apply(QueryCommand::Complete {
+                    id: &call.id,
+                    outcome: ToolOutcome::Result(Some(&value)),
+                })
+                .unwrap();
+        }
+        let runs = manager
+            .apply(QueryCommand::Invalidate {
+                statement_ids: &["q", "p"],
+            })
+            .unwrap()
+            .calls;
+        assert_eq!(runs.len(), 2);
+        store.set("$f", Some(Value::Num(1.0))).unwrap();
+        evaluate(&mut manager, source, &store);
+        manager.limits = Limits::DEFAULT.with_work(work);
+        (manager, runs)
+    }
+
+    #[test]
+    fn a_work_limit_of_one_decides_one_supplied_call() {
+        // Review round 2 of #239: the batch walked every supplied call
+        // whatever the work limit. Each call decided costs one unit, so at
+        // a limit of one the second call is deferred: kept, still pending,
+        // and its entry left as it was.
+        let (mut batch, runs) = two_abandonable_runs(1);
+        let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
+        let looked = Cell::new(0usize);
+        batch.abandon_unperformed_calls(&mut calls, |id| {
+            looked.set(looked.get() + 1);
+            id
+        });
+        assert_eq!(looked.get(), 1, "one call decided at a work limit of one");
+        assert!(!runs[0].id.is_pending(), "the first run is ended");
+        assert_eq!(calls.len(), 1, "the second run is kept");
+        assert!(calls[0] == runs[1].id && runs[1].id.is_pending());
+        // The same manager as ending the first run alone.
+        let (mut alone, alone_runs) = two_abandonable_runs(1);
+        assert!(alone.abandon_unperformed_call(&alone_runs[0].id));
+        assert_eq!(batch.snapshot_json(), alone.snapshot_json());
+        assert_eq!(batch.cache_entry_count(), alone.cache_entry_count());
+        assert!(
+            batch.owned_call(&runs[1].id).is_some(),
+            "its entry still holds it"
+        );
+        // A later walk with the unit decides the deferred call.
+        batch.abandon_unperformed_calls(&mut calls, |id| id);
+        assert!(calls.is_empty() && !runs[1].id.is_pending());
+
+        // However many calls are supplied, one is looked at, and the rest
+        // keep their order.
+        let (mut many, runs) = two_abandonable_runs(1);
+        let mut calls: Vec<(usize, ToolCallId)> = (0..100_000)
+            .map(|at| (at, runs[at % 2].id.clone()))
+            .collect();
+        let looked = Cell::new(0usize);
+        many.abandon_unperformed_calls(&mut calls, |(_, id)| {
+            looked.set(looked.get() + 1);
+            id
+        });
+        assert_eq!(looked.get(), 1);
+        assert_eq!(calls.len(), 99_999);
+        assert!(calls.iter().map(|(at, _)| *at).eq(1..100_000));
+        assert!(!runs[0].id.is_pending() && runs[1].id.is_pending());
+
+        // No work: nothing is looked at or ended.
+        let (mut none, runs) = two_abandonable_runs(0);
+        let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
+        none.abandon_unperformed_calls(&mut calls, |_| unreachable!("no work to decide a call"));
+        assert_eq!(calls.len(), 2);
+        assert!(runs.iter().all(|call| call.id.is_pending()));
     }
 }
