@@ -951,6 +951,7 @@ struct SeriesChart: View {
     let variant: String
     let xLabel: String
     let yLabel: String
+    private let height: CGFloat
 
     init(_ props: PropReader, kind: Kind) throws {
         self.kind = kind
@@ -967,6 +968,12 @@ struct SeriesChart: View {
         variant = props.keyword("variant", kind == .line ? "natural" : "grouped")
         xLabel = props.keyword("xLabel", "")
         yLabel = props.keyword("yLabel", "")
+        if case let .scalar(.number(requested))? = props.value("height"), requested.isFinite {
+            // Match WebKit's positive CSS length limit and keep invalid frame sizes out of SwiftUI.
+            height = min(max(0, CGFloat(requested)), 33_554_428)
+        } else {
+            height = 296
+        }
     }
 
     private var interpolation: InterpolationMethod {
@@ -1034,7 +1041,7 @@ struct SeriesChart: View {
             }
         }
         .modifier(AxisTitles(x: xLabel, y: yLabel))
-        .frame(minHeight: 180)
+        .frame(height: height)
     }
 }
 

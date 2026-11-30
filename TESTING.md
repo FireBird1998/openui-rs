@@ -4301,6 +4301,15 @@ tip. It also records horizontal grid paint and both legend swatches, and
 checks that an explicit stacked bar still stacks. All measurements run
 offscreen.
 
+## React-ui chart heights (#332)
+
+`cartesianChartsRenderAtTheirRecordedHeights()` measures the full offscreen
+drawing of both `LineChart` and `BarChart` at the default 296 points and at
+explicit heights of 144 and 360. The same programs drive
+`mountedCartesianChartsKeepTheirRecordedFrameHeights()`, which proposes 400
+points and measures the charts' own layout bounds in a window. It is listed
+in `FRAME_TESTS`.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded

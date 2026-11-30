@@ -650,6 +650,7 @@ sys.exit(gate([root]))
         "oneRealClickHandsOffAtMostOnce()",
         "anEndedPageIsReopenedOnceWhileItsWindowShows()",
         "anEndedPageInAHiddenWindowIsNotReopened()",
+        "mountedCartesianChartsKeepTheirRecordedFrameHeights()",
     )
     DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
     REDUCED_MOTION_TESTS = (

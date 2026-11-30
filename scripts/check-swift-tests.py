@@ -136,6 +136,7 @@ NATIVE_FRAME_TESTS = (
     "oneRealClickHandsOffAtMostOnce()",
     "anEndedPageIsReopenedOnceWhileItsWindowShows()",
     "anEndedPageInAHiddenWindowIsNotReopened()",
+    "mountedCartesianChartsKeepTheirRecordedFrameHeights()",
 )
 FRAME_TESTS = NATIVE_FRAME_TESTS + GALLERY_FRAME_TESTS
 DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS

@@ -82,6 +82,58 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         return (bounds, try #require(bitmap.representation(using: .png, properties: [:])), paintedPixels)
     }
 
+    private struct ChartHeightCase: Sendable {
+        let source: String
+        let height: Int
+
+        init(_ chart: String, height: Int? = nil) {
+            let size = height.map { ", null, null, null, \($0)" } ?? ""
+            source = #"root = \#(chart)(["May", "June"], [Series("Sales", [7, 3])]\#(size))"#
+            self.height = height ?? 296
+        }
+    }
+
+    private static let chartHeights = [
+        ChartHeightCase("LineChart"), ChartHeightCase("LineChart", height: 144),
+        ChartHeightCase("LineChart", height: 360),
+        ChartHeightCase("BarChart"), ChartHeightCase("BarChart", height: 144),
+        ChartHeightCase("BarChart", height: 360),
+    ]
+
+    @Test func cartesianChartsRenderAtTheirRecordedHeights() async throws {
+        let core = Core()
+        let library = try await importedLibrary("react-ui")
+        for recorded in Self.chartHeights {
+            let step = try await core.parseOneShot(recorded.source, library: library)
+            let root = try #require(step.result.root)
+            try #require(NativeComponents.view(for: root, path: "/") != nil)
+            let renderer = ImageRenderer(content: ElementView(element: root))
+            renderer.scale = 1
+            renderer.proposedSize = ProposedViewSize(width: 500, height: nil)
+            let image = try #require(renderer.cgImage, "\(recorded.source)")
+            #expect(image.height == recorded.height, "\(recorded.source)")
+        }
+    }
+
+    @Test(.requiresDisplay) func mountedCartesianChartsKeepTheirRecordedFrameHeights() async throws {
+        let core = Core()
+        let library = try await importedLibrary("react-ui")
+        for recorded in Self.chartHeights {
+            let live = try LiveProgram(library: library)
+            try live.show(try await core.parseOneShot(recorded.source, library: library))
+            var height: CGFloat?
+            let window = await Window(live, component: { element, path in
+                NativeComponents.view(for: element, path: path).map { view in
+                    AnyView(view.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                        .frame(height: 400))
+                }
+            })
+            defer { window.close() }
+            let drawn = try #require(height, "\(recorded.source)")
+            #expect(drawn == CGFloat(recorded.height), "\(recorded.source)")
+        }
+    }
+
     @Test(arguments: ["react-ui", "bench"])
     func tableDrawsElementCellsAtTheirSourcePaths(_ schema: String) async throws {
         let react = schema == "react-ui"
