@@ -4423,3 +4423,19 @@ tool-provider result, and expect `null` (or the same outcome as JSON null).
 after the store took it and every later `set` and `show` fails until it is
 replaced, while a persisted one is refused whole. It changes when the
 maintainer decides the decoder's depth.
+
+## Swift app-built deep values (#346)
+
+`swift test --filter DeepEditedValueTests` in `swift/OpenUINative` runs each
+case in an exit-test child, so a stack overflow fails that case alone and
+shows its signal. The `elementView` case hands `ElementView` its only
+reference to an element edited 100,000 levels deep, checks that the view
+refused it for its depth, then drops the view. The view must release the
+element without a call frame per level.
+
+The deep values are built on the cooperative pool. A task keeps a copy of
+its result until the task is freed, and that copy is freed level by level
+if it goes last, so returning the value from `Task.detached { … }.value`
+made the case flaky. The task instead leaves the value in a handoff it
+holds weakly. After the task finishes, `isKnownUniquelyReferenced` shows
+the test holds the handoff alone, and the value is taken out of it.
