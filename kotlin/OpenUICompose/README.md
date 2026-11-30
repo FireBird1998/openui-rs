@@ -172,13 +172,16 @@ height constraints").
   column item stops at the bound, so what follows it is drawn over its
   overflow, and a single text taller than the bound is cut there with no
   notice. #426 tracks it (its test is kept aside until then).
-- **A word wider than 262,142 px** breaks inside itself. That is the
-  widest a width can be in Compose's `Constraints` (2^18 - 2, the same
-  platform bound as the height above, sideways), so a row that widens an
-  item to its minimum gives such a word that width, and its lines break
-  inside the word, where CSS would lay it out on one line and let it spill.
-  Nothing is cut: every character is laid out and drawn (`WideWordTest`).
-  It takes about 2,800 W's at a 100 px font; #426 tracks it with the height.
+- **A word wider than 262,142 px** in a text of 4,096 units or fewer (a
+  Material `Text`) breaks inside itself. That is the widest a width can be
+  in Compose's `Constraints` (2^18 - 2, the same platform bound as the height
+  above, sideways), so a row that widens an item to its minimum gives such
+  a word that width, and its lines break inside the word, where CSS would
+  lay it out on one line and let it spill. It takes about 2,950 W's at a
+  100 px font. A longer text never gets there this way: it works its
+  minimum out from pieces of at most 2,048 units, each starting a line.
+  Nothing is cut: every character is laid out, and `WideWordTest` samples
+  ink along every line. #426 tracks it with the height.
 - **An app component taller than the bound** (262,142 px on a phone) in a
   column that doesn't scroll is laid out at the bound: what its own layout
   does with less is its own (a Compose `Column` gives its last children
