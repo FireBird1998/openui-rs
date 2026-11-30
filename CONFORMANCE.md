@@ -1561,9 +1561,8 @@ arrive through evaluated values, which lang-core doesn't check. For
 example, `Col("Note", x.missing)` evaluates to a column with no `data`
 prop.
 
-Upstream can show a loading skeleton for an empty table or pie while a
-query is still running. OpenUINative draws nothing for an empty table or
-pie, whether or not a query is pending.
+Upstream shows a loading skeleton for an empty table or pie while a query
+is still running; OpenUINative doesn't draw it yet (#460).
 
 - A `Col` with no `data` draws an empty column, and a missing or null
   label draws an empty header, as `asArray(c.props?.data ?? [])` and
@@ -1583,19 +1582,22 @@ pie, whether or not a query is pending.
   Otherwise the slices are the elements in `labels`, as
   `buildSliceData` reads them. Any element type counts, and other items
   are skipped. Each slice is named `String(category)`, with `undefined`
-  when the category is missing, and sized `Number(value) || 0`. A react-ui
+  when the category is missing, and sized `Number(value) || 0`. A slice
+  value that converts to an infinite number makes the whole pie draw
+  nothing, as a browser's pie does. A react-ui
   pie with no slices draws nothing, as `PieChart` returns null. This holds
   while streaming too, before the values arrive, and when `labels` and
   `values` both evaluate to nothing. A complete pie with none of `labels`,
   `values` and `slices` is read as react-ui's. A bench pie that is still
   streaming with no slices draws an empty plot.
-- Three differences remain. A slice value that converts to an infinite
-  number counts as 0, where a browser's pie draws nothing. Labels or
-  values that were not evaluated (an `ƒ` expression) still draw the
-  chart's placeholder. Naming and sizing one chart's slices may take at
-  most 100,000 steps and 1 MiB of text. A host can build a small label
-  that holds one list many times over, and its `String` would grow
-  exponentially. Past either limit, the chart draws its placeholder.
+- Two differences remain. Labels or values that were not evaluated (an
+  `ƒ` expression) still draw the chart's placeholder. A host can build a
+  small label that holds one list many times over, and its `String` would
+  grow exponentially. Naming and sizing one chart's slices may take at
+  most 100,000 steps and 1 MiB of text, past which the chart draws its
+  placeholder; both numbers are placeholders awaiting the maintainer
+  (#221), because Swift can't yet read the core's evaluation work
+  allowance or result-size limit that they stand for.
 - When a column's `data` was not evaluated (a parse-only view, or after
   the evaluation failed), the table draws one grey `ƒ …` cell showing the
   source. A placeholder isn't drawn, and bench tables do the same.

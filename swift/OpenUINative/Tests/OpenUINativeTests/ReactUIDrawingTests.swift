@@ -446,11 +446,11 @@ private func importedLibrary(_ schema: String) async throws -> Library {
                     + "\nroot = PieChart(d.l, d.v)",
                 series: ["true", "null", "2.5", "a,,1", "[object Object]", "[object Object]"], values: [1, 2, 3, 4, 0, 6]),
         PieCase(source: "x = {l: \"Only\", v: 4}\nroot = PieChart(x.l, x.v)", series: ["Only"], values: [4]),
-        PieCase(source: #"x = {n: null, t: true, one: 1, two: "2", lx: ["x"], l7: [" 7 "], bad: "x", inf: "Infinity"}"#
+        PieCase(source: #"x = {n: null, t: true, one: 1, two: "2", lx: ["x"], l7: [" 7 "], bad: "x"}"#
                     + "\nd = {s: [Slice(x.n, x.t), Slice(x.one, x.two), Slice(x.missing, x.missing), "
-                    + #"Slice(x.lx, x.l7), Slice("bad", x.bad), Slice("big", x.inf)]}"#
+                    + #"Slice(x.lx, x.l7), Slice("bad", x.bad)]}"#
                     + "\nroot = PieChart(d.s, [])",
-                series: ["null", "1", "undefined", "x", "bad", "big"], values: [1, 2, 0, 7, 0, 0]),
+                series: ["null", "1", "undefined", "x", "bad"], values: [1, 2, 0, 7, 0]),
         PieCase(source: "x = {s: Slice(\"One\", 1)}\nroot = PieChart(x.s, [])", series: ["One"], values: [1]),
     ]
 
@@ -467,6 +467,38 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         let literal = "root = PieChart([" + series.map { "\"\($0)\"" }.joined(separator: ", ") + "], ["
             + values.map { "\($0)" }.joined(separator: ", ") + "])"
         let (expected, _) = try await drawn(literal)
+        #expect(expected != (try nothing()))
+        #expect(actual == expected)
+    }
+
+    /// Upstream: `Number(value)` of "Infinity" is infinite, and a browser's
+    /// pie then draws nothing at all, the finite slices included.
+    @Test(arguments: ["Infinity", "-Infinity", "[\"Infinity\"]"])
+    func pieWithAnInfiniteSliceValueDrawsNothing(_ value: String) async throws {
+        let source = "x = {v: \(value.hasPrefix("[") ? value : "\"\(value)\"")}\n"
+            + #"d = {s: [Slice("Peach", 7), Slice("Big", x.v), Slice("Plum", 3)]}"# + "\nroot = PieChart(d.s, [])"
+        let (actual, root) = try await drawn(source)
+        let chart = try PieChartView(PropReader(element: root))
+        #expect(chart.drawsNothing)
+        #expect(chart.slices.map(\.series) == ["Peach", "Big", "Plum"])
+        #expect(chart.slices.map(\.value.isInfinite) == [false, true, false])
+        #expect(actual == (try nothing()))
+        // The same pie with a finite value in its place draws.
+        let finite = source.replacingOccurrences(of: "x.v", with: "1")
+        #expect(try await drawn(finite).0 != (try nothing()))
+    }
+
+    /// Upstream: `Number(value) || 0`, so a value that converts to NaN still
+    /// counts as 0, and the chart draws.
+    @Test(arguments: ["\"NaN\"", "\"x\"", "{k: 1}", "[1, 2]"])
+    func pieSliceValueThatIsNotANumberCountsAsZero(_ value: String) async throws {
+        let source = "x = {v: \(value)}\n" + #"d = {s: [Slice("Peach", 7), Slice("Odd", x.v)]}"# + "\nroot = PieChart(d.s, [])"
+        let (actual, root) = try await drawn(source)
+        let chart = try PieChartView(PropReader(element: root))
+        #expect(!chart.drawsNothing)
+        #expect(chart.slices.map(\.series) == ["Peach", "Odd"])
+        #expect(chart.slices.map(\.value) == [7, 0])
+        let (expected, _) = try await drawn(#"root = PieChart(["Peach", "Odd"], [7, 0])"#)
         #expect(expected != (try nothing()))
         #expect(actual == expected)
     }

@@ -3177,7 +3177,12 @@ also runs it in the viewer suite (about 45 seconds here, without a speed
 assertion). Process completion uses an async termination handler, no nested
 run loop. The suite needs the local `main` ref and the already-built binding.
 The standalone command accepts `--baseline` with a local ref or commit.
-Neither downloads anything.
+Neither downloads anything. A text change a pull request means to make is
+listed, with its exact before and after text, in
+`tools/viewer/Checks/expected-rendering-changes.json`; an unlisted change
+fails, and so does a listed one that no longer happens. An entry is removed in
+the pull request after the one that introduced it, once `main` carries the new
+drawing. `--self-test` checks these rules without building.
 
 
 ## Opt-in evaluation-memory allowance (#55, #74)

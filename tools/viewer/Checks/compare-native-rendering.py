@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[3]
 CHECKS = Path(__file__).resolve().parent
 MANIFESTS = ('manifest.json', 'imported.json', 'fuzz.json', 'synthetic.json', 'recorded.json')
 NEW_CONTROLS = {'TextArea', 'RadioGroup', 'CheckBoxGroup', 'Slider', 'DatePicker', 'Chips', 'OptionCards'}
+# Text changes a pull request means to make, each listed with its exact before
+# and after text. Read only; see Checks/README.md.
+EXPECTED_CHANGES = CHECKS / 'expected-rendering-changes.json'
+EXPECTED_FIELDS = ('case', 'mode', 'path', 'before', 'after', 'ticket')
 
 
 def git(*args):
@@ -146,7 +150,47 @@ let package = Package(name: "RenderingAudit", platforms: [.macOS("27.0")], targe
 ''')
 
 
-def compare(before, after):
+def load_expected(path=EXPECTED_CHANGES):
+    """The listed text changes, checked for shape. A missing file lists none."""
+    if not path.exists():
+        return []
+    entries = json.loads(path.read_text())
+    if not isinstance(entries, list):
+        raise RuntimeError(f'{path.name}: expected a list of changes')
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or tuple(sorted(entry)) != tuple(sorted(EXPECTED_FIELDS)):
+            raise RuntimeError(f'{path.name}: each change has exactly the fields {", ".join(EXPECTED_FIELDS)}: {entry!r}')
+        if not all(isinstance(entry[k], str) for k in ('case', 'mode', 'path', 'ticket')):
+            raise RuntimeError(f'{path.name}: case, mode, path and ticket are strings: {entry!r}')
+        if not isinstance(entry['before'], dict) or not isinstance(entry['after'], dict):
+            raise RuntimeError(f'{path.name}: before and after are text records: {entry!r}')
+        key = (entry['case'], entry['mode'], entry['path'])
+        if key in seen:
+            raise RuntimeError(f'{path.name}: listed twice: {key}')
+        seen.add(key)
+    return entries
+
+
+def settle_expected(mismatches, expected):
+    """Removes each listed change that happened exactly as listed. Returns the
+    unlisted mismatches, the listed changes seen, and an error for each listed
+    change that no longer happens, so stale entries can't pile up."""
+    listed = {(e['case'], e['mode'], e['path']): e for e in expected}
+    unlisted, seen = [], set()
+    for m in mismatches:
+        key = (*m['case'], m['path'])
+        entry = listed.get(key)
+        if entry is not None and entry['before'] == m['before'] and entry['after'] == m['after']:
+            seen.add(key)
+        else:
+            unlisted.append(m)
+    stale = [dict(case=[e['case'], e['mode']], path=e['path'], stale_expected_change=e['ticket'])
+             for key, e in listed.items() if key not in seen]
+    return unlisted, len(seen), stale
+
+
+def compare(before, after, expected=()):
     old = {(r['name'], r['mode']): r for r in before}
     new = {(r['name'], r['mode']): r for r in after}
     if old.keys() != new.keys():
@@ -177,18 +221,65 @@ def compare(before, after):
                 mismatches.append(dict(case=key, path=path, type=a['type'], before=a['text'], after=b['text']))
             else:
                 text_nodes += 1
+    mismatches, listed_seen, stale = settle_expected(mismatches, expected)
+    errors += stale
     return dict(programs=len(old)//2, modes=len(old), compared_elements=elements,
                 identical_text_nodes=text_nodes, native_gains=len(improvements),
                 programs_gaining_fallback=len({tuple(r['case'])[:1] for r in regressions}),
                 native_regressions=regressions, text_mismatches=mismatches, errors=errors,
-                improvements=improvements)
+                improvements=improvements), listed_seen
+
+
+def self_test():
+    """Checks the listed-change rules on hand-made snapshots, without building."""
+    def snapshot(text):
+        return [dict(name='c', mode='evaluated', nodes=[dict(path='/', type='Text', native=True, props=[], text=text)]),
+                dict(name='c', mode='parsed', nodes=[])]
+    old, new = {'text:a': 1}, {'text:b': 1}
+    entry = dict(case='c', mode='evaluated', path='/', before=old, after=new, ticket='#0')
+    failures = []
+    def check(name, ok):
+        print(('ok   ' if ok else 'FAIL ') + name)
+        if not ok:
+            failures.append(name)
+    summary, seen = compare(snapshot(old), snapshot(new), [entry])
+    check('a listed change that happens passes', not summary['text_mismatches'] and not summary['errors'] and seen == 1)
+    summary, _ = compare(snapshot(old), snapshot(new), [])
+    check('an unlisted text change still fails', len(summary['text_mismatches']) == 1)
+    summary, seen = compare(snapshot(old), snapshot(old), [entry])
+    check('a listed change that no longer happens fails',
+          seen == 0 and [e.get('stale_expected_change') for e in summary['errors']] == ['#0'])
+    summary, _ = compare(snapshot(old), snapshot({'text:other': 1}), [entry])
+    check('a listed change that happens differently fails twice',
+          len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
+    summary, _ = compare(snapshot(old), snapshot(new), [dict(entry, mode='parsed')])
+    check('a listed change in another mode does not cover it',
+          len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
+    with tempfile.TemporaryDirectory() as temporary:
+        bad = Path(temporary) / 'changes.json'
+        for name, content in [('a field missing', [{k: v for k, v in entry.items() if k != 'ticket'}]),
+                              ('a change listed twice', [entry, entry]), ('not a list', entry)]:
+            bad.write_text(json.dumps(content))
+            try:
+                load_expected(bad)
+                check(f'a file with {name} is refused', False)
+            except RuntimeError:
+                check(f'a file with {name} is refused', True)
+    load_expected()
+    check(f'{EXPECTED_CHANGES.name} loads', True)
+    if failures:
+        raise SystemExit(1)
 
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('--baseline', default='main')
     args.add_argument('--output', type=Path, default=ROOT/'target/swift-71-r3-differential')
+    args.add_argument('--self-test', action='store_true', help='check the listed-change rules without building')
     options = args.parse_args()
+    if options.self_test:
+        return self_test()
+    expected = load_expected()
     options.output.mkdir(parents=True, exist_ok=True)
     samples = dataset(options.baseline)
     inputs = options.output/'programs.json'
@@ -204,7 +295,7 @@ def main():
             with (options.output/f'{name}.log').open('w') as log:
                 subprocess.run(['swift','run','--package-path',str(directory),'--disable-sandbox','RenderProbe',str(inputs),str(output)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=240)
             snapshots.append([json.loads(line) for line in output.read_text().splitlines()])
-    summary = compare(*snapshots)
+    summary, listed_seen = compare(*snapshots, expected)
     summary['baseline_commit'] = git('rev-parse', options.baseline).decode().strip()
     summary['manifests'] = list(MANIFESTS)
     summary['corpus_programs'] = len(samples)-2
@@ -217,6 +308,7 @@ def main():
     (options.output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     brief = {k:v for k,v in summary.items() if k not in {'improvements','current_source_sha256'}}
     print(json.dumps(brief,indent=2))
+    print(f'listed text changes seen: {listed_seen} of {len(expected)} in {EXPECTED_CHANGES.name}')
     if summary['native_regressions'] or summary['text_mismatches'] or summary['errors']:
         raise SystemExit(1)
 

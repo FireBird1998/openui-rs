@@ -137,3 +137,17 @@ bench shapes. Standalone results, exact source hashes, JSONL observations and
 build/run logs are saved in `target/swift-71-r3-differential/`; the suite uses
 `target/swift-71-r3-differential-suite/`. `summary.json`
 is the machine-readable result; a nonzero exit means a regression.
+
+A pull request that means to change some drawn text lists each change in
+`expected-rendering-changes.json`, a JSON list of entries
+`{case, mode, path, before, after, ticket}`: the program's name, `parsed` or
+`evaluated`, the element's path, its exact text record on the baseline and
+with the change (as `text_mismatches` in `summary.json` shows them), and the
+ticket. A text change that isn't listed still fails. So does a listed change
+that no longer happens exactly as listed, so stale entries can't pile up. The
+file is read-only input: the tool writes nothing new because of it, and only
+prints how many listed changes it saw. An entry is removed in the pull request
+after the one that introduced it, once `main` carries the new drawing. Until
+then the viewer suite, which compares against the local `main`, fails on it.
+`python3 tools/viewer/Checks/compare-native-rendering.py --self-test` checks
+these rules on hand-made snapshots without building anything.

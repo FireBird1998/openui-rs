@@ -1128,7 +1128,8 @@ struct PieChartView: View {
                 }
             }
             slices = points
-            drawsNothing = slices.isEmpty
+            // A browser's pie draws nothing when a slice value is infinite.
+            drawsNothing = slices.isEmpty || slices.contains { $0.value.isInfinite }
         } else {
             slices = try props.elements("slices", of: "Slice").enumerated().map { i, entry in
                 try Self.slicePoint(entry.element, id: i)
@@ -1171,7 +1172,18 @@ struct PieChartView: View {
     /// many levels, so its JavaScript string grows exponentially with its
     /// size in memory. Past either limit the chart can't be drawn.
     struct Budget {
+        // PLACEHOLDER (#221, maintainer to choose): meant to be the core's
+        // evaluation work allowance (`Limits::work`, at most `MAX_WORK` in
+        // crates/openui-lang/src/limits.rs). Swift can't read it: the
+        // binding's `ParseLimits.work` and `RuntimeLimits.evaluation.work`
+        // are nil unless the host sets them, and no call returns the core's
+        // resolved value.
         static let maximumSteps = 100_000
+        // PLACEHOLDER (#221, maintainer to choose): meant to be the core's
+        // result-size limit (`Limits::result_size`, at most `MAX_RESULT_SIZE`
+        // in crates/openui-lang/src/lib.rs). Swift can't read it: the
+        // binding's `ParseLimits.resultSize`/`resultCeiling` are nil unless
+        // the host sets them, and no call returns the core's resolved value.
         static let maximumBytes = 1 << 20
         var steps = maximumSteps
         var bytes = maximumBytes
@@ -1237,10 +1249,10 @@ struct PieChartView: View {
         return out
     }
 
-    /// The chart's `Number(value) || 0`. An infinite value counts as zero
-    /// here, where a browser's pie draws nothing. `Number` of an array is
-    /// `Number` of its `String` when it has one item, and that string is
-    /// charged to `budget`.
+    /// The chart's `Number(value) || 0`: NaN counts as zero, and an
+    /// infinite value stays infinite, so the chart draws nothing, as a
+    /// browser's pie does. `Number` of an array is `Number` of its `String`
+    /// when it has one item, and that string is charged to `budget`.
     static func number(_ value: PropValue?, _ budget: inout Budget) throws(PropReader.Unusable) -> Double {
         let n: Double
         switch value {
@@ -1253,7 +1265,7 @@ struct PieChartView: View {
         case .expression?: throw PropReader.Unusable()
         default: n = .nan
         }
-        return n.isFinite ? n : 0
+        return n.isNaN ? 0 : n
     }
 }
 
