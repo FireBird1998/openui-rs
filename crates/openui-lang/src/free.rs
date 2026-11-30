@@ -7,6 +7,7 @@
 //! uniquely owned children before dropping their parent. For a collection,
 //! an owning iterator reuses its storage and resumes after each subtree, so
 //! the pending list grows with branching depth rather than collection width.
+//! [`free_json`] and the evaluator's values free the same way (#285).
 //!
 //! A weak reference to a child (the evaluator keeps them) makes
 //! `Arc::get_mut` decline even for the child's last strong owner. The loop then
@@ -40,31 +41,42 @@ enum Children {
 
 impl Children {
     fn advance(self, rest: &mut Vec<Node>) {
+        use Node::Children as Resume;
         match self {
-            Self::Values(items) => take_branch(items, rest, Self::Values, value_branch),
-            Self::Props(props) => take_branch(props, rest, Self::Props, value_branch),
-            Self::Expressions(items) => take_branch(items, rest, Self::Expressions, ast_branch),
-            Self::Entries(entries) => {
-                take_branch(entries, rest, Self::Entries, |(_, ast)| ast_branch(ast));
+            Self::Values(items) => {
+                take_branch(items, rest, |i| Resume(Self::Values(i)), value_branch)
             }
-            Self::MappedProps(props) => take_branch(props, rest, Self::MappedProps, ast_branch),
+            Self::Props(props) => {
+                take_branch(props, rest, |p| Resume(Self::Props(p)), value_branch)
+            }
+            Self::Expressions(items) => {
+                take_branch(items, rest, |i| Resume(Self::Expressions(i)), ast_branch);
+            }
+            Self::Entries(entries) => {
+                let branch = |(_, ast)| ast_branch(ast);
+                take_branch(entries, rest, |e| Resume(Self::Entries(e)), branch);
+            }
+            Self::MappedProps(props) => {
+                take_branch(props, rest, |p| Resume(Self::MappedProps(p)), ast_branch);
+            }
         }
     }
 }
 
 /// Drop leaves in place. Save the iterator below the next branch so its
-/// subtree is freed before taking another child.
-fn take_branch<I>(
+/// subtree is freed before taking another child. The pending list then holds
+/// at most two entries per open collection, however wide each is.
+fn take_branch<I, N>(
     mut children: I,
-    rest: &mut Vec<Node>,
-    resume: impl FnOnce(I) -> Children,
-    branch: impl FnMut(I::Item) -> Option<Node>,
+    rest: &mut Vec<N>,
+    resume: impl FnOnce(I) -> N,
+    branch: impl FnMut(I::Item) -> Option<N>,
 ) where
     I: DoubleEndedIterator + ExactSizeIterator,
 {
     if let Some(node) = children.by_ref().rev().find_map(branch) {
         if children.len() > 0 {
-            rest.push(Node::Children(resume(children)));
+            rest.push(resume(children));
         }
         rest.push(node);
     }
@@ -287,16 +299,45 @@ fn ast_children(ast: &mut Ast, rest: &mut Vec<Node>) {
 /// Free such a value through here instead of dropping it. (The core itself
 /// never reads JSON back while parsing.)
 pub fn free_json(json: serde_json::Value) {
-    use serde_json::Value as Json;
-    let mut rest = vec![json];
-    while let Some(mut json) = rest.pop() {
-        match &mut json {
-            Json::Array(items) => rest.append(items),
-            Json::Object(fields) => {
-                rest.extend(std::mem::take(fields).into_iter().map(|(_, v)| v));
+    let mut rest = Vec::new();
+    json_children(json, &mut rest);
+    while let Some(node) = rest.pop() {
+        match node {
+            JsonNode::Value(json) => json_children(json, &mut rest),
+            JsonNode::Items(items) => take_branch(items, &mut rest, JsonNode::Items, json_branch),
+            JsonNode::Fields(fields) => {
+                take_branch(fields, &mut rest, JsonNode::Fields, json_branch);
             }
-            _ => {}
         }
+    }
+}
+
+/// A JSON value waiting to be freed, or the unvisited part of an array or
+/// object, still in its original allocation.
+enum JsonNode {
+    Value(serde_json::Value),
+    Items(std::vec::IntoIter<serde_json::Value>),
+    Fields(serde_json::map::IntoValues),
+}
+
+fn json_branch(json: serde_json::Value) -> Option<JsonNode> {
+    matches!(
+        json,
+        serde_json::Value::Array(_) | serde_json::Value::Object(_)
+    )
+    .then_some(JsonNode::Value(json))
+}
+
+/// Take an array's or object's children; a scalar drops here.
+fn json_children(json: serde_json::Value, rest: &mut Vec<JsonNode>) {
+    match json {
+        serde_json::Value::Array(items) => {
+            take_branch(items.into_iter(), rest, JsonNode::Items, json_branch);
+        }
+        serde_json::Value::Object(fields) => {
+            take_branch(fields.into_values(), rest, JsonNode::Fields, json_branch);
+        }
+        _ => {}
     }
 }
 
@@ -310,34 +351,53 @@ impl Drop for Js {
         }
         let mut rest = Vec::new();
         js_children(self, &mut rest);
-        while let Some(mut js) = rest.pop() {
-            js_children(&mut js, &mut rest);
+        while let Some(node) = rest.pop() {
+            match node {
+                JsNode::Value(mut js) => js_children(&mut js, &mut rest),
+                JsNode::Items(items) => take_branch(items, &mut rest, JsNode::Items, js_branch),
+                JsNode::Fields(fields) => {
+                    take_branch(fields, &mut rest, JsNode::Fields, js_branch);
+                }
+            }
         }
     }
+}
+
+/// An evaluator value waiting to be freed, or the unvisited part of one of
+/// its arrays or objects, still in its original allocation.
+enum JsNode {
+    Value(Js),
+    Items(std::vec::IntoIter<Js>),
+    Fields(indexmap::map::IntoValues<String, Js>),
 }
 
 fn is_js_container(js: &Js) -> bool {
     matches!(js, Js::Arr(_) | Js::Obj(_))
 }
 
-fn js_children(js: &mut Js, rest: &mut Vec<Js>) {
+fn js_branch(js: Js) -> Option<JsNode> {
+    is_js_container(&js).then_some(JsNode::Value(js))
+}
+
+fn js_children(js: &mut Js, rest: &mut Vec<JsNode>) {
     match js {
         Js::Arr(items) => {
             if let Some(items) = Arc::get_mut(items) {
-                rest.append(items);
+                let items = std::mem::take(items).into_iter();
+                take_branch(items, rest, JsNode::Items, js_branch);
             } else if items.iter().any(is_js_container)
-                && let Some(mut items) = sole_payload(items, &JS_ITEMS, Vec::new)
+                && let Some(items) = sole_payload(items, &JS_ITEMS, Vec::new)
             {
-                rest.append(&mut items);
+                take_branch(items.into_iter(), rest, JsNode::Items, js_branch);
             }
         }
         Js::Obj(object) => {
             if let Some(object) = Arc::get_mut(object) {
-                rest.extend(object.drain_values());
+                take_branch(object.take_values(), rest, JsNode::Fields, js_branch);
             } else if object.iter_unordered().any(|(_, js)| is_js_container(js))
                 && let Some(mut object) = sole_payload(object, &JS_OBJECT, JsObject::new)
             {
-                rest.extend(object.drain_values());
+                take_branch(object.take_values(), rest, JsNode::Fields, js_branch);
             }
         }
         _ => {}
@@ -473,5 +533,75 @@ mod tests {
         assert!(watch.iter().all(|weak| weak.upgrade().is_some()));
         drop(kept);
         assert!(watch.iter().all(|weak| weak.upgrade().is_none()));
+    }
+
+    /// Dropping a wide evaluator array or object takes auxiliary memory
+    /// bounded independently of its width, as #234 made it for results
+    /// (`tests/wide_drop.rs`), with and without a weak reference to the wide
+    /// collection (#285).
+    #[test]
+    fn wide_evaluator_values_free_in_bounded_auxiliary_memory() {
+        const AUXILIARY_BOUND: usize = 16 * 1024;
+        for width in [65_536, 1_000_000] {
+            for weak in [false, true] {
+                for shape in ["array", "object"] {
+                    let (peak, allocated) = measure_drop(width, shape, weak);
+                    let sample = format!(
+                        "{shape} ({width} children, weak reference {weak}): \
+                         {peak} bytes peak above input, {allocated} bytes allocated"
+                    );
+                    eprintln!("{sample}");
+                    assert!(
+                        peak <= AUXILIARY_BOUND && allocated <= AUXILIARY_BOUND,
+                        "{sample}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A quarter of the children are arrays, so the drop has collections to
+    /// visit beside the leaves it drops in place.
+    fn wide_child(index: usize) -> Js {
+        if index.is_multiple_of(4) {
+            Js::Arr(Arc::new(vec![Js::Num(0.0)]))
+        } else {
+            Js::Num(0.0)
+        }
+    }
+
+    /// The drop's peak live bytes above the value, and the bytes it allocated.
+    /// With `weak`, a weak reference to the wide collection makes
+    /// `Arc::get_mut` decline, so the drop takes the `sole_payload` path.
+    fn measure_drop(width: usize, shape: &str, weak: bool) -> (usize, usize) {
+        test_alloc::reset_peak();
+        let initial_live = test_alloc::peak();
+        let mut arrays = Vec::new();
+        let mut objects = Vec::new();
+        let value = if shape == "array" {
+            let items = Arc::new((0..width).map(wide_child).collect::<Vec<_>>());
+            arrays.extend(weak.then(|| Arc::downgrade(&items)));
+            Js::Arr(items)
+        } else {
+            let mut fields = JsObject::with_capacity(width);
+            for key in 0..width {
+                fields.define(key.to_string(), wide_child(key));
+            }
+            let fields = Arc::new(fields);
+            objects.extend(weak.then(|| Arc::downgrade(&fields)));
+            Js::Obj(fields)
+        };
+
+        test_alloc::reset_peak();
+        let input_live = test_alloc::peak();
+        let before = test_alloc::allocated_bytes();
+        drop(value);
+        let allocated = test_alloc::allocated_bytes() - before;
+        let peak = test_alloc::peak() - input_live;
+
+        assert!(arrays.iter().all(|weak| weak.upgrade().is_none()));
+        assert!(objects.iter().all(|weak| weak.upgrade().is_none()));
+        assert!(input_live > initial_live);
+        (peak, allocated)
     }
 }

@@ -11,8 +11,10 @@ public protocol PlaybackSession: Sendable {
 
 extension Session: PlaybackSession {}
 
-/// A retained runtime can finish a mutation while another runtime is on
-/// screen. Keep its bounded event history with it, including on rollback.
+/// A retained runtime keeps its bounded event history with it, including on
+/// rollback. Undrawn (headless playback), it can finish a mutation while
+/// another runtime is shown. Drawn, the reload hides it, which pauses its
+/// queries and ends an in-flight mutation before the action's later steps.
 @MainActor @Observable private final class EventHistory {
     var events: [HostEvent] = []
     var dropped = 0

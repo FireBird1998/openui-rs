@@ -185,6 +185,9 @@
 - Both WebAssembly library definition constructors check the host input byte
   limit (`maxJsonBytes`) before copying the definition into WebAssembly (#232).
 - Discarding a wide value uses auxiliary memory bounded independently of its width (#234).
+- `free_json` and the evaluator's own values also free a wide value in
+  auxiliary memory bounded independently of its width, as does the JSON reader
+  when it refuses a wide text (#285).
 - WebAssembly `actionAt` checks each decoded path segment against the session's
   action path budget before quoting it (#233). Oversized lookups preserve the
   session and evaluation errors and copy zero path bytes into WebAssembly.
