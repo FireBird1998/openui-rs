@@ -258,6 +258,45 @@ def check_chart_limits(rust_sources=None, swift=None):
     drift = chart_limit_drift(rust_sources, swift)
     assert not drift, "PieChartView.Budget differs from the core's limits: " + "; ".join(drift)
 
+# Every invocation checks them, plain or with any flag, before anything else
+# can exit.
+check_chart_limits()
+
+def overlay(directory, replacements):
+    """A copy of the checkout under `directory`: this script and each file in
+    `replacements` (path to text) written out, everything else symlinked."""
+    def build(source, target, inside):
+        target.mkdir()
+        for child in source.iterdir():
+            relative = (child.relative_to(root)).as_posix()
+            if relative in replacements:
+                (target / child.name).write_text(replacements[relative])
+            elif relative == "scripts/check-runtime-binding-api.py":
+                (target / child.name).write_text(child.read_text())
+            elif any(path.startswith(relative + "/") for path in inside):
+                build(child, target / child.name, inside)
+            else:
+                (target / child.name).symlink_to(child, target_is_directory=child.is_dir())
+    build(root, directory, list(replacements) + ["scripts/check-runtime-binding-api.py"])
+    return directory / "scripts/check-runtime-binding-api.py"
+
+def chart_limit_mutations():
+    """Each of the six constants changed, then removed, on the Swift and the
+    Rust side: 24 copies of the checkout's sources, by name."""
+    swift_path = NATIVE_SWIFT
+    swift = (root / swift_path).read_text()
+    mutations = []
+    for name, rust_path in CHART_LIMITS.items():
+        rust = (root / rust_path).read_text()
+        rust_line = re.search(rf"^(\s*(?:pub\s+)?const {name}: usize = )([^;]+)(;)\n", rust, re.M)
+        swift_line = re.search(rf"^(\s*static let {name} = )([^\n]+)\n", swift, re.M)
+        assert rust_line and swift_line, name
+        for side, path, text, line in [("Swift", swift_path, swift, swift_line), ("Rust", rust_path, rust, rust_line)]:
+            changed = line[1] + f"({line[2]}) + 1" + (line[3] if side == "Rust" else "") + "\n"
+            mutations.append((name, f"{name} changed on the {side} side", {path: text.replace(line[0], changed, 1)}))
+            mutations.append((name, f"{name} removed on the {side} side", {path: text.replace(line[0], "", 1)}))
+    return mutations
+
 if sys.argv[1:2] == ["--self-test"]:
     import unittest
 
@@ -306,6 +345,24 @@ if sys.argv[1:2] == ["--self-test"]:
                 self.assertEqual(swift.count(before), 1, before)
                 with self.assertRaisesRegex(AssertionError, name):
                     check_chart_limits(swift=swift.replace(before, after))
+
+        def test_every_chart_limit_mutation_fails_the_script(self):
+            """Drives the script as check.sh and CI do, on a copy of the
+            checkout with one constant changed or removed."""
+            import subprocess, tempfile
+            mutations = chart_limit_mutations()
+            self.assertEqual(len(mutations), 24)
+            with tempfile.TemporaryDirectory() as temporary:
+                script = overlay(pathlib.Path(temporary) / "control", {})
+                control = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+                self.assertEqual(control.returncode, 0, control.stderr)
+                for index, (name, label, replacements) in enumerate(mutations):
+                    with self.subTest(label):
+                        script = overlay(pathlib.Path(temporary) / str(index), replacements)
+                        for flags in ([], ["--self-test", "AttributeKindTests.test_integer_expressions"]):
+                            run = subprocess.run([sys.executable, str(script), *flags], capture_output=True, text=True)
+                            self.assertNotEqual(run.returncode, 0, (label, flags))
+                            self.assertIn(name, run.stderr, (label, flags))
 
         def test_integer_expressions(self):
             for text, value in [("64_000_000", 64_000_000), ("8 * 1024 * 1024", 8_388_608), ("1 << 20", 1_048_576), ("64", 64)]:
@@ -501,7 +558,6 @@ for method in [r"componentNames\(\)\s*->\s*\[String\]", r"jsonSchema\(\)\s*->\s*
 assert re.search(r"public static func fromSchemaWithLimits\(schema: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromSchemaWithLimits drift"
 assert re.search(r"public static func fromDefinition\(definition: String\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinition drift"
 assert re.search(r"public static func fromDefinitionWithLimits\(definition: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinitionWithLimits drift"
-check_chart_limits()
 if len(sys.argv) == 3:
     check_kotlin(pathlib.Path(sys.argv[2]).read_text())
 print(f"{'Swift/Kotlin' if len(sys.argv) == 3 else 'Swift'}: {len(native_methods)} session methods, opaque objects, typed errors and current limits checked; the pie chart's six limits match the core's")

@@ -614,6 +614,150 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         let one = Self.slice(.scalar(.string("A")), .scalar(.array([Self.doubled(JSONValue.string(" 3 "), 0)])))
         #expect(try PieChartView(PropReader(element: Self.pie(labels: [one], values: []))).slices.map(\.value) == [3])
     }
+
+    // MARK: #221 fix round: every path charges what it walks
+
+    nonisolated static func text(_ count: Int, _ fill: Character = "x") -> PropValue {
+        .scalar(.string(String(repeating: fill, count: count)))
+    }
+
+    nonisolated static func bareSlice(_ props: [Prop]) -> PropValue {
+        .element(Element(typeName: "Slice", props: props, partial: false, hasDynamicProps: false))
+    }
+
+    nonisolated struct PathCase: Sendable, CustomTestStringConvertible {
+        let name: String
+        let labels: [PropValue]
+        let values: [PropValue]
+        /// Past the limit through this path alone: the other dimension is unlimited.
+        let over: (steps: Int, bytes: Int)
+        /// The same input within a limit, so the fixture is otherwise drawable.
+        let within: (steps: Int, bytes: Int)
+        var testDescription: String { name }
+    }
+
+    nonisolated static let pathCases: [PathCase] = {
+        let one: [PropValue] = [.scalar(.number(1))]
+        let shared = text(1_000)
+        let padded = PropValue.scalar(.string(" 7" + String(repeating: " ", count: 998)))
+        let max = Int.max
+        return [
+            PathCase(name: "values path: the labels list", labels: Array(repeating: .scalar(.string("")), count: 1_000), values: one,
+                     over: (999, max), within: (1_000_000, max)),
+            PathCase(name: "values path: a shared label string", labels: Array(repeating: shared, count: 100), values: one,
+                     over: (max, 99_999), within: (max, 100_000)),
+            PathCase(name: "values path: a shared label list", labels: [doubled(PropValue.scalar(.string("")), 10)], values: one,
+                     over: (5_000, max), within: (100_000, max)),
+            PathCase(name: "legacy path: the labels list", labels: Array(repeating: .scalar(.string("")), count: 1_000), values: [],
+                     over: (999, max), within: (1_000, max)),
+            PathCase(name: "legacy path: looking up a slice's props",
+                     labels: [bareSlice(Array(repeating: Prop(name: "x", value: .scalar(.null)), count: 10_000))], values: [],
+                     over: (10_000, max), within: (10_001, max)),
+            PathCase(name: "legacy path: a missing category", labels: Array(repeating: bareSlice([]), count: 100), values: [],
+                     over: (max, 899), within: (max, 900)),
+            PathCase(name: "legacy path: a shared category string",
+                     labels: Array(repeating: slice(shared, .scalar(.number(1))), count: 100), values: [],
+                     over: (max, 99_999), within: (max, 100_000)),
+            PathCase(name: "legacy path: a shared category list",
+                     labels: [slice(doubled(PropValue.scalar(.string("")), 10), .scalar(.number(1)))], values: [],
+                     over: (5_000, max), within: (100_000, max)),
+            PathCase(name: "legacy path: a shared value string, read as a number",
+                     labels: Array(repeating: slice(.scalar(.string("c")), padded), count: 100), values: [],
+                     over: (50_000, max), within: (200_000, max)),
+            PathCase(name: "legacy path: a value list of one shared string",
+                     labels: Array(repeating: slice(.scalar(.string("c")), .list([padded])), count: 100), values: [],
+                     over: (50_000, max), within: (500_000, max)),
+            PathCase(name: "legacy path: a value array of one shared string",
+                     labels: Array(repeating: slice(.scalar(.string("c")), .scalar(.array([.string(" 7" + String(repeating: " ", count: 998))]))),
+                                    count: 100), values: [],
+                     over: (50_000, max), within: (500_000, max)),
+        ]
+    }()
+
+    /// Each path from props to a drawn slice is charged, and a fixture goes
+    /// past the limit through that path alone.
+    @Test(arguments: pathCases)
+    func everyPiePathChargesWhatItWalks(_ path: PathCase) throws {
+        var over = PieChartView.Budget(steps: path.over.steps, bytes: path.over.bytes)
+        #expect(throws: PropReader.Unusable.self) { try PieChartView.points(labels: path.labels, values: path.values, &over) }
+        var within = PieChartView.Budget(steps: path.within.steps, bytes: path.within.bytes)
+        #expect(throws: Never.self) { try PieChartView.points(labels: path.labels, values: path.values, &within) }
+    }
+
+    /// At the core's ceilings, slices that share one long value string are
+    /// refused: each read is charged its bytes as steps.
+    @Test func pieSlicesSharingALongValueStringAreUnusable() throws {
+        let value = PropValue.scalar(.string(" 7" + String(repeating: " ", count: (1 << 16) - 2)))
+        let element = Self.pie(labels: Array(repeating: Self.bareSlice([Prop(name: "value", value: value)]), count: 1_100), values: [])
+        #expect(PieChartView.Budget(element.props).steps == 64_000_000)
+        #expect(throws: PropReader.Unusable.self) { try PieChartView(PropReader(element: element)) }
+        // A thousandth as many draw.
+        let few = Self.pie(labels: Array(repeating: Self.bareSlice([Prop(name: "value", value: value)]), count: 2), values: [])
+        #expect(try PieChartView(PropReader(element: few)).slices.map(\.value) == [7, 7])
+    }
+
+    // MARK: #221 fix round: every number follows one rule
+
+    nonisolated struct NumberCase: Sendable, CustomTestStringConvertible {
+        let name: String
+        let element: Element
+        let drawsNothing: Bool
+        let values: [Double]
+        var testDescription: String { name }
+    }
+
+    nonisolated static func bench(_ value: Double) -> Element {
+        func benchSlice(_ category: String, _ value: Double) -> PropValue {
+            .element(Element(typeName: "Slice", props: [Prop(name: "category", value: .scalar(.string(category))),
+                                                       Prop(name: "value", value: .scalar(.number(value)))],
+                             partial: false, hasDynamicProps: false))
+        }
+        return Element(typeName: "PieChart", props: [Prop(name: "slices", value: .list([benchSlice("A", 2), benchSlice("B", value)]))],
+                       partial: false, hasDynamicProps: false)
+    }
+
+    nonisolated static let numberCases: [NumberCase] = {
+        let a = PropValue.scalar(.string("A")), b = PropValue.scalar(.string("B"))
+        func values(_ n: Double) -> Element { pie(labels: [a, b], values: [.scalar(.number(2)), .scalar(.number(n))]) }
+        func legacy(_ v: PropValue) -> Element { pie(labels: [slice(a, .scalar(.number(2))), slice(b, v)], values: []) }
+        var cases: [NumberCase] = []
+        for (sign, n) in [("+", Double.infinity), ("-", -Double.infinity)] {
+            cases += [
+                NumberCase(name: "values path: \(sign)infinity", element: values(n), drawsNothing: true, values: [2, n]),
+                NumberCase(name: "legacy path: \(sign)infinity number", element: legacy(.scalar(.number(n))), drawsNothing: true, values: [2, n]),
+                NumberCase(name: "legacy path: \(sign)Infinity string", element: legacy(.scalar(.string("\(sign)Infinity"))),
+                           drawsNothing: true, values: [2, n]),
+                NumberCase(name: "legacy path: \(sign)Infinity in a list of one",
+                           element: legacy(.list([.scalar(.string("\(sign)Infinity"))])), drawsNothing: true, values: [2, n]),
+                NumberCase(name: "legacy path: \(sign)Infinity in an array of one",
+                           element: legacy(.scalar(.array([.string("\(sign)Infinity")]))), drawsNothing: true, values: [2, n]),
+                NumberCase(name: "bench path: \(sign)infinity", element: bench(n), drawsNothing: true, values: [2, n]),
+            ]
+        }
+        cases += [
+            NumberCase(name: "values path: NaN", element: values(.nan), drawsNothing: false, values: [2, 0]),
+            NumberCase(name: "legacy path: NaN number", element: legacy(.scalar(.number(.nan))), drawsNothing: false, values: [2, 0]),
+            NumberCase(name: "legacy path: NaN string", element: legacy(.scalar(.string("NaN"))), drawsNothing: false, values: [2, 0]),
+            NumberCase(name: "legacy path: NaN in a list of one", element: legacy(.list([.scalar(.string("NaN"))])),
+                       drawsNothing: false, values: [2, 0]),
+            NumberCase(name: "bench path: NaN", element: bench(.nan), drawsNothing: false, values: [2, 0]),
+        ]
+        return cases
+    }()
+
+    /// Wherever a number enters the pie, infinity makes it draw nothing and
+    /// NaN counts as zero; nothing turns infinity into zero.
+    @Test(arguments: numberCases)
+    func everyPieNumberFollowsOneRule(_ number: NumberCase) throws {
+        let chart = try PieChartView(PropReader(element: number.element))
+        #expect(chart.drawsNothing == number.drawsNothing)
+        #expect(chart.slices.map(\.value) == number.values)
+        let drawn = ImageRenderer(content: VStack(spacing: 0) {
+            Color.red.frame(width: 8, height: 8)
+            ElementView(element: number.element)
+        }).cgImage?.dataProvider?.data as Data?
+        #expect((drawn == (try nothing())) == number.drawsNothing)
+    }
 }
 
 extension NativeUITests {

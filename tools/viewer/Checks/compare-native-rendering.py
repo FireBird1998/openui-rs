@@ -151,9 +151,9 @@ let package = Package(name: "RenderingAudit", platforms: [.macOS("27.0")], targe
 
 
 def load_expected(path=EXPECTED_CHANGES):
-    """The listed text changes, checked for shape. A missing file lists none."""
+    """The listed text changes, checked for shape. The file must exist."""
     if not path.exists():
-        return []
+        raise RuntimeError(f'{path.name} is missing; an empty list ([]) lists no changes')
     entries = json.loads(path.read_text())
     if not isinstance(entries, list):
         raise RuntimeError(f'{path.name}: expected a list of changes')
@@ -166,6 +166,8 @@ def load_expected(path=EXPECTED_CHANGES):
         if not isinstance(entry['before'], dict) or not isinstance(entry['after'], dict):
             raise RuntimeError(f'{path.name}: before and after are text records: {entry!r}')
         key = (entry['case'], entry['mode'], entry['path'])
+        if entry['before'] == entry['after']:
+            raise RuntimeError(f'{path.name}: before equals after, so the change is ambiguous: {key}')
         if key in seen:
             raise RuntimeError(f'{path.name}: listed twice: {key}')
         seen.add(key)
@@ -262,7 +264,7 @@ def self_test():
     check('a listed change already landed on both sides passes and is counted',
           not summary['text_mismatches'] and not summary['errors'] and (seen, landed) == (0, 1))
     summary, seen, landed = compare(snapshot(old), snapshot(old), [entry])
-    check('a listed change whose candidate still draws before fails as stale',
+    check('a candidate drawing before is not landed, and fails as stale',
           (seen, landed) == (0, 0) and [e.get('stale_expected_change') for e in summary['errors']] == ['#0'])
     summary, seen, landed = compare(snapshot({'text:other': 1}), snapshot({'text:other': 1}), [entry])
     check('a listed change whose candidate draws a third record fails as stale',
@@ -273,18 +275,31 @@ def self_test():
     summary, _, _ = compare(snapshot(old), snapshot(new), [dict(entry, mode='parsed')])
     check('a listed change in another mode does not cover it',
           len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
+    summary, seen, landed = compare(snapshot(new), snapshot(old), [entry])
+    check('landed needs the candidate to draw after: a candidate going back to before fails',
+          landed == 0 and len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
     with tempfile.TemporaryDirectory() as temporary:
         bad = Path(temporary) / 'changes.json'
+        try:
+            load_expected(bad)
+            check('a missing file is refused', False)
+        except RuntimeError:
+            check('a missing file is refused', True)
         for name, content in [('a field missing', [{k: v for k, v in entry.items() if k != 'ticket'}]),
-                              ('a change listed twice', [entry, entry]), ('not a list', entry)]:
+                              ('a change listed twice', [entry, entry]), ('not a list', entry),
+                              ('before equal to after', [dict(entry, after=old)])]:
             bad.write_text(json.dumps(content))
             try:
                 load_expected(bad)
                 check(f'a file with {name} is refused', False)
             except RuntimeError:
                 check(f'a file with {name} is refused', True)
-    load_expected()
-    check(f'{EXPECTED_CHANGES.name} loads', True)
+    try:
+        loaded = load_expected()
+        check(f'{EXPECTED_CHANGES.name} exists and loads', EXPECTED_CHANGES.is_file() and isinstance(loaded, list))
+    except RuntimeError as error:
+        print(error)
+        check(f'{EXPECTED_CHANGES.name} exists and loads', False)
     if failures:
         raise SystemExit(1)
 

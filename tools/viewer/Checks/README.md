@@ -143,7 +143,9 @@ A pull request that means to change some drawn text lists each change in
 `{case, mode, path, before, after, ticket}`: the program's name, `parsed` or
 `evaluated`, the element's path, its exact text record on the baseline and
 with the change (as `text_mismatches` in `summary.json` shows them), and the
-ticket. A text change that isn't listed still fails. An entry whose change has
+ticket. The file must exist (`[]` lists nothing), and an entry whose `before`
+equals its `after` is refused by name. A text change that isn't listed still
+fails. An entry whose change has
 landed, where the baseline and the candidate both draw its `after`, is counted
 as landed and passes; the next pull request that touches the file removes it.
 Any other entry is stale and fails: the candidate still draws `before`, or

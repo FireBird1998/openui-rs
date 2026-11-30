@@ -1103,45 +1103,64 @@ struct PieChartView: View {
             let labels = try Self.asArray(props.value("labels"))
             let values = try Self.asArray(props.value("values"))
             var budget = Budget(props.element.props)
-            // Each point is appended on one line to `points`, the form the
-            // rendering differential (tools/viewer/Checks) instruments.
-            var points: [ChartPoint] = []
-            if !labels.isEmpty, !values.isEmpty {
-                // react-ui maps over labels. A missing or nonnumeric value is zero.
-                points.reserveCapacity(labels.count)
-                for (i, label) in labels.enumerated() {
-                    let value: Double
-                    if case let .scalar(.number(n))? = values.dropFirst(i).first, n.isFinite { value = n }
-                    else { value = 0 }
-                    points.append(ChartPoint(id: i, series: try Self.string(label, &budget), label: "", value: value))
-                }
-            } else {
-                // react-ui's `buildSliceData(props.labels)`: the labels'
-                // elements, of any type, by their category and value props.
-                for case let .element(slice) in labels {
-                    let category = slice.props.first { $0.name == "category" }?.value
-                    let value = slice.props.first { $0.name == "value" }?.value
-                    var series = "undefined"
-                    if let category { series = try Self.string(category, &budget) }
-                    let size = try Self.number(value, &budget)
-                    points.append(ChartPoint(id: points.count, series: series, label: "", value: size))
-                }
-            }
-            slices = points
-            // A browser's pie draws nothing when a slice value is infinite.
+            slices = try Self.points(labels: labels, values: values, &budget)
             drawsNothing = slices.isEmpty || slices.contains { $0.value.isInfinite }
         } else {
             slices = try props.elements("slices", of: "Slice").enumerated().map { i, entry in
                 try Self.slicePoint(entry.element, id: i)
             }
-            drawsNothing = false
+            // Bench slices follow the same number rule as react-ui's.
+            drawsNothing = slices.contains { $0.value.isInfinite }
         }
         donut = props.keyword("variant", "pie") == "donut"
     }
 
+    /// The react-ui pie's slices. Every container walked is charged to
+    /// `budget` before it is walked, so a chart past its limit is refused
+    /// before the work. Every number follows one rule (`finite`): NaN counts
+    /// as zero, and an infinite value is kept, so the chart draws nothing, as
+    /// a browser's pie does.
+    static func points(labels: [PropValue], values: [PropValue], _ budget: inout Budget) throws(PropReader.Unusable) -> [ChartPoint] {
+        // Each point is appended on one line to `points`, the form the
+        // rendering differential (tools/viewer/Checks) instruments.
+        var points: [ChartPoint] = []
+        try budget.spend(labels.count)
+        if !labels.isEmpty, !values.isEmpty {
+            // react-ui maps over labels: `typeof values[i] === "number" ? values[i] : 0`.
+            points.reserveCapacity(labels.count)
+            for (i, label) in labels.enumerated() {
+                let value: Double
+                if case let .scalar(.number(n))? = values.dropFirst(i).first { value = finite(n) }
+                else { value = 0 }
+                points.append(ChartPoint(id: i, series: try Self.string(label, &budget), label: "", value: value))
+            }
+        } else {
+            // react-ui's `buildSliceData(props.labels)`: the labels'
+            // elements, of any type, by their category and value props.
+            for case let .element(slice) in labels {
+                try budget.spend(slice.props.count)
+                var category: PropValue?
+                var value: PropValue?
+                for prop in slice.props {
+                    if prop.name == "category", category == nil { category = prop.value }
+                    if prop.name == "value", value == nil { value = prop.value }
+                }
+                var series = ""
+                if let category { series = try Self.string(category, &budget) }
+                else { try budget.append("undefined", to: &series) }
+                let size = try Self.number(value, &budget)
+                points.append(ChartPoint(id: points.count, series: series, label: "", value: size))
+            }
+        }
+        return points
+    }
+
+    /// The pie's one number rule: NaN counts as zero; infinity is kept.
+    static func finite(_ n: Double) -> Double { n.isNaN ? 0 : n }
+
     private static func slicePoint(_ element: Element, id: Int) throws -> ChartPoint {
         let reader = PropReader(element: element)
-        return ChartPoint(id: id, series: try reader.text("category").plain, label: "", value: try reader.number("value"))
+        return ChartPoint(id: id, series: try reader.text("category").plain, label: "", value: finite(try reader.number("value")))
     }
 
     var body: some View {
@@ -1201,6 +1220,12 @@ struct PieChartView: View {
 
         init(_ props: [Prop]) {
             self.init(inputBytes: Self.inputBytes(props))
+        }
+
+        /// A budget with exact limits, for tests of what each path charges.
+        init(steps: Int, bytes: Int) {
+            self.steps = steps
+            self.bytes = bytes
         }
 
         private enum Piece {
@@ -1337,19 +1362,26 @@ struct PieChartView: View {
     /// infinite value stays infinite, so the chart draws nothing, as a
     /// browser's pie does. `Number` of an array is `Number` of its `String`
     /// when it has one item, and that string is charged to `budget`.
+    /// Reading a number scans its text once, so the text's bytes are
+    /// charged as steps before it is read.
     static func number(_ value: PropValue?, _ budget: inout Budget) throws(PropReader.Unusable) -> Double {
+        func read(_ text: String) throws(PropReader.Unusable) -> Double {
+            try budget.spend(text.utf8.count)
+            return JS.number(text) ?? .nan
+        }
         let n: Double
         switch value {
         case nil: n = .nan
         case let .scalar(.array(items))?:
-            n = items.isEmpty ? 0 : items.count == 1 ? JS.number(try string(.scalar(.array(items)), &budget)) ?? .nan : .nan
+            n = items.isEmpty ? 0 : items.count == 1 ? try read(try string(.scalar(.array(items)), &budget)) : .nan
+        case let .scalar(.string(text))?: n = try read(text)
         case let .scalar(json)?: n = JS.number(json)
         case let .list(items)?:
-            n = items.isEmpty ? 0 : items.count == 1 ? JS.number(try string(.list(items), &budget)) ?? .nan : .nan
+            n = items.isEmpty ? 0 : items.count == 1 ? try read(try string(.list(items), &budget)) : .nan
         case .expression?: throw PropReader.Unusable()
         default: n = .nan
         }
-        return n.isNaN ? 0 : n
+        return finite(n)
     }
 }
 
