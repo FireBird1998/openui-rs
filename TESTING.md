@@ -3180,9 +3180,11 @@ The standalone command accepts `--baseline` with a local ref or commit.
 Neither downloads anything. A text change a pull request means to make is
 listed, with its exact before and after text, in
 `tools/viewer/Checks/expected-rendering-changes.json`; an unlisted change
-fails, and so does a listed one that no longer happens. An entry is removed in
-the pull request after the one that introduced it, once `main` carries the new
-drawing. `--self-test` checks these rules without building.
+fails. A listed change already drawn by both the baseline and the candidate
+has landed and passes, and the next pull request touching the file removes
+it; a listed entry whose candidate still draws `before`, or draws anything
+other than `after`, is stale and fails. `--self-test` checks these rules
+without building.
 
 
 ## Opt-in evaluation-memory allowance (#55, #74)

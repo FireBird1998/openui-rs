@@ -172,12 +172,18 @@ def load_expected(path=EXPECTED_CHANGES):
     return entries
 
 
-def settle_expected(mismatches, expected):
-    """Removes each listed change that happened exactly as listed. Returns the
-    unlisted mismatches, the listed changes seen, and an error for each listed
-    change that no longer happens, so stale entries can't pile up."""
+def settle_expected(mismatches, expected, unchanged):
+    """Removes each listed change that happened exactly as listed. An entry
+    whose change already landed, where baseline and candidate both draw its
+    `after` (`unchanged` maps each case/mode/path drawn the same on both sides
+    to that record), is counted as landed and doesn't fail; the next pull
+    request touching the file removes it. Any other entry is stale: the
+    candidate still draws `before`, or something other than `after`, or
+    nothing there. Returns the unlisted mismatches, the counts seen and
+    landed, and an error for each stale entry, so stale entries can't pile
+    up."""
     listed = {(e['case'], e['mode'], e['path']): e for e in expected}
-    unlisted, seen = [], set()
+    unlisted, seen, landed = [], set(), set()
     for m in mismatches:
         key = (*m['case'], m['path'])
         entry = listed.get(key)
@@ -185,9 +191,12 @@ def settle_expected(mismatches, expected):
             seen.add(key)
         else:
             unlisted.append(m)
+    for key, e in listed.items():
+        if key not in seen and key in unchanged and unchanged[key] == e['after']:
+            landed.add(key)
     stale = [dict(case=[e['case'], e['mode']], path=e['path'], stale_expected_change=e['ticket'])
-             for key, e in listed.items() if key not in seen]
-    return unlisted, len(seen), stale
+             for key, e in listed.items() if key not in seen and key not in landed]
+    return unlisted, len(seen), len(landed), stale
 
 
 def compare(before, after, expected=()):
@@ -196,6 +205,7 @@ def compare(before, after, expected=()):
     if old.keys() != new.keys():
         raise RuntimeError('program/mode inventories differ')
     regressions, mismatches, improvements, errors = [], [], [], []
+    unchanged = {}
     elements = text_nodes = 0
     for key, previous in old.items():
         current = new[key]
@@ -221,13 +231,14 @@ def compare(before, after, expected=()):
                 mismatches.append(dict(case=key, path=path, type=a['type'], before=a['text'], after=b['text']))
             else:
                 text_nodes += 1
-    mismatches, listed_seen, stale = settle_expected(mismatches, expected)
+                unchanged[(*key, path)] = b['text']
+    mismatches, listed_seen, listed_landed, stale = settle_expected(mismatches, expected, unchanged)
     errors += stale
     return dict(programs=len(old)//2, modes=len(old), compared_elements=elements,
                 identical_text_nodes=text_nodes, native_gains=len(improvements),
                 programs_gaining_fallback=len({tuple(r['case'])[:1] for r in regressions}),
                 native_regressions=regressions, text_mismatches=mismatches, errors=errors,
-                improvements=improvements), listed_seen
+                improvements=improvements), listed_seen, listed_landed
 
 
 def self_test():
@@ -242,17 +253,24 @@ def self_test():
         print(('ok   ' if ok else 'FAIL ') + name)
         if not ok:
             failures.append(name)
-    summary, seen = compare(snapshot(old), snapshot(new), [entry])
-    check('a listed change that happens passes', not summary['text_mismatches'] and not summary['errors'] and seen == 1)
-    summary, _ = compare(snapshot(old), snapshot(new), [])
+    summary, seen, landed = compare(snapshot(old), snapshot(new), [entry])
+    check('a listed change that happens passes',
+          not summary['text_mismatches'] and not summary['errors'] and (seen, landed) == (1, 0))
+    summary, _, _ = compare(snapshot(old), snapshot(new), [])
     check('an unlisted text change still fails', len(summary['text_mismatches']) == 1)
-    summary, seen = compare(snapshot(old), snapshot(old), [entry])
-    check('a listed change that no longer happens fails',
-          seen == 0 and [e.get('stale_expected_change') for e in summary['errors']] == ['#0'])
-    summary, _ = compare(snapshot(old), snapshot({'text:other': 1}), [entry])
+    summary, seen, landed = compare(snapshot(new), snapshot(new), [entry])
+    check('a listed change already landed on both sides passes and is counted',
+          not summary['text_mismatches'] and not summary['errors'] and (seen, landed) == (0, 1))
+    summary, seen, landed = compare(snapshot(old), snapshot(old), [entry])
+    check('a listed change whose candidate still draws before fails as stale',
+          (seen, landed) == (0, 0) and [e.get('stale_expected_change') for e in summary['errors']] == ['#0'])
+    summary, seen, landed = compare(snapshot({'text:other': 1}), snapshot({'text:other': 1}), [entry])
+    check('a listed change whose candidate draws a third record fails as stale',
+          (seen, landed) == (0, 0) and [e.get('stale_expected_change') for e in summary['errors']] == ['#0'])
+    summary, _, _ = compare(snapshot(old), snapshot({'text:other': 1}), [entry])
     check('a listed change that happens differently fails twice',
           len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
-    summary, _ = compare(snapshot(old), snapshot(new), [dict(entry, mode='parsed')])
+    summary, _, _ = compare(snapshot(old), snapshot(new), [dict(entry, mode='parsed')])
     check('a listed change in another mode does not cover it',
           len(summary['text_mismatches']) == 1 and len(summary['errors']) == 1)
     with tempfile.TemporaryDirectory() as temporary:
@@ -295,7 +313,7 @@ def main():
             with (options.output/f'{name}.log').open('w') as log:
                 subprocess.run(['swift','run','--package-path',str(directory),'--disable-sandbox','RenderProbe',str(inputs),str(output)],env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=240)
             snapshots.append([json.loads(line) for line in output.read_text().splitlines()])
-    summary, listed_seen = compare(*snapshots, expected)
+    summary, listed_seen, listed_landed = compare(*snapshots, expected)
     summary['baseline_commit'] = git('rev-parse', options.baseline).decode().strip()
     summary['manifests'] = list(MANIFESTS)
     summary['corpus_programs'] = len(samples)-2
@@ -309,6 +327,7 @@ def main():
     brief = {k:v for k,v in summary.items() if k not in {'improvements','current_source_sha256'}}
     print(json.dumps(brief,indent=2))
     print(f'listed text changes seen: {listed_seen} of {len(expected)} in {EXPECTED_CHANGES.name}')
+    print(f'listed text changes landed: {listed_landed}')
     if summary['native_regressions'] or summary['text_mismatches'] or summary['errors']:
         raise SystemExit(1)
 
