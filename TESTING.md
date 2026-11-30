@@ -4378,3 +4378,14 @@ tool-provider result, and expect `null` (or the same outcome as JSON null).
 after the store took it and every later `set` and `show` fails until it is
 replaced, while a persisted one is refused whole. It changes when the
 maintainer decides the decoder's depth.
+
+## Swift controls in a Stack column (#337)
+
+`StackControlSizing.controlsFollowColumnAlignment` draws a program using the
+recorded react-ui schema. It records unclipped accessibility frames for Button
+and the Select trigger and native control bounds for filled and empty dates
+and the segmented picker inside Tabs. The same window resizes from 500 to 360
+points. Its controls match both column widths with default or explicit stretch
+and keep their intrinsic sizes with start alignment. The test also edits the
+filled date through the native control to check the same bound date write in
+all three cases. The viewer job runs the test with a display.

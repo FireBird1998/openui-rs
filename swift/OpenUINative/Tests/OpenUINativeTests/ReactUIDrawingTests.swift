@@ -15,6 +15,102 @@ private func importedLibrary(_ schema: String) async throws -> Library {
     try await Core().library(schema: read("conformance/imported/schemas/\(schema).json"))
 }
 
+extension NativeUITests {
+    @Suite @MainActor struct StackControlSizing {
+        @Test(.requiresDisplay, .enabled("display asleep, no frames") { @MainActor in
+            NSScreen.screens.isEmpty || CGDisplayIsAsleep(CGMainDisplayID()) == 0
+        }, arguments: ["default", "stretch", "start"])
+        func controlsFollowColumnAlignment(_ alignment: String) async throws {
+            try await checkColumn(alignment)
+        }
+
+        private func checkColumn(_ alignment: String) async throws {
+            let library = try await importedLibrary("react-ui")
+            let spec = try read("conformance/prompts/react-ui-schema.json")
+            let live = try LiveProgram(library: library, promptSpec: spec)
+            let alignProp = alignment == "default" ? "" : ", \"\(alignment)\""
+            let step = try await Core().parseOneShot("""
+            root = Stack([Button("Go"), Select("Choice", [SelectItem("a", "A")]), filled, empty, tabs], "column", "s"\(alignProp))
+            $day = "2026-11-17"
+            filled = DatePicker("Filled", "single", null, $day)
+            empty = DatePicker("Empty")
+            tabs = Tabs([TabItem("one", "One", []), TabItem("two", "Two", [])])
+            """, library: library)
+            try live.show(step)
+            try #require(live.errors.isEmpty, "\(live.errors.map(\.message))")
+            let contentRect = CGRect(x: 60, y: 60, width: 500, height: 240)
+            let window = NSWindow(contentRect: contentRect, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let host = NSHostingView(rootView: ElementView(live: live)
+                .environment(\.accessibilityEnabled, true)
+                .environment(\.timeZone, .gmt)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+            window.contentView = host
+            window.orderFrontRegardless()
+            await layoutOnMainQueue(host)
+
+            let wide = try controlFrames(in: host, window: window)
+            window.setContentSize(CGSize(width: 360, height: 240))
+            await layoutOnMainQueue(host)
+            let narrow = try controlFrames(in: host, window: window)
+            for name in wide.keys.sorted() {
+                let first = try #require(wide[name])
+                let second = try #require(narrow[name])
+                print("Stack \(alignment), \(name): \(first) at 500 pt → \(second) at 360 pt")
+                if alignment == "start" {
+                    #expect(first == second, "\(name) keeps its natural frame as the column resizes")
+                    #expect(first.width > 0 && first.maxX < 360, "\(name) fits at the start")
+                    if name != "filled date editor" { #expect(first.minX == 0) }
+                } else {
+                    #expect(first.minX == 0 && first.width == 500, "\(name) fills the wider column")
+                    #expect(second.minX == 0 && second.width == 360, "\(name) fills the resized column")
+                }
+            }
+
+            let date = try #require(views(in: host).compactMap { $0 as? NSDatePicker }.first)
+            date.dateValue = try #require(ISO8601DateFormatter().date(from: "2026-11-19T00:00:00Z"))
+            #expect(date.sendAction(date.action, to: date.target))
+            #expect(live.failure == nil)
+            #expect(live.value(of: "$day") == .string("2026-11-19T00:00:00.000Z"))
+        }
+
+        private func views(in host: NSView) -> [NSView] {
+            var pending = host.subviews
+            var views: [NSView] = []
+            while let view = pending.popLast() {
+                views.append(view)
+                pending.append(contentsOf: view.subviews)
+            }
+            return views
+        }
+
+        private func controlFrames(in host: NSView, window: NSWindow) throws -> [String: CGRect] {
+            var controls: [NSAccessibility.Role: CGRect] = [:]
+            var pending = [host as AnyObject]
+            while let node = pending.popLast() {
+                if let role = node.accessibilityRole?(),
+                   role == .button || role == .popUpButton,
+                   let rect = node.accessibilityFrame?() {
+                    controls[role] = host.convert(window.convertFromScreen(rect), from: nil)
+                }
+                pending.append(contentsOf: (node.accessibilityChildren?() ?? []).map { $0 as AnyObject })
+            }
+            let native = views(in: host)
+            let date = try #require(native.compactMap { $0 as? NSDatePicker }.first)
+            let empty = try #require(native.compactMap { $0 as? NSTextField }.first { $0.placeholderString == "Empty" })
+            let tabs = try #require(native.compactMap { $0 as? NSSegmentedControl }.first)
+            return [
+                "button": try #require(controls[.button]),
+                "select trigger": try #require(controls[.popUpButton]),
+                "filled date editor": date.convert(date.bounds, to: host),
+                "empty date editor": empty.convert(empty.bounds, to: host),
+                "segmented picker": tabs.convert(tabs.bounds, to: host),
+            ]
+        }
+    }
+}
+
 @Suite @MainActor struct ReactUIDrawingTests {
     @Test(NativeTestWatchdog()) func ghostButtonDrawsWithTheTertiarySurface() async throws {
         let ghost = try await buttonSurface("ghost")

@@ -13,7 +13,7 @@ import SwiftUI
 /// draws its children with `ElementView(element: child)` and nothing more.
 public struct ElementView: View {
     private enum Source {
-        case element(Element, path: String)
+        case element(Element, path: String, columnControlStretch: Bool?)
         case live(LiveProgram)
     }
 
@@ -24,7 +24,11 @@ public struct ElementView: View {
     /// Draws `element` at its own path in the evaluated tree it came from;
     /// `path` is used only for an element without one (a parse result's).
     public init(element: Element, path: String = ElementPath.root) {
-        source = .element(element, path: element.path ?? path)
+        self.init(element: element, path: path, columnControlStretch: nil)
+    }
+
+    fileprivate init(element: Element, path: String, columnControlStretch: Bool?) {
+        source = .element(element, path: element.path ?? path, columnControlStretch: columnControlStretch)
     }
 
     /// Draws the live program's evaluated tree; nothing while it has no root.
@@ -34,9 +38,10 @@ public struct ElementView: View {
 
     public var body: some View {
         switch source {
-        case let .element(element, path):
+        case let .element(element, path, columnControlStretch):
             if let drawn = drawing.view(for: element, path: path, library: liveProgram?.library) {
                 drawing.chrome(drawn, element, path)
+                    .environment(\.columnControlStretch, columnControlStretch)
             } else {
                 drawing.fallback(element, path)
             }
@@ -103,6 +108,8 @@ extension EnvironmentValues {
     @Entry public var liveProgram: LiveProgram? = nil
     /// The name of the form being drawn, for inputs' fields and actions' events.
     @Entry public var formName: String? = nil
+    /// The cross-axis sizing chosen by this element's immediate column.
+    @Entry var columnControlStretch: Bool? = nil
 }
 
 /// The default fallback: the component's name, marked as not drawn.
@@ -167,10 +174,11 @@ struct Items: View {
     /// The list's path; item `i` sits at `<path>/i`.
     let path: String
     let stretch: Bool
+    var columnControlStretch: Bool? = nil
 
     var body: some View {
         ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-            Item(value: item, path: ElementPath.child(of: path, String(i)))
+            Item(value: item, path: ElementPath.child(of: path, String(i)), columnControlStretch: columnControlStretch)
                 .frame(maxWidth: stretch ? .infinity : nil, alignment: .leading)
         }
     }
@@ -179,10 +187,12 @@ struct Items: View {
 struct Item: View {
     let value: PropValue
     let path: String
+    var columnControlStretch: Bool? = nil
 
     var body: some View {
         switch value {
-        case let .element(element): ElementView(element: element, path: path)
+        case let .element(element):
+            ElementView(element: element, path: path, columnControlStretch: columnControlStretch)
         case .scalar(.null): EmptyView()
         case let .scalar(.string(s)): Text(s)
         case .expression: PieceText(piece: .dynamic(value.summary))
@@ -328,7 +338,7 @@ struct StackView: View {
             // program, eager stacks made the worst redraw 267 ms, lazy ones 48
             // (ticket 05).
             LazyVStack(alignment: horizontal, spacing: gap) {
-                Items(items: children, path: path, stretch: align == "stretch")
+                Items(items: children, path: path, stretch: align == "stretch", columnControlStretch: align == "stretch")
             }
             .frame(maxWidth: .infinity, alignment: Alignment(horizontal: horizontal, vertical: .top))
         }
@@ -450,6 +460,8 @@ struct ButtonView: View {
     @Environment(\.liveProgram) private var live
     @Environment(\.formName) private var formName
     @Environment(\.formContext) private var form
+    @Environment(\.columnControlStretch) private var columnControlStretch
+    @Environment(\.buttonSizing) private var buttonSizing
 
     init(_ props: PropReader) throws {
         label = try props.text("label")
@@ -478,6 +490,7 @@ struct ButtonView: View {
             PieceText(piece: label)
         }
         .controlSize(controlSize)
+        .buttonSizing(columnControlStretch == true ? .flexible : buttonSizing)
         .disabled(!(live?.acceptsInteractions ?? true))
         switch variant {
         case "secondary": button.buttonStyle(.bordered)
@@ -901,6 +914,8 @@ struct SelectView: View {
     @Environment(\.liveProgram) private var live
     @Environment(\.formName) private var formName
     @Environment(\.formContext) private var form
+    @Environment(\.columnControlStretch) private var columnControlStretch
+    @Environment(\.buttonSizing) private var buttonSizing
 
     init(_ props: PropReader) throws {
         let name = try props.text("name").plain
@@ -929,7 +944,8 @@ struct SelectView: View {
             }
         }
         .labelsHidden()
-        .fixedSize()
+        .fixedSize(horizontal: columnControlStretch != true, vertical: true)
+        .buttonSizing(columnControlStretch == true ? .flexible : buttonSizing)
         .disabled(!(live?.acceptsInteractions ?? true))
     }
 }
@@ -1283,6 +1299,8 @@ struct TabsView: View {
     private var isPreview: Bool { live?.showingPreview ?? false }
     private var displayedSelection: Int { isPreview ? previewSelected : selected }
     @Environment(\.formContext) private var form
+    @Environment(\.columnControlStretch) private var columnControlStretch
+    @Environment(\.buttonSizing) private var buttonSizing
 
     init(_ props: PropReader, path: String) throws {
         tabs = try props.elements("items", of: "TabItem").map { index, item in
@@ -1313,7 +1331,8 @@ struct TabsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .fixedSize()
+            .fixedSize(horizontal: columnControlStretch != true, vertical: true)
+            .buttonSizing(columnControlStretch == true ? .flexible : buttonSizing)
             if tabs.indices.contains(displayedSelection) {
                 let tab = tabs[displayedSelection]
                 VStack(alignment: .leading, spacing: 12) {
