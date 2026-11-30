@@ -64,6 +64,10 @@
   a function call gave null with an error, and a tool result left its query
   unsettled. `defineFunction` now says not to
   rely on how often a function is called.
+
+- Swift Intelligent UI Image removes an address's `.` and `..` path
+  segments, as a browser does, including the `%2e` spellings (#288). Link
+  uses the same address rules.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

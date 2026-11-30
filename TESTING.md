@@ -3903,6 +3903,14 @@ that holds the connection open ends only at the 15 s resource timeout). How
 far past 8 MiB the fixture got is socket buffering, so it is not bounded. The
 bytes the loader itself consumes are not observable from a test.
 
+The #288 URL re-check. `photoSourcesRemoveDotSegmentsAsABrowserDoes` (no
+network) checks the browser's dot-segment removal, including `%2e`
+spellings, a trailing segment, an empty segment, backslashes, a query and
+fragment left alone, `%252e` left as text, and combining marks after a
+slash, which a Character-based split joined to the slash.
+`photoLoaderRequestsTheDotSegmentFreePath` checks the path the fixture
+receives.
+
 ### Math drawing (#185)
 
 The Math tests in `TextInteractionTests.swift` and `MathDrawingTests.swift`

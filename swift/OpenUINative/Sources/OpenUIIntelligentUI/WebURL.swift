@@ -1,5 +1,6 @@
 // shared/url.ts uses new URL without a base, accepting only http and https.
-// Normalize their special-scheme authority before handing the URL to macOS.
+// Normalize their special-scheme authority and path dot segments before
+// handing the URL to macOS.
 import Darwin
 import Foundation
 
@@ -22,7 +23,8 @@ func webURL(_ source: String) -> URL? {
     let path = rest[authority.endIndex...].prefix { $0 != "?" && $0 != "#" }
     let suffix = rest[path.endIndex...]
     let address = scheme + "://" + String(authority)
-        + String(path).replacingOccurrences(of: "\\", with: "/", options: .literal) + String(suffix)
+        + withoutDotSegments(String(path).replacingOccurrences(of: "\\", with: "/", options: .literal))
+        + String(suffix)
     // The byte-based initializer encodes Unicode without re-escaping an
     // existing percent triplet in the same component.
     guard let url = URL(dataRepresentation: Data(address.utf8), relativeTo: nil),
@@ -55,4 +57,60 @@ func webURL(_ source: String) -> URL? {
         }
     }
     return parts.url
+}
+
+/// The browser URL parser's path state for a special scheme: `.` and `..`
+/// segments, also spelled with `%2e` in either case, are removed, and one
+/// that ends the path leaves a trailing slash. Foundation keeps them.
+/// Segments split at the "/" byte, so a combining mark after a slash stays
+/// at the start of the next segment, as in the browser, instead of forming
+/// one Character with the slash.
+private func withoutDotSegments(_ path: String) -> String {
+    let slash = UInt8(ascii: "/")
+    let bytes = Array(path.utf8)
+    guard bytes.first == slash, bytes.contains(UInt8(ascii: ".")) || bytes.contains(UInt8(ascii: "%")) else {
+        return path
+    }
+    let parts = bytes.dropFirst().split(separator: slash, omittingEmptySubsequences: false)
+    var segments: [ArraySlice<UInt8>] = []
+    for (index, segment) in parts.enumerated() {
+        let last = index == parts.count - 1
+        switch dotSegment(segment) {
+        case 2:
+            _ = segments.popLast()
+            if last { segments.append([]) }
+        case 1:
+            if last { segments.append([]) }
+        default:
+            segments.append(segment)
+        }
+    }
+    var output = [slash]
+    for (index, segment) in segments.enumerated() {
+        if index > 0 { output.append(slash) }
+        output.append(contentsOf: segment)
+    }
+    // Valid UTF-8 split and joined at an ASCII byte stays valid.
+    return String(decoding: output, as: UTF8.self)
+}
+
+/// 1 for a `.` segment, 2 for `..`, each dot also spelled `%2e` or `%2E`;
+/// 0 for any other segment.
+private func dotSegment(_ segment: ArraySlice<UInt8>) -> Int {
+    let dot = UInt8(ascii: ".")
+    var rest = segment
+    var dots = 0
+    // Each pass consumes one or three bytes; a third dot ends the scan.
+    while let first = rest.first, dots < 3 {
+        if first == dot {
+            rest = rest.dropFirst()
+        } else if first == UInt8(ascii: "%"), rest.dropFirst().first == UInt8(ascii: "2"),
+                  let e = rest.dropFirst(2).first, e | 0x20 == UInt8(ascii: "e") {
+            rest = rest.dropFirst(3)
+        } else {
+            return 0
+        }
+        dots += 1
+    }
+    return rest.isEmpty && dots <= 2 ? dots : 0
 }
