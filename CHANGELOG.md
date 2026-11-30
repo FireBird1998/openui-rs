@@ -1,6 +1,6 @@
 # Changelog
 
-Entries since the last assembly are in `changes/`, waiting for `scripts/changelog.py --write` (see docs/agents/changelog.md).
+Entries since the last release are in `changes/`, not yet in this list. A release assembles the Unreleased list by hand from `changes/` in `order.txt` order, and `scripts/changelog.py --check` verifies the result (see docs/agents/changelog.md).
 
 ## Unreleased
 
