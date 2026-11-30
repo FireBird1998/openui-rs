@@ -148,7 +148,7 @@ public fun ElementView(element: Element, modifier: Modifier = Modifier) {
         Wrapped(drawing, element, modifier) { defined(element) }
         return
     }
-    val base = baseComponent(element) ?: controlComponent(element)
+    val base = baseComponent(element)
     if (base != null) {
         val wrapper = drawing.wrapper
         when {

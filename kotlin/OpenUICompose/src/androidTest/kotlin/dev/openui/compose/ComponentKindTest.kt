@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
  * one, as a column's item in a host that doesn't scroll, ends at its own
  * content height under the bound the column gives it (the tallest Compose's
  * Constraints hold at its width, [tallestBound]), never at the room left.
- * Walks [baseComponents], so a component added there (#263's, #264's) with
+ * Walks [baseComponents], #263's controls included, so a component added there with
  * no example here, no kind, or another kind than it declares fails this.
  */
 @RunWith(AndroidJUnit4::class)
@@ -76,6 +76,19 @@ class ComponentKindTest {
         "Callout" to listOf("root = Callout(\"info\", \"Heads up\", \"Something happened\")"),
         "TextCallout" to listOf("root = TextCallout(\"warning\", \"Careful\", \"A description\")"),
         "Tag" to listOf("root = Tag(\"label\")"),
+        // #263's controls.
+        "Button" to listOf(
+            "root = Button(\"Send\")",
+            "root = Button(\"Delete everything now\", null, \"secondary\", \"destructive\", \"small\")",
+            "root = Button(\"Go\", null, \"tertiary\", \"normal\", \"extra-small\")",
+            "root = Button(\"Continue to the next step\", null, \"primary\", \"normal\", \"large\")",
+        ),
+        "Buttons" to listOf(
+            "root = Buttons([Button(\"One\"), Button(\"Two longer label\")])",
+            "root = Buttons([Button(\"One\"), Button(\"Two\")], \"column\")",
+        ),
+        "Tabs" to listOf("root = Tabs([TabItem(\"a\", \"Alpha\", [TextContent(\"alpha\")]), TabItem(\"b\", \"Beta\", [TextContent(\"beta\")])])"),
+        "Table" to listOf("root = Table([Col(\"Name\", [\"one\", \"two\"]), Col(\"Count\", [1, 2])])"),
     )
 
     private var element by mutableStateOf<Element?>(null)
@@ -109,7 +122,7 @@ class ComponentKindTest {
             }
         }
         for ((name, sources) in examples) for (source in sources) {
-            val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+            val live = LiveProgram(createLibrary(controlComponents())).also(shown::add)
             runBlocking { live.show(source) }
             assertTrue("$source: ${live.validationErrors}", live.validationErrors.isEmpty())
             val root = assertNotNull(live.root).let { live.root!! }
@@ -167,7 +180,7 @@ class ComponentKindTest {
         for ((name, sources) in examples) for (source in sources) {
             check(source.split("root = ").size == 2) { source }
             val column = source.replace("root = ", "inner = ") + "\nroot = Stack([TextContent(\"first\"), inner, TextContent(\"after\")])"
-            val live = LiveProgram(createLibrary(layoutComponents())).also(shown::add)
+            val live = LiveProgram(createLibrary(controlComponents())).also(shown::add)
             runBlocking { live.show(column) }
             assertTrue("$column: ${live.validationErrors}", live.validationErrors.isEmpty())
             program = live

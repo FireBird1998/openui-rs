@@ -64,13 +64,14 @@ private val layoutFamily: Map<String, BaseComponent> = mapOf(
 
 /**
  * Every component this library draws, by name: each family's map. This is
- * the one place a family of components is added (#263's and #264's, when
- * they land, add theirs to this list), and each of its components declares
+ * the one place a family of components is added (#263's controls are here;
+ * #264's, when it lands, adds its own), and each of its components declares
  * its kind there; `ComponentKindTest` draws every component listed here and
  * fails for one whose node carries no kind, or another kind than it declares.
  */
 internal val baseComponents: Map<String, BaseComponent> = listOf(
     layoutFamily,
+    controlFamily,
 ).fold(emptyMap<String, BaseComponent>()) { all, family -> all + family }
 
 /**

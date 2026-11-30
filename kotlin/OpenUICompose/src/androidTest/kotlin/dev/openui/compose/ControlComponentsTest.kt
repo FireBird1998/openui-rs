@@ -861,6 +861,49 @@ class ControlComponentsTest {
         assertTrue("the text's start has ink", compose.inkIn(onScreen(text)) > 0)
     }
 
+    @Test
+    fun aTabsInARowBesideAWideSiblingKeepsItsPanelAtItsMinimumAndItsStripScrollsSideways() {
+        // Upstream's Tabs (react-ui 0.18.1 tabs.css): a flex column whose
+        // minimum is its shown panel's; only the tab list scrolls sideways.
+        // Beside a sibling that wants all the room, in a row that doesn't
+        // wrap, the shown panel's longest word keeps its width, and the
+        // strip, wider than the Tabs, scrolls to its last tab.
+        val live = live()
+        val sibling = (1..40).joinToString(" ") { "word" }
+        compose.onMain {
+            live.show(
+                "root = Stack([Tabs([TabItem(\"a\", \"The first tab with a long label\", [TextContent(\"alpha\")]), " +
+                    "TabItem(\"b\", \"The second tab with a long label\", [TextContent(\"Incomprehensibilities\")])]), " +
+                    "TextContent(\"$sibling\")], \"row\")",
+            )
+        }
+        draw(live)
+        val word = compose.onNode(hasText("Incomprehensibilities"), useUnmergedTree = true).fetchSemanticsNode()
+        val layout = textLayoutOf(word)
+        val box = word.unclippedBoundsInRoot()
+        val min = kotlin.math.ceil(layout.multiParagraph.minIntrinsicWidth)
+        assertTrue("the shown panel's word keeps its minimum width: ${box.width} >= $min", box.width >= min - 0.5f)
+        assertEquals("the word is on one line", 1, layout.lineCount)
+        val scheme = lightColorScheme(error = errorColour)
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        assertGlyphInk("the shown panel's word", bitmap, glyphsOf(word), scheme.surface, scheme.onSurface, fontPxOf(word))
+        // The strip: wider than the Tabs, it scrolls sideways to its last tab.
+        val strip = scrollNodes(SemanticsProperties.HorizontalScrollAxisRange).single { node ->
+            generateSequence(compose.onNode(hasText("The second tab with a long label"), useUnmergedTree = true).fetchSemanticsNode()) { it.parent }.any { it.id == node.id }
+        }
+        val range = strip.config[SemanticsProperties.HorizontalScrollAxisRange].maxValue()
+        assertTrue("the strip scrolls sideways: $range", range > 0f)
+        compose.onMain { strip.config[SemanticsActions.ScrollBy].action?.invoke(1e6f, 0f) }
+        settle()
+        val stripNow = scrollNodes(SemanticsProperties.HorizontalScrollAxisRange).single { it.id == strip.id }
+        assertEquals("the strip is at its end", range, stripNow.config[SemanticsProperties.HorizontalScrollAxisRange].value(), 1f)
+        val tab = compose.onNode(hasText("The second tab with a long label"), useUnmergedTree = true).fetchSemanticsNode()
+        val view = stripNow.boundsInRoot
+        val glyphs = glyphsOf(tab)
+        for (glyph in glyphs) assertTrue("the last tab's '${glyph.char}' lies in the strip: ${glyph.box} in $view", view.holds(glyph.box))
+        assertGlyphInk("the last tab's label", compose.onRoot().captureToImage().asAndroidBitmap(), glyphs, scheme.surface, scheme.primary, fontPxOf(tab))
+    }
+
     // Review round 2
 
     @Test

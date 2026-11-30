@@ -55,7 +55,7 @@ fun controlComponents(): List<DefinedComponent> = listOf(
         PropDefinition("columns", PropType.array(PropType.component("Col"))),
     )),
     // A form and a field with rules, for the clicks that check a form. The
-    // Form is drawn by [TestForm] (Form's own drawing comes with #264); the
+    // Form is drawn by [ControlsTestForm] (Form's own drawing comes with #264); the
     // Input by the fallback: its value is the store's, which the check reads.
     defineComponent("Form", "A form", listOf(
         PropDefinition("name", PropType.string),
@@ -69,12 +69,12 @@ fun controlComponents(): List<DefinedComponent> = listOf(
     )),
 ) + layoutComponents()
 
-/** The last form drawing [TestForm] made, by name, so a test can read the errors a click gave it. */
+/** The last form drawing [ControlsTestForm] made, by name, so a test can read the errors a click gave it. */
 internal val testForms = java.util.concurrent.ConcurrentHashMap<String, FormDrawing>()
 
 /** Draws a Form as a column of its fields and then its buttons, providing the form drawing a Button reads (the contract #264's Form keeps). */
 @Composable
-internal fun TestForm(element: Element) {
+internal fun ControlsTestForm(element: Element) {
     val name = (element.prop("name") as? PropValue.Scalar)?.json?.content
     val form = remember(name) { FormDrawing(name).also { if (name != null) testForms[name] = it } }
     CompositionLocalProvider(LocalForm provides form) {
@@ -85,7 +85,7 @@ internal fun TestForm(element: Element) {
     }
 }
 
-val testFormDrawing = ElementDrawing(component = { e -> if (e.typeName == "Form") ({ TestForm(e) }) else null })
+val testFormDrawing = ElementDrawing(component = { e -> if (e.typeName == "Form") ({ ControlsTestForm(e) }) else null })
 
 /** Keeps a live program on the control components across configuration changes, as an app would. */
 class ControlsViewModel : ViewModel() {
@@ -134,7 +134,7 @@ val controlsScheme = lightColorScheme()
 /** The test tag of [ControlsActivity]'s scrolling column, which the tests scroll by its own node. */
 const val controlsColumnTag = "controls-column"
 
-/** An activity drawing its view model's live program, forms drawn by [TestForm]. */
+/** An activity drawing its view model's live program, forms drawn by [ControlsTestForm]. */
 class ControlsActivity : ComponentActivity() {
     lateinit var model: ControlsViewModel
         private set

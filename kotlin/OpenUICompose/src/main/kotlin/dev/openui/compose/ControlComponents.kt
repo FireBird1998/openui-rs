@@ -65,6 +65,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.material3.Typography
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
@@ -80,35 +90,120 @@ import kotlinx.serialization.json.JsonNull
  */
 
 /**
- * The control component that draws [element], or null when it is none of
- * these or its props can't be drawn. Props are read with BaseComponents'
- * [PropReader], so a control reads them exactly as a layout component does.
+ * Button, Buttons, Tabs and Table, registered with the layout components in
+ * [baseComponents] (#262's one place a family is added), each with its kind
+ * and min-content, so a container knows them behind an app's wrapper too
+ * ([OwnMin]) and `ComponentKindTest` walks them. Props are read with
+ * BaseComponents' [PropReader], so a control reads them exactly as a layout
+ * component does. The kinds follow upstream's stylesheet
+ * (@openuidev/react-ui 0.18.1, the stylesheets in dist/styles):
+ *
+ * - A Button is this library's own leaf ([ItemKind.Text]). Upstream's
+ *   `.openui-button-base` (button.css) sets no `white-space`,
+ *   `text-overflow` or `min-width`, so its label wraps between words and its
+ *   min-content is the label's longest unbreakable run plus its padding. A
+ *   Material 3 button also keeps Material's least width
+ *   (`ButtonDefaults.MinWidth`, 58 dp) inside itself, which only a label
+ *   narrower than 58 dp less its padding meets; the min-content says so.
+ * - Buttons is a flex container ([ItemKind.Container]): `.openui-buttons`
+ *   (buttons.css) is `display: flex`, a row that wraps or a column.
+ * - Tabs is a container ([ItemKind.Container]) whose minimum is its shown
+ *   panel's: `.openui-tabs` (tabs.css) is a flex column of the tab list and
+ *   the content, `.openui-tabs-content` padded by `--openui-space-l`, and
+ *   only `.openui-tabs-list` is a scroll container (`overflow-x: auto`), so
+ *   only the tab strip clips and scrolls sideways and adds no minimum
+ *   ([scrollsSideways]). Upstream's TabsRenderer (src/genui-lib/Tabs) mounts
+ *   only the shown tab's content (Radix unmounts the rest), so the minimum is
+ *   the shown panel's; worked out from the element alone ([OwnMin]), it is
+ *   the panel shown when the Tabs is drawn whole (the last tab).
+ * - A Table is given the room its place offers and adds no minimum
+ *   ([ItemKind.Clips]): upstream draws it in `ScrollableTable`, whose
+ *   `.openui-table-container` and `.openui-scrollable-table-scroll-container`
+ *   (table.css) are `overflow: auto`, scroll containers, whose minimum width
+ *   CSS makes 0 (Flexible Box Layout Level 1, section 4.5).
  */
-internal fun controlComponent(element: Element): (@Composable (Modifier) -> Unit)? {
-    val props = PropReader(element)
-    return try {
-        when (element.typeName) {
-            "Button" -> button(props, element)
-            "Buttons" -> buttons(props, element)
-            "Tabs" -> tabs(props, element)
-            "Table" -> table(props, element)
-            else -> null
-        }
-    } catch (_: Unusable) {
-        null
+internal val controlFamily: Map<String, BaseComponent> = mapOf(
+    "Button" to BaseComponent({ button(PropReader(it), it) }, { ownButton(this, PropReader(it)) }),
+    "Buttons" to BaseComponent({ buttons(PropReader(it), it) }, { ownButtons(this, PropReader(it)) }),
+    "Tabs" to BaseComponent({ tabs(PropReader(it), it) }, { ownTabs(this, PropReader(it)) }),
+    "Table" to BaseComponent({ table(PropReader(it), it) }, { table(PropReader(it), it); Own(ItemKind.Clips, 0) }),
+)
+
+/** A Tabs' panel padding (upstream's `--openui-space-l` around `.openui-tabs-content`). */
+private val tabsPanelPadding = 16.dp
+
+/**
+ * A node that scrolls sideways (a Tabs' strip) adds no minimum width to its
+ * parent, as CSS gives a scroll container none: its min-content width is
+ * reported as 0. Its other intrinsic sizes, and its measure, are its own.
+ */
+private fun Modifier.scrollsSideways(): Modifier = this then ScrollsSidewaysElement
+
+private object ScrollsSidewaysElement : ModifierNodeElement<ScrollsSidewaysNode>() {
+    override fun create() = ScrollsSidewaysNode()
+    override fun update(node: ScrollsSidewaysNode) = Unit
+    override fun hashCode(): Int = 0
+    override fun equals(other: Any?): Boolean = other === this
+}
+
+private class ScrollsSidewaysNode : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int): Int = 0
 }
 
 // Buttons
 
 /** How a Button's size is drawn: its least height, its text and its padding. */
-private class ButtonSize(val height: Dp, val horizontal: Dp, val style: @Composable () -> TextStyle)
+private class ButtonSize(val height: Dp, val horizontal: Dp, val styleOf: (Typography) -> TextStyle) {
+    val style: @Composable () -> TextStyle = { styleOf(MaterialTheme.typography) }
+}
 
 private fun buttonSize(word: String): ButtonSize = when (word) {
-    "extra-small" -> ButtonSize(28.dp, 8.dp) { MaterialTheme.typography.labelSmall }
-    "small" -> ButtonSize(32.dp, 12.dp) { MaterialTheme.typography.labelMedium }
-    "large" -> ButtonSize(48.dp, 32.dp) { MaterialTheme.typography.labelLarge }
-    else -> ButtonSize(ButtonDefaults.MinHeight, 24.dp) { MaterialTheme.typography.labelLarge }
+    "extra-small" -> ButtonSize(28.dp, 8.dp) { it.labelSmall }
+    "small" -> ButtonSize(32.dp, 12.dp) { it.labelMedium }
+    "large" -> ButtonSize(48.dp, 32.dp) { it.labelLarge }
+    else -> ButtonSize(ButtonDefaults.MinHeight, 24.dp) { it.labelLarge }
+}
+
+/**
+ * A Button's min-content, as its node measures it: its label's (in its
+ * size's style), its padding on both sides, and at least Material's least
+ * button width (`ButtonDefaults.MinWidth`, which every Material button
+ * keeps).
+ */
+private fun ownButton(scope: OwnMin, props: PropReader): Own {
+    val label = props.text("label")
+    val size = buttonSize(props.keyword("size", "medium"))
+    val style = size.styleOf(scope.typography)
+    val text = when (label) {
+        is TextPiece.Literal -> scope.text(label.text, style)
+        is TextPiece.Dynamic -> scope.text(label.text, style.copy(fontStyle = FontStyle.Italic))
+    }
+    return Own(ItemKind.Text, maxOf(scope.px(ButtonDefaults.MinWidth), text + 2 * scope.px(size.horizontal)))
+}
+
+/**
+ * A Tabs' min-content, as its node measures it: its shown panel's (the panel
+ * a Tabs drawn whole shows, its last tab's: its widest item and its padding);
+ * the strip adds none ([scrollsSideways]).
+ */
+private fun ownTabs(scope: OwnMin, props: PropReader): Own {
+    val pad = scope.px(tabsPanelPadding)
+    val shown = tabEntries(props).lastOrNull() ?: return Own(ItemKind.Container(0), 0)
+    var widest = 0
+    for (item in shown.content) widest = maxOf(widest, scope.itemMin(item) ?: 0)
+    return Own(ItemKind.Container(2 * pad), widest + 2 * pad)
+}
+
+/** Buttons' min-content, as its [FlexBox] measures it: its widest button's (a row wraps, a column stacks). */
+private fun ownButtons(scope: OwnMin, props: PropReader): Own {
+    var widest = 0
+    for (item in props.listOrEmpty("buttons")) widest = maxOf(widest, scope.itemMin(item) ?: 0)
+    return Own(ItemKind.Container(0), widest)
 }
 
 /**
@@ -144,7 +239,7 @@ private fun button(props: PropReader, element: Element): @Composable (Modifier) 
             }
         }
         val padding = PaddingValues(horizontal = size.horizontal, vertical = 4.dp)
-        val sized = modifier.heightIn(min = size.height)
+        val sized = modifier.layoutId(ItemKind.Text).heightIn(min = size.height)
         // Text not evaluated keeps the button's content colour, which reads on its surface.
         val content: @Composable () -> Unit = { PieceText(label, size.style(), dynamicColor = Color.Unspecified) }
         when (variant) {
@@ -248,6 +343,12 @@ private fun sizeOf(value: PropValue?): Long {
  * records that none is, and when it leaves the screen it records nothing.
  */
 private fun tabs(props: PropReader, element: Element): @Composable (Modifier) -> Unit {
+    val entries = tabEntries(props)
+    return { modifier -> key(element.path) { TabsDrawing(element, entries, modifier) } }
+}
+
+/** A Tabs' entries: its TabItems that have a value, as upstream shows them; throws [Unusable] when an item isn't a TabItem. */
+private fun tabEntries(props: PropReader): List<TabEntry> {
     // Counted as LiveProgram's check counts them: TabItems, nulls left out;
     // any other item, and the Tabs can't be drawn.
     val tabItems = props.listOrEmpty("items")
@@ -271,7 +372,7 @@ private fun tabs(props: PropReader, element: Element): @Composable (Modifier) ->
             size = sizeOf(content),
         )
     }
-    return { modifier -> key(element.path) { TabsDrawing(element, entries, modifier) } }
+    return entries
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -299,8 +400,10 @@ private fun TabsDrawing(element: Element, entries: List<TabEntry>, modifier: Mod
         onDispose { live?.selectTab(element, null) }
     }
     if (entries.isNotEmpty()) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // A container as wide as its shown panel's padding at least; the strip scrolls sideways and adds no minimum.
+        Column(modifier.layoutId(ItemKind.Container(with(androidx.compose.ui.platform.LocalDensity.current) { 2 * tabsPanelPadding.roundToPx() })), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             PrimaryScrollableTabRow(
+                modifier = Modifier.scrollsSideways(),
                 selectedTabIndex = shownPosition.coerceAtLeast(0),
                 edgePadding = 0.dp,
                 indicator = {
@@ -326,7 +429,7 @@ private fun TabsDrawing(element: Element, entries: List<TabEntry>, modifier: Mod
                 val content = shown.content
                 FlexBox(
                     count = content.size,
-                    spec = FlexSpec(row = false, gap = 16.dp, align = "stretch", justify = "start", wrap = false, padding = 16.dp, fullWidth = true),
+                    spec = FlexSpec(row = false, gap = 16.dp, align = "stretch", justify = "start", wrap = false, padding = tabsPanelPadding, fullWidth = true),
                     owner = element,
                     element = { (content[it] as? PropValue.ElementValue)?.element },
                 ) { Item(content[it]) }
@@ -366,7 +469,7 @@ private fun table(props: PropReader, element: Element): @Composable (Modifier) -
         )
     }
     val rowCount = columns.maxOfOrNull { it.cells.size } ?: 0
-    return { modifier -> key(element.path) { TableDrawing(columns, rowCount, modifier) } }
+    return { modifier -> key(element.path) { TableDrawing(columns, rowCount, modifier.layoutId(ItemKind.Clips)) } }
 }
 
 @Composable
@@ -527,7 +630,7 @@ private fun TableGrid(columns: List<TableColumn>, start: Int, end: Int) {
             val count = columns.size
             val placeables = measurables.mapIndexed { i, group ->
                 val cell = group.single()
-                cell.measure(if (long[i]) Constraints(maxWidth = windowWidth.coerceAtLeast(1)) else Constraints())
+                cell.measure(fitConstraints(0, if (long[i]) windowWidth.coerceAtLeast(1) else Constraints.Infinity, 0, Constraints.Infinity))
             }
             val widths = IntArray(count)
             val heights = IntArray(rows + 1)
