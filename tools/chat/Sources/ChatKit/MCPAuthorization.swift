@@ -30,8 +30,19 @@ final class MCPAuthorization: HTTPClientAuthorizer {
         self.browser = browser
         self.signInAgain = signInAgain
         self.startCallback = startCallback
-        do { login = Mutex(try store.load(endpoint)) }
+        let saved: MCPLogin?
+        do { saved = try store.load(endpoint) }
         catch { throw MCPFailure.credentials }
+        // A refresh whose save failed left the only working grant in memory.
+        // Save it before anything else, and keep holding it if that fails too.
+        if let unsaved = store.attempts.unsavedLogin(for: endpoint) {
+            do { try store.save(unsaved, for: endpoint) }
+            catch { throw MCPFailure.credentials }
+            store.attempts.keepUnsaved(nil, for: endpoint)
+            login = Mutex(unsaved)
+        } else {
+            login = Mutex(saved)
+        }
     }
 
     var authorizationFailure: MCPFailure? { failure.withLock { $0 } }
@@ -111,7 +122,14 @@ final class MCPAuthorization: HTTPClientAuthorizer {
         }
         var updated = previous
         updated.token = token
-        try save(updated)
+        do {
+            try save(updated)
+        } catch {
+            // The provider may already have retired the refresh token we sent,
+            // so this reply is the grant. Keep it for the next attempt.
+            store.attempts.keepUnsaved(updated, for: endpoint)
+            throw error
+        }
     }
 
     private func signIn(_ previous: MCPLogin?, headers: [String: String], browser: @escaping MCPBrowser) async throws {
@@ -193,7 +211,8 @@ final class MCPAuthorization: HTTPClientAuthorizer {
     private func discoverResource(_ challenge: OAuthBearerChallenge?) async throws -> OAuthProtectedResourceServerMetadata {
         let candidates = [challenge?.resourceMetadataURL].compactMap { $0 } +
             discovery.protectedResourceMetadataURLs(for: endpoint)
-        for url in candidates where isOAuthURL(url) {
+        for url in candidates {
+            guard try await admits(url) else { continue }
             try Task.checkCancellation()
             if let resource = try? await decode(OAuthProtectedResourceServerMetadata.self, request: URLRequest(url: url)),
                let resourceURL = URL(string: resource.resource),
@@ -207,11 +226,12 @@ final class MCPAuthorization: HTTPClientAuthorizer {
     }
 
     private func discoverIssuer(_ issuer: URL) async throws -> IssuerMetadata {
-        for url in discovery.authorizationServerMetadataURLs(for: issuer) where isOAuthURL(url) {
+        for url in discovery.authorizationServerMetadataURLs(for: issuer) {
+            guard try await admits(url) else { continue }
             try Task.checkCancellation()
             if let metadata = try? await decode(IssuerMetadata.self, request: URLRequest(url: url)),
                metadata.issuer == issuer, metadata.codeChallengeMethodsSupported.contains("S256"),
-               isOAuthURL(metadata.authorizationEndpoint), isOAuthURL(metadata.tokenEndpoint) {
+               try await admits(metadata.authorizationEndpoint), try await admits(metadata.tokenEndpoint) {
                 return metadata
             }
         }
@@ -219,16 +239,31 @@ final class MCPAuthorization: HTTPClientAuthorizer {
         throw MCPFailure.discovery
     }
 
+    /// The address rules for an OAuth URL, before any lookup. A literal
+    /// address must be public here; a name is resolved by `admits`.
     private func isOAuthURL(_ url: URL) -> Bool {
         guard MCPAddress.valid(url, allowsQuery: true) else { return false }
         if url.scheme == "http" { return endpoint.scheme == "http" && url.host == endpoint.host }
         guard let host = url.host else { return false }
-        let literalIP = host.contains(":") || host.utf8.allSatisfy { $0 == 46 || (48...57).contains($0) }
-        return !literalIP || !OAuthURLValidator().isPrivateIPHost(host)
+        guard let literal = MCPHostAddress.addresses(of: host, numericOnly: true) else { return true }
+        return !literal.isEmpty && literal.allSatisfy(\.isPublic)
+    }
+
+    /// Whether sign-in may send `url` a request or the browser: the address
+    /// rules, then every address its host resolves to must be public. Plain
+    /// HTTP goes only to the loopback host of a local endpoint, which the
+    /// person entered themselves.
+    private func admits(_ url: URL) async throws -> Bool {
+        guard isOAuthURL(url) else { return false }
+        if url.scheme == "http" { return true }
+        guard let host = url.host else { return false }
+        try Task.checkCancellation()
+        guard let addresses = try await MCPHostAddress.resolve(host), !addresses.isEmpty else { return false }
+        return addresses.allSatisfy(\.isPublic)
     }
 
     private func register(_ issuer: URL, metadata: IssuerMetadata, redirect: URL) async throws -> MCPRegistration {
-        guard let registration = metadata.registrationEndpoint, isOAuthURL(registration) else {
+        guard let registration = metadata.registrationEndpoint, try await admits(registration) else {
             throw MCPFailure.registration
         }
         let supported = metadata.tokenEndpointAuthMethodsSupported ?? ["none"]
@@ -259,7 +294,7 @@ final class MCPAuthorization: HTTPClientAuthorizer {
 
     private func requestToken(registration: MCPRegistration, fields: [String: String],
                               fallbackToken: OAuthAccessToken? = nil) async throws -> OAuthAccessToken {
-        guard isOAuthURL(registration.tokenEndpoint) else { throw MCPFailure.discovery }
+        guard try await admits(registration.tokenEndpoint) else { throw MCPFailure.discovery }
         var request = URLRequest(url: registration.tokenEndpoint)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -312,6 +347,7 @@ final class MCPAuthorization: HTTPClientAuthorizer {
         try Task.checkCancellation()
         do {
             try store.save(updated, for: endpoint)
+            store.attempts.keepUnsaved(nil, for: endpoint)
             login.withLock { $0 = updated }
         } catch {
             throw MCPFailure.credentials
