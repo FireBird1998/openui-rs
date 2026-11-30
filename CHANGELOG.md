@@ -1,5 +1,7 @@
 # Changelog
 
+Entries since the last release are in `changes/`, not yet in this list. A release assembles the Unreleased list by hand from `changes/` in `order.txt` order, and `python3 -B scripts/changelog.py --check` verifies the result (see docs/agents/changelog.md).
+
 ## Unreleased
 
 - The Swift core library draws `Button` with variant `"ghost"` as tertiary,
