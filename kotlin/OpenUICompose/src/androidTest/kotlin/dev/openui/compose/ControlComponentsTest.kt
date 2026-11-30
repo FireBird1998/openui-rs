@@ -891,14 +891,17 @@ class ControlComponentsTest {
         plant = true
         settle()
         val bitmap = shot()
-        assertNoGlyphInk("a transparent label", bitmap, glyphsOf(label()), scheme.primary, scheme.onPrimary, fontPxOf(label()))
+        // Its glyph boxes hold nothing but the fill: no label of any colour,
+        // and the fill behind the label, in the gaps between the glyphs too.
+        assertOnlyFill("a transparent label", bitmap, glyphsOf(label()), scheme.surface, scheme.primary)
         // The plant's fill is drawn in the button's own bounds, outside the
         // label (which a fill check must not read), and not below them.
         val button = compose.onNode(hasText("Send") and isButton).fetchSemanticsNode().unclippedBoundsInRoot()
         val text = label().unclippedBoundsInRoot()
         val inside = fillShare(bitmap, button, except = text, surface = scheme.surface, fill = scheme.primary)
         val below = fillShare(bitmap, Rect(button.left, button.bottom + 1f, button.right, button.bottom + 1f + button.height), except = null, surface = scheme.surface, fill = scheme.primary)
-        logInk("planted fill: ${"%.3f".format(inside)} of the button's bounds outside its label, ${"%.3f".format(below)} below ($button, label $text)")
+        logInk("planted fill: ${"%.3f".format(inside)} of the button's bounds outside its label, ${"%.3f".format(below)} below ($button, label $text); " +
+            "calibration: at a cutoff of 0.5 ${"%.3f".format(fillShare(bitmap, button, text, scheme.surface, scheme.primary, 0.5))}, 0.99 ${"%.3f".format(fillShare(bitmap, button, text, scheme.surface, scheme.primary, 0.99))}")
         assertTrue("the plant's fill covers its button's bounds outside the label: $inside", inside >= FILL_COVERAGE)
         assertEquals("no fill below the button's bounds", 0.0, below, 0.0)
     }
@@ -909,7 +912,7 @@ class ControlComponentsTest {
      * [FILL_SHARE] of the way (a fill is solid; only its rounded corners
      * blend).
      */
-    private fun fillShare(bitmap: android.graphics.Bitmap, area: Rect, except: Rect?, surface: Color, fill: Color): Double {
+    private fun fillShare(bitmap: android.graphics.Bitmap, area: Rect, except: Rect?, surface: Color, fill: Color, cutoff: Double = FILL_SHARE): Double {
         var pixels = 0
         var filled = 0
         for (y in area.top.toInt().coerceAtLeast(0) until area.bottom.toInt().coerceAtMost(bitmap.height)) {
@@ -917,7 +920,7 @@ class ControlComponentsTest {
                 if (except != null && x + 1 > except.left && x < except.right && y + 1 > except.top && y < except.bottom) continue
                 pixels++
                 val (t, off) = alongLine(bitmap.getPixel(x, y), surface.toArgb(), fill.toArgb())
-                if (t >= FILL_SHARE && t <= 1 + PAST_COLOUR && off <= LINE_TOLERANCE) filled++
+                if (t >= cutoff && t <= 1 + PAST_COLOUR && off <= LINE_TOLERANCE) filled++
             }
         }
         return if (pixels == 0) 0.0 else filled.toDouble() / pixels

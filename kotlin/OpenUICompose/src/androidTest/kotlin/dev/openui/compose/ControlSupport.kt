@@ -3,7 +3,6 @@ package dev.openui.compose
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
@@ -14,6 +13,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -90,6 +97,37 @@ class ControlsViewModel : ViewModel() {
     }
 }
 
+/**
+ * The column's scroll, its offset saved across recreation. The first frames
+ * of a recreated activity lay the column out in a taller viewport before the
+ * window settles (its cutout and bars), and Compose's ScrollState clamps a
+ * restored offset to the range it then has: measured, 874 px came back as
+ * 737 at 1080x2400 in landscape and 116 as 56 at 320x640, while the
+ * library's content was the same height before and after (1691 px, 640 px),
+ * the same whether the insets were applied by Compose or by a View. So, as an
+ * app would, the host puts its saved offset back once the column's range has
+ * held still for two frames, then follows the offset again.
+ */
+@Composable
+internal fun keptScrollState(): ScrollState {
+    var kept by rememberSaveable { mutableIntStateOf(0) }
+    val scroll = remember { ScrollState(kept) }
+    LaunchedEffect(scroll) {
+        var last = -1
+        var still = 0
+        for (frame in 0 until 60) {
+            withFrameNanos { }
+            val range = scroll.maxValue
+            if (range != Int.MAX_VALUE && range == last) still++ else still = 0
+            last = range
+            if (still >= 2) break
+        }
+        if (scroll.value != kept) scroll.scrollTo(kept)
+        snapshotFlow { scroll.value }.collect { kept = it }
+    }
+    return scroll
+}
+
 /** The colour scheme [ControlsActivity] composes with, which the tests read their expected colours from. */
 val controlsScheme = lightColorScheme()
 
@@ -104,19 +142,28 @@ class ControlsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model = ViewModelProvider(this)[ControlsViewModel::class.java]
-        setContentView(ComposeView(this).apply {
+        // The window is drawn edge to edge (API 35 and later): the drawing is
+        // kept inside the system bars and cutout by a frame padded with the
+        // window's insets, as an app keeps its content in view (drawn under
+        // the status bar, the tabs' "ink" was the bar's).
+        val drawing = ComposeView(this).apply {
             setContent {
                 MaterialTheme(colorScheme = controlsScheme) {
                     CompositionLocalProvider(LocalElementDrawing provides testFormDrawing) {
                         // In a scrolling column, as an app shows a response: on a small
                         // screen (GitHub's 320x640) the table's pager lies below the fold.
-                        // Inside the safe drawing area, as an app draws: on API 35 and
-                        // later the window is drawn edge to edge, and without this the
-                        // tab row lay under the status bar, out of a person's sight.
-                        Surface { Column(Modifier.safeDrawingPadding().testTag(controlsColumnTag).verticalScroll(rememberScrollState())) { ElementView(model.live) } }
+                        Surface { Column(Modifier.testTag(controlsColumnTag).verticalScroll(keptScrollState())) { ElementView(model.live) } }
                     }
                 }
             }
+        }
+        setContentView(android.widget.FrameLayout(this).apply {
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                android.view.WindowInsets.CONSUMED
+            }
+            addView(drawing, android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT)
         })
     }
 }

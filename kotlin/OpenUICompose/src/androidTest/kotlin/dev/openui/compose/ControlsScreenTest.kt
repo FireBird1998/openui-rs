@@ -1,6 +1,7 @@
 package dev.openui.compose
 
 import android.app.UiAutomation
+import android.os.ParcelFileDescriptor
 import android.view.Surface
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -96,6 +97,10 @@ class ControlsScreenTest {
         screen.onNodeWithText("row 11").assertIsDisplayed()
         column.assertInkInPlace("before recreation", tabInk("Beta"), rowInk("row 11"))
         val offset = column.offset
+        // The second page fits the screen in portrait at both sizes (range 0),
+        // so this offset is 0; restoration from a scrolled offset is
+        // theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepLockAndAnotherApp's.
+        logInk("before recreation: offset $offset px of a range ${column.range} px")
 
         screen.activityRule.scenario.recreate()
         screen.waitForIdle()
@@ -132,6 +137,7 @@ class ControlsScreenTest {
         // Background and back: still Alpha, drawn where it was; back on Beta the click sends.
         column.holdTogether("before the background", listOf("Alpha", "Send"))
         val beforeBackground = column.offset
+        logInk("before the background: offset $beforeBackground px of a range ${column.range} px")
         screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         screen.waitForIdle()
@@ -142,6 +148,84 @@ class ControlsScreenTest {
         column.tap(hasText("Send") and isButton)
         until { model.events.isNotEmpty() }
         assertEquals("sent", model.events.single().humanFriendlyMessage)
+    }
+
+    /** Runs a shell command as the test's instrumentation, to its end. */
+    private fun shell(command: String) {
+        val out = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+    }
+
+    private fun awake() {
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+    }
+
+    private fun stoppedThenResumed(leave: () -> Unit, back: () -> Unit) {
+        try {
+            leave()
+            screen.waitUntil(timeoutMillis = 60_000) { screen.activityRule.scenario.state != Lifecycle.State.RESUMED }
+        } finally {
+            back()
+        }
+        screen.waitUntil(timeoutMillis = 60_000) { screen.activityRule.scenario.state == Lifecycle.State.RESUMED }
+        screen.waitForIdle()
+    }
+
+    /** After [event], the column is where it was and what was in view is in view, drawn with ink, without scrolling. */
+    private fun keepsItsPlace(event: String, orientation: String, act: () -> Unit) {
+        val before = column.offset
+        act()
+        screen.waitForIdle()
+        assertEquals("$event ($orientation): the column's offset is kept", before, column.offset, 1f)
+        screen.onNode(hasText("Beta") and isTab).assertIsSelected()
+        assertTrue("$event ($orientation): the pager is in view where it was", column.holds(column.bounds("1 / 2")))
+        column.assertInkInPlace("$event ($orientation)", rowInk("row 10"), labelInk("Send"))
+    }
+
+    /**
+     * From a clearly scrolled column (its end) where the screen allows,
+     * portrait and landscape: the offset, and the controls in view, survive
+     * recreation, the background, the display sleeping, locking and
+     * unlocking, and another app in front. On 1080x2400 in portrait the
+     * column has nothing to scroll, so there its offset is 0 throughout
+     * (logged); at 320x640 and in landscape at both sizes it scrolls.
+     */
+    @Test
+    fun theColumnKeepsItsPlaceAcrossRecreationTheBackgroundSleepLockAndAnotherApp() {
+        for ((orientation, turn) in listOf("portrait" to (UiAutomation.ROTATION_FREEZE_0 to Surface.ROTATION_0), "landscape" to (UiAutomation.ROTATION_FREEZE_90 to Surface.ROTATION_90))) {
+            @Suppress("DEPRECATION")
+            if (screen.activity.windowManager.defaultDisplay.rotation == turn.second) {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.setRotation(turn.first)
+            } else {
+                rotate(turn.first, turn.second)
+            }
+            val model = screen.activity.model
+            screen.onMain { model.live.show(program) }
+            screen.onNode(hasText("Beta") and isTab).assertIsSelected()
+            val end = column.scrollToEnd()
+            if (column.range == 0f) {
+                logInk("$orientation: the column has nothing to scroll (the screen holds it all): its offset is 0 throughout")
+            } else {
+                logInk("$orientation: the column scrolled to its end, $end px of ${column.range}")
+                assertTrue("$orientation: the column is scrolled clearly off its top: $end", end >= 50f)
+            }
+            keepsItsPlace("recreation", orientation) { screen.activityRule.scenario.recreate() }
+            keepsItsPlace("the background", orientation) {
+                screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            }
+            keepsItsPlace("the display sleeping", orientation) {
+                stoppedThenResumed({ shell("input keyevent KEYCODE_SLEEP") }, ::awake)
+            }
+            keepsItsPlace("locking and unlocking", orientation) {
+                // Off, then on under the keyguard, then the keyguard dismissed.
+                stoppedThenResumed({ shell("input keyevent KEYCODE_SLEEP") }, { shell("input keyevent KEYCODE_WAKEUP"); awake() })
+            }
+            keepsItsPlace("another app in front", orientation) {
+                stoppedThenResumed({ shell("am start -W -a android.settings.SETTINGS") }, { shell("input keyevent KEYCODE_BACK") })
+            }
+        }
     }
 
     @Test
@@ -201,7 +285,7 @@ internal class ControlsColumn(private val rule: ComposeTestRule) {
     /** How far it can scroll: 0 when the screen holds all of it. */
     val range: Float get() = node().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
 
-    /** The part of the root the column shows. */
+    /** The part of the root the column shows (the root lies inside the system bars). */
     val viewport: Rect get() = node().boundsInRoot
 
     fun text(text: String) = rule.onNode(hasText(text), useUnmergedTree = true).fetchSemanticsNode()
@@ -216,8 +300,8 @@ internal class ControlsColumn(private val rule: ComposeTestRule) {
 
     private fun union(areas: List<Rect>) = Rect(areas.minOf { it.left }, areas.minOf { it.top }, areas.maxOf { it.right }, areas.maxOf { it.bottom })
 
-    /** Scrolls the column itself so that [area] lies in its viewport. */
-    fun scrollToShow(area: Rect) {
+    /** Scrolls the column itself so that [area] lies in its viewport; returns how far it scrolled. */
+    fun scrollToShow(area: Rect): Float {
         val view = viewport
         assertTrue("$area fits the viewport $view", area.height <= view.height + 0.5f)
         val dy = when {
@@ -229,6 +313,17 @@ internal class ControlsColumn(private val rule: ComposeTestRule) {
             rule.onNodeWithTag(controlsColumnTag).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
             rule.waitForIdle()
         }
+        return dy
+    }
+
+    /** Scrolls the column itself to its end, and returns its offset there. */
+    fun scrollToEnd(): Float {
+        val dy = range - offset
+        if (dy != 0f) {
+            rule.onNodeWithTag(controlsColumnTag).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+            rule.waitForIdle()
+        }
+        return offset
     }
 
     /** Scrolls to the node [matcher] finds (merged), checks it is wholly in view, and clicks it. */
@@ -283,13 +378,14 @@ internal class ControlsColumn(private val rule: ComposeTestRule) {
         if (range == 0f) return assertInkInPlace("$context (in place)", *targets)
         val together = union(targets.map { bounds(it.text) })
         if (together.height <= viewport.height) {
-            logInk("$context: the column scrolls (range $range px), so it is scrolled to show ${targets.joinToString { it.text }} together")
-            scrollToShow(together)
+            val dy = scrollToShow(together)
+            logInk("$context: the column can scroll (range $range px); it scrolled $dy px to show ${targets.joinToString { it.text }} together")
             return assertInkInPlace("$context (scrolled together)", *targets)
         }
         logInk("$context: ${targets.joinToString { it.text }} together are ${together.height} px, the viewport ${viewport.height} px: shown one at a time")
         for (target in targets) {
-            scrollToShow(bounds(target.text))
+            val dy = scrollToShow(bounds(target.text))
+            logInk("$context: scrolled $dy px to show ${target.text}")
             assertInkInPlace("$context (alone: together taller than the viewport)", target)
         }
     }
@@ -298,8 +394,8 @@ internal class ControlsColumn(private val rule: ComposeTestRule) {
     fun shown(text: String, context: String) {
         val node = rule.onNodeWithText(text)
         if (range != 0f) {
-            logInk("$context: the column scrolls (range $range px), so it is scrolled to show $text")
-            scrollToShow(node.fetchSemanticsNode().unclippedBoundsInRoot())
+            val dy = scrollToShow(node.fetchSemanticsNode().unclippedBoundsInRoot())
+            logInk("$context: the column can scroll (range $range px); it scrolled $dy px to show $text")
         }
         assertTrue("$text is in view $context", holds(node.fetchSemanticsNode().unclippedBoundsInRoot()))
         node.assertIsDisplayed()

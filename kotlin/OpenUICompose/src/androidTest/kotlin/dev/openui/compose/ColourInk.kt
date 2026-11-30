@@ -40,17 +40,35 @@ import kotlin.math.sqrt
  * glyphs it misses: every glyph must have its own ink.
  */
 
-/** How far along the line from the surface to the colour a pixel must be. */
+/**
+ * How far along the line from the surface to the colour a pixel must be.
+ * Calibrated on the correct renders at 1080x2400/420 and 320x640/160,
+ * portrait and landscape (calibration() logs it): the smallest per-glyph
+ * share of an em box counted at a cutoff of 0.3 / 0.5 / 0.7 was
+ * 0.124 / 0.101 / 0.101 for the table rows, 0.175 / 0.136 / 0.063 for the
+ * tall cells' lines (an "r" at 12 px), and 0.29 / 0.25 / 0.15 or more for
+ * labels and tabs. At 0.5 every glyph keeps twice [GLYPH_INK_RATIO]; 0.7
+ * would leave the tall "r" at 1.3 times it, and 0.3 would count more of the
+ * blend toward the surface (a tinted row's 4% lies at 0.04).
+ */
 internal const val INK_SHARE = 0.5
 
 /**
  * How far a pixel may lie off that line, as a distance in RGB (0 to 255 a
- * channel). Measured: every counted pixel of the correct renders lay within
- * 0.8 of its line at 1080x2400/420 and at 320x640/160; 8 is ten times that.
+ * channel). Measured over every check of the correct renders, both sizes,
+ * portrait and landscape: the farthest a pixel at least half way along lay
+ * off its line was 1.47 (a tab label in landscape at 320x640; 1.18 in
+ * landscape at 1080x2400, 0.78 in portrait). 8 is 5.4 times the worst case.
  */
 internal const val LINE_TOLERANCE = 8.0
 
-/** How far past the colour, along the line, a pixel may lie. */
+/**
+ * How far past the colour, along the line, a pixel may lie. Measured: the
+ * farthest any counted pixel lay along its line was 1.007 (a tab label in
+ * landscape at 1080x2400; 1.002 at 320x640, 1.000 everywhere else); 0.1 is
+ * fourteen times that overshoot and still short of the next colour (black
+ * lies at 1.74 along the surface-to-primary line).
+ */
 internal const val PAST_COLOUR = 0.1
 
 /**
@@ -64,7 +82,16 @@ internal const val PAST_COLOUR = 0.1
  */
 internal const val GLYPH_INK_RATIO = 0.05
 
-/** How far along the line from the surface to a fill a pixel must be to count as the fill. */
+/**
+ * How far along the line from the surface to a fill a pixel must be to count
+ * as the fill. Calibrated on the planted button: its bounds outside the
+ * label were covered 0.867 / 0.858 / 0.857 at cutoffs of 0.5 / 0.9 / 0.99
+ * at 1080x2400 and 0.871 / 0.849 / 0.843 at 320x640, and every pixel of its
+ * label's glyph boxes lay at exactly 1.000: a fill is solid, only the pill's
+ * antialiased corners lie between, so the cutoff barely matters for it,
+ * while a backing halfway along (mutants 33 and 35 set one at 0.49) does
+ * not count.
+ */
 internal const val FILL_SHARE = 0.9
 
 /**
@@ -112,6 +139,37 @@ internal fun colourInk(bitmap: Bitmap, area: Rect, surface: Color, colour: Color
         }
     }
     return InkCount(count, pixels, worst)
+}
+
+/**
+ * The calibration of the cutoffs over [glyphs] on a correct render, for the
+ * log: the smallest per-glyph share of an em box counted at a cutoff of 0.3,
+ * 0.5 (the one used) and 0.7 along the line; the farthest along the line any
+ * pixel within [LINE_TOLERANCE] lies (past 1 is past the colour); and the
+ * farthest off the line any pixel at least half way along lies.
+ */
+internal fun calibration(bitmap: Bitmap, glyphs: List<Glyph>, surface: Color, colour: Color, fontPx: Float): String {
+    val from = surface.toArgb()
+    val to = colour.toArgb()
+    val cuts = doubleArrayOf(0.3, 0.5, 0.7)
+    val least = DoubleArray(cuts.size) { Double.MAX_VALUE }
+    var farthestAlong = 0.0
+    var farthestOff = 0.0
+    for (g in glyphs) {
+        val counts = IntArray(cuts.size)
+        for (y in g.box.top.toInt().coerceAtLeast(0) until ceil(g.box.bottom).toInt().coerceAtMost(bitmap.height)) {
+            for (x in g.box.left.toInt().coerceAtLeast(0) until ceil(g.box.right).toInt().coerceAtMost(bitmap.width)) {
+                val (t, off) = alongLine(bitmap.getPixel(x, y), from, to)
+                if (t >= 0.5 && off > farthestOff) farthestOff = off
+                if (off <= LINE_TOLERANCE) {
+                    if (t > farthestAlong) farthestAlong = t
+                    cuts.forEachIndexed { i, c -> if (t >= c && t <= 1 + PAST_COLOUR) counts[i]++ }
+                }
+            }
+        }
+        cuts.indices.forEach { least[it] = minOf(least[it], counts[it] / (g.box.width * fontPx).toDouble()) }
+    }
+    return "calibration: least share at 0.3/0.5/0.7 = ${least.joinToString("/") { "%.3f".format(it) }}, farthest along ${"%.3f".format(farthestAlong)}, farthest off ${"%.2f".format(farthestOff)}"
 }
 
 /** A glyph: its character and its box in the root's coordinates. */
@@ -177,6 +235,7 @@ internal fun assertGlyphInk(what: String, bitmap: Bitmap, glyphs: List<Glyph>, s
     val inks = glyphInk(bitmap, glyphs, surface, colour, fontPx)
     val line = describe(inks, fontPx) + " farthest from the surface: " + farthest(bitmap, glyphs, surface)
     Log.i(TAG, "$what @${bitmap.width}x${bitmap.height} font=${"%.1f".format(fontPx)}px: $line")
+    Log.i(TAG, "$what @${bitmap.width}x${bitmap.height} " + calibration(bitmap, glyphs, surface, colour, fontPx))
     assertTrue("$what: every glyph has ink of its colour: $line", inks.all { it.ink.count >= it.least })
     assertTrue("$what: no glyph box is filled solid (a fill, not text): $line", inks.all { it.ink.count <= GLYPH_INK_MAX_RATIO * it.glyph.box.width * fontPx })
 }
@@ -196,13 +255,37 @@ internal fun farthest(bitmap: Bitmap, glyphs: List<Glyph>, surface: Color): Stri
     return "#%06X".format(best and 0xFFFFFF)
 }
 
-/** No glyph of [what] has any ink of [colour] on [surface] (a planted label drawn transparent). */
-internal fun assertNoGlyphInk(what: String, bitmap: Bitmap, glyphs: List<Glyph>, surface: Color, colour: Color, fontPx: Float) {
+/**
+ * Every pixel in [glyphs]' boxes is [fill] drawn on [surface] (on that line,
+ * at least [FILL_SHARE] of the way, within [LINE_TOLERANCE]): a planted label
+ * drawn transparent shows nothing but its button's fill behind it, in the
+ * gaps between its glyphs too, and a label of any colour fails.
+ */
+internal fun assertOnlyFill(what: String, bitmap: Bitmap, glyphs: List<Glyph>, surface: Color, fill: Color) {
     assertTrue("$what has glyphs", glyphs.isNotEmpty())
-    val inks = glyphInk(bitmap, glyphs, surface, colour, fontPx)
-    val line = describe(inks, fontPx)
-    Log.i(TAG, "$what (none expected) @${bitmap.width}x${bitmap.height}: $line")
-    assertTrue("$what: no glyph has ink of its colour: $line", inks.all { it.ink.count == 0 })
+    val from = surface.toArgb()
+    val to = fill.toArgb()
+    var pixels = 0
+    var other = 0
+    var least = Double.MAX_VALUE
+    var most = 0.0
+    var worstOff = 0.0
+    var example = ""
+    for (g in glyphs) for (y in g.box.top.toInt().coerceAtLeast(0) until ceil(g.box.bottom).toInt().coerceAtMost(bitmap.height)) {
+        for (x in g.box.left.toInt().coerceAtLeast(0) until ceil(g.box.right).toInt().coerceAtMost(bitmap.width)) {
+            pixels++
+            val c = bitmap.getPixel(x, y)
+            val (t, off) = alongLine(c, from, to)
+            least = minOf(least, t); most = maxOf(most, t); worstOff = maxOf(worstOff, off)
+            if (t < FILL_SHARE || t > 1 + PAST_COLOUR || off > LINE_TOLERANCE) {
+                if (other == 0) example = "#%06X at $x,$y".format(c and 0xFFFFFF)
+                other++
+            }
+        }
+    }
+    val line = "$other of $pixels pixels are not the fill (first $example); along the line ${"%.3f".format(least)}..${"%.3f".format(most)}, off it at most ${"%.2f".format(worstOff)}"
+    Log.i(TAG, "$what (only the fill expected) @${bitmap.width}x${bitmap.height}: $line")
+    assertTrue("$what: nothing but the fill in its glyph boxes: $line", pixels > 0 && other == 0)
 }
 
 /** The font size of a node's text layout, in pixels. */
