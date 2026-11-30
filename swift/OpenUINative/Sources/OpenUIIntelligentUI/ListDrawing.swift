@@ -134,7 +134,10 @@ struct ListDrawing: View {
                 .frame(width: numbered ? 24 : nil, height: numbered ? 24 : nil)
                 .background(numbered ? theme.ink.color : Color.clear, in: Circle())
         } else if !custom.isEmpty {
+            // Selectable, so its bytes are its identity, as in ListItem. Step
+            // chips are ASCII letters and digits, which have one spelling.
             Text(verbatim: custom).font(.system(size: 13).monospacedDigit()).foregroundStyle(theme.muted.color)
+                .id(ExactText(text: custom))
                 .frame(width: lane, alignment: .leading)
                 .overlay(alignment: .topLeading) {
                     if timeline && wide { ring.offset(x: lane + (compact ? 6 : 4), y: 7) }

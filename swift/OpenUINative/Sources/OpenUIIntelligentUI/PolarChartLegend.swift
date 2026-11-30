@@ -102,7 +102,7 @@ struct PolarChartLegend: View {
                         .scaleEffect(active ? 1.3 : 1)
                         .frame(width: 32)
                         .layoutPriority(kind == .radial ? 1 : 0)
-                    Text(verbatim: label).lineLimit(1)
+                    Text(verbatim: label).id(ExactText(text: label)).lineLimit(1)
                     Spacer(minLength: 2)
                     Text(verbatim: value).lineLimit(1).fixedSize().layoutPriority(kind == .radial ? 1 : 0)
                 }
@@ -116,7 +116,7 @@ struct PolarChartLegend: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: (isHidden ? "Show " : "Hide ") + label + ", " + value))
+            .accessibilityLabel(Text(exactly: (isHidden ? "Show " : "Hide ") + label + ", " + value))
             .onHover { over in
                 guard tracksPointer else { return }
                 if over {
@@ -181,7 +181,7 @@ struct RadarLegend: View {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(ChartPalette.colour(slice.colourIndex, in: theme))
                     .frame(width: 10, height: 10)
-                Text(verbatim: slice.label.text)
+                Text(verbatim: slice.label.text).id(ExactText(text: slice.label.text))
                     .lineLimit(1)
                     .font(.system(size: 12, design: theme.font))
                     .foregroundStyle(theme.muted.color)
@@ -190,7 +190,7 @@ struct RadarLegend: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: (hidden ? "Show " : "Hide ") + slice.label.text))
+        .accessibilityLabel(Text(exactly: (hidden ? "Show " : "Hide ") + slice.label.text))
     }
 
     private func disclosure(_ title: String) -> some View {

@@ -153,6 +153,14 @@
   spelling, such as a composed "é" replaced by "e" and a combining accent
   (#185). Until now they kept drawing and selecting the old bytes, because
   SwiftUI compared the views' strings with Swift's `String` equality.
+- The same fix now reaches the rest of Swift Intelligent UI's text (#287): a
+  bare string in a layout, a list item's marker, Code's language label, a
+  photo's `alt` label, chart legends, axis category labels and tooltips, and
+  Popover's trigger, panel text and labels. A respelled string now replaces
+  the drawn, selectable and accessible bytes. As with #185, a selection or
+  focus inside text whose bytes change is cleared, because the native text is
+  replaced. Until now these kept the old bytes, and a selection kept the old
+  selected text.
 - The Mac chat app stores its threads in Thesys Conversations (#152). The
   sidebar opens saved chats newest first and lets you start, rename and delete
   them. Reopened threads draw from their stored messages and carry the same

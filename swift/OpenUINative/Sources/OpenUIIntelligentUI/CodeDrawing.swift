@@ -134,6 +134,7 @@ struct CodeDrawing: View {
                 .lineLimit(1)
                 .fixedSize()
                 .textSelection(.enabled)
+                .id(ExactText(text: label))
             Spacer(minLength: 0)
             Button(action: copyCode) {
                 HStack(spacing: 5) {

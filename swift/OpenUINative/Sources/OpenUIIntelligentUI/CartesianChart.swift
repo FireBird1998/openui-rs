@@ -104,14 +104,14 @@ private struct CartesianPlot: View {
                 HStack(spacing: 4) {
                     Circle().fill(colour(data.seriesByKey[key]?.lastIndex ?? index))
                         .frame(width: 8, height: 8)
-                    Text(verbatim: key.text)
+                    Text(verbatim: key.text).id(ExactText(text: key.text))
                 }
                 .font(.caption)
                 .opacity(hidden.contains(key) ? 0.45 : 1)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: hidden.contains(key) ? "Show " + key.text : "Hide " + key.text))
+            .accessibilityLabel(Text(exactly: hidden.contains(key) ? "Show " + key.text : "Hide " + key.text))
         }
     }
 
@@ -160,7 +160,7 @@ private struct CartesianPlot: View {
                     AxisTick()
                     if let index = tick.as(Double.self).flatMap(Int.init(exactly:)),
                        let row = data.row(forCategory: index) {
-                        AxisValueLabel { Text(verbatim: row.label) }
+                        AxisValueLabel { Text(verbatim: row.label).id(ExactText(text: row.label)) }
                     }
                 }
             }
