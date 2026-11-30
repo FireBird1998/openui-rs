@@ -129,12 +129,14 @@ internal fun OpenUIText(
 @Composable
 private fun ShortText(text: String, style: TextStyle, modifier: Modifier, color: Color, oneLine: Boolean) {
     if (oneLine) {
-        Text(text, modifier, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        // Its intrinsic sizes capped at what Constraints hold (Fit.kt), right after the caller's modifier.
+        Text(text, modifier.fitIntrinsics(), color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     } else {
         // This library's own text (ItemKind.Text), which a container may
-        // ask its minimum width. Inside the caller's modifier, so a layout
-        // id the caller sets still holds.
-        Text(text, modifier.layoutId(ItemKind.Text), color = color, style = style)
+        // ask its minimum width; inside the caller's modifier, so a layout
+        // id the caller sets still holds. Its intrinsic sizes are capped at what
+        // Constraints hold (Fit.kt), right after the caller's modifier.
+        Text(text, modifier.fitIntrinsics().layoutId(ItemKind.Text), color = color, style = style)
     }
 }
 
@@ -532,18 +534,22 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                 // Its worker's answer for this text; else the last layout's (a
                 // text that grew keeps its last minimum until the new one is
                 // found); else its short form's.
-                found?.takeIf { it.text === text && it.typesetting == typesetting }?.min
-                    ?: prepared?.minWidth
-                    ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0
+                // Each capped at what Constraints hold (Fit.kt): Compose may build them from it.
+                fitIntrinsicWidth(
+                    found?.takeIf { it.text === text && it.typesetting == typesetting }?.min
+                        ?: prepared?.minWidth
+                        ?: measurables.firstOrNull()?.minIntrinsicWidth(height) ?: 0,
+                    height,
+                )
 
             override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-                prepared?.width ?: measurables.firstOrNull()?.maxIntrinsicWidth(height) ?: 0
+                fitIntrinsicWidth(prepared?.width ?: measurables.firstOrNull()?.maxIntrinsicWidth(height) ?: 0, height)
 
             override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
-                prepared?.height?.coerceAtMost(tallestInline) ?: measurables.firstOrNull()?.minIntrinsicHeight(width) ?: 0
+                fitIntrinsicHeight(prepared?.height ?: measurables.firstOrNull()?.minIntrinsicHeight(width) ?: 0, width)
 
             override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
-                prepared?.height?.coerceAtMost(tallestInline) ?: measurables.firstOrNull()?.maxIntrinsicHeight(width) ?: 0
+                fitIntrinsicHeight(prepared?.height ?: measurables.firstOrNull()?.maxIntrinsicHeight(width) ?: 0, width)
         },
     )
 }

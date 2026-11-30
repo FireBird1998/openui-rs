@@ -450,7 +450,9 @@ private fun tag(props: PropReader): @Composable (Modifier) -> Unit {
             else -> typography.labelMedium
         }
         Row(
+            // Its intrinsic sizes capped at what Constraints hold (Fit.kt), outside its padding.
             modifier
+                .fitIntrinsics()
                 .layoutId(ItemKind.Clips)
                 .semantics(mergeDescendants = true) { if (status != null) stateDescription = status }
                 .background(tone.container, RoundedCornerShape(50))

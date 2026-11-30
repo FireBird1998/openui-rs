@@ -355,12 +355,31 @@ private class FlexPolicy(
                 }
             }
             val content = if (spec.row && !spec.wrap) sum + gap * (count - 1).coerceAtLeast(0) else widest
-            val result = content + 2 * pad
+            // Reported to Compose, which may build Constraints from it
+            // (`IntrinsicSize.Min`): at most what Constraints hold (Fit.kt).
+            val result = fitIntrinsicWidth(content + 2 * pad, height)
             scroll.minPass = MeasurePass.id
             scroll.minHeight = height
             scroll.minWidth = result
             result
         }
+
+    /** This policy with Compose's default intrinsic sizes (worked out by measuring), which the three below cap. */
+    private val composeDefaults = object : MultiContentMeasurePolicy {
+        override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult =
+            with(this@FlexPolicy) { measure(measurables, constraints) }
+    }
+
+    // The other three intrinsic sizes: Compose's own, worked out by
+    // measuring, then capped at what Constraints hold (Fit.kt).
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int =
+        fitIntrinsicWidth(with(composeDefaults) { maxIntrinsicWidth(measurables, height) }, height)
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
+        fitIntrinsicHeight(with(composeDefaults) { minIntrinsicHeight(measurables, width) }, width)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
+        fitIntrinsicHeight(with(composeDefaults) { maxIntrinsicHeight(measurables, width) }, width)
 
     private fun MeasureScope.measureFlex(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val children = ArrayList<Child>()
@@ -553,9 +572,11 @@ private class FlexPolicy(
 
         val total = contentHeight + 2 * pad
         // The width it is given, at most: wider content spills out of it.
+        // In an unbounded width, at most the largest layout Compose allows
+        // (a row of many wide items could pass it); wider content spills.
         val width = constraints.constrainWidth(
             if (spec.fullWidth && boundedWidth) constraints.maxWidth else contentWidth + 2 * pad,
-        )
+        ).coerceAtMost(largestLayout)
         if (!spec.row) {
             // Across a column, now that its width is known; an item wider
             // than the column spills out on both sides when centred, as CSS's.
@@ -607,19 +628,6 @@ private class FlexPolicy(
  */
 internal fun tallestBound(width: Int): Int = fitConstraints(0, width, 0, Constraints.Infinity - 1).maxHeight
 
-/**
- * Every `Constraints` this library builds from a bound and a floor or a
- * minimum, fitted: `Constraints` pack four sizes into 64 bits, and a width
- * and a height that don't fit together throw when built raw ("Can't
- * represent a width of ... and height of ..."; #262 met it with a word of
- * 2,000 W's and with a Card's floor at density 256, each beside a column's
- * 262,142 px bound). `fitPrioritizingWidth` keeps the width (up to 262,142
- * px, the most any width can be) and lowers the height to what fits beside
- * it. `ConstraintsSourceTest` fails on a raw `Constraints(...)` with computed
- * sizes anywhere in the library, so none is built around this.
- */
-internal fun fitConstraints(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int): Constraints =
-    Constraints.fitPrioritizingWidth(minWidth, maxWidth, minHeight, maxHeight)
 
 /** What [node] says it is, through its layout id ([ItemKind]); null for anything else. */
 private fun kindOf(node: IntrinsicMeasurable): ItemKind? = (node.parentData as? LayoutIdParentData)?.layoutId as? ItemKind
