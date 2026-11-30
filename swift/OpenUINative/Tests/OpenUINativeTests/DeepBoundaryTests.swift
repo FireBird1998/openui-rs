@@ -268,6 +268,24 @@ private func deepProps(_ depth: Int) -> PropValue {
 private let keptValues = Mutex<[any Sendable]>([])
 private func keep(_ value: any Sendable) { keptValues.withLock { $0.append(value) } }
 
+/// Where a task leaves the value it built. The task holds it only weakly.
+private final class Handoff<Value: Sendable>: @unchecked Sendable {
+    var value: Value?
+}
+
+/// `make()`, built on the cooperative pool. A task keeps a copy of its
+/// result until the task itself is freed, which may be after everyone else
+/// let the value go, and that copy is then freed level by level. So the
+/// task returns nothing: it leaves the value in a handoff it holds weakly,
+/// and once it has finished the handoff, held only here, is the value's
+/// one holder.
+private func builtOffMain<Value: Sendable>(_ make: @escaping @Sendable () -> Value) async -> Value {
+    var handoff = Handoff<Value>()
+    await Task.detached { [weak handoff] in handoff?.value = make() }.value
+    precondition(isKnownUniquelyReferenced(&handoff), "the building task still holds the handoff")
+    return handoff.value.take()!
+}
+
 private enum StoreBoundary {
     /// `name` at `depth`: `refuse` expects a refusal that leaves the session
     /// unchanged and writable; otherwise the value is taken and reads back.
@@ -338,11 +356,11 @@ private enum EditedBoundary {
         try live.show(try await core.parseOneShot(program, library: library))
         var step: Step? = try await core.parseOneShot(program, library: library)
         if editingRoot {
-            let deep = await Task.detached { deepProps(depth) }.value
+            let deep = await builtOffMain { deepProps(depth) }
             guard step?.result.root?.props.isEmpty == false else { return .setup }
             step?.result.root?.props[0].value = deep
         } else {
-            step?.result.json = await Task.detached { deepArrays(depth) }.value
+            step?.result.json = await builtOffMain { deepArrays(depth) }
         }
         guard step != nil else { return .setup }
         let outcome = await refusal(.invalidJSON, live) { try live.show(step!) }
@@ -363,20 +381,21 @@ private enum EditedBoundary {
             + #","partial":false,"hasDynamicProps":false},"meta":{}}"#
         guard var element = try ParseResult(json: text, depthLimited: false, sizeLimited: false).root,
               !element.props.isEmpty else { return nil }
-        element.props[0].value = await Task.detached { deepProps(depth) }.value
+        element.props[0].value = await builtOffMain { deepProps(depth) }
         return element
     }
 
     /// The app hands `ElementView` its only reference to an edited element,
     /// then the view goes: the library holds what it keeps, so the view must
-    /// keep nothing that is freed level by level.
+    /// keep nothing that is freed level by level. Nothing between taking the
+    /// value from its handoff and handing it to the view can throw.
     @MainActor static func elementView(_ depth: Int) async throws -> Outcome {
         var element = try await editedElement("TextContent", props: #"{"text":"hi"}"#, depth: depth)
         guard element != nil else { return .setup }
         var view: ElementView? = ElementView(element: element.take()!)
-        _ = view
+        let refused = view?.refusedForDepth == true
         view = nil
-        return .refused
+        return refused ? .refused : .accepted
     }
 
     /// `NativeComponents.view` gives nil, its "draw it as a labeled box", for
@@ -393,7 +412,7 @@ private enum EditedBoundary {
     @MainActor static func editedElement(_ depth: Int, run: Bool) async throws -> Outcome {
         let live = try await liveProgram("$v = 0\nroot = Form(\"f\", [Input(\"x\", null)], Buttons([Button(\"Send \" + $v)]))")
         guard var element = first(run ? "Button" : "Input", in: live), !element.props.isEmpty else { return .setup }
-        element.props[0].value = await Task.detached { deepProps(depth) }.value
+        element.props[0].value = await builtOffMain { deepProps(depth) }
         keep(element)
         try live.set("$v", to: .number(1))
         guard !live.isCurrent(element) else { return .setup }
