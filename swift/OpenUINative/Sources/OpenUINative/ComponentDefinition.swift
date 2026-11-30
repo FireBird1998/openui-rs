@@ -132,6 +132,16 @@ public struct DefinedFunction: Sendable {
 
 /// The synchronous implementation receives the checked, named arguments on
 /// the session's callback thread. Omitting it makes calls evaluate to null.
+///
+/// Don't rely on how often it is called: give the same answer for the same
+/// arguments, with no effect the app depends on. A call can run again with
+/// the same arguments (each evaluation, a preview's own session), or not run
+/// again where an earlier value is reused (an action run evaluates query
+/// defaults at most once), and the counts differ from upstream's renderer;
+/// recorded call counts describe the test harness's policy, not a contract
+/// (CONFORMANCE.md, "What's checked" and "Reproducing"). Use an action for
+/// effects. A NaN or infinite number in the result reaches the program as
+/// null.
 public func defineFunction(name: String, description: String, params: [FieldDefinition],
                            returns: PropType? = nil,
                            implementation: (@Sendable (JSONValue) throws -> JSONValue)? = nil) -> DefinedFunction {

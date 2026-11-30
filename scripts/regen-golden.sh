@@ -65,6 +65,7 @@ done
   bun --no-install function-definitions.ts
   bun --no-install library-definitions.ts
   bun --no-install function-results.ts
+  bun --no-install validation-messages.ts
   bun --no-install session-data.ts
   bun --no-install tool-provider-mutations.ts
   bun --no-install tool-provider.ts

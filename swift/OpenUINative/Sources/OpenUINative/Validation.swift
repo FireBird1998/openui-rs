@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OpenUIFFI
 import SwiftUI
 
 /// Structured rules follow react-ui 0.18.1 and lang-core 1.1.0. Regexes use
@@ -329,11 +330,24 @@ enum JS {
         }
     }
 
-    /// A number as JavaScript prints it.
+    /// A number as JavaScript prints it (`String(n)`): `1e-7`, every digit
+    /// of an integer below 1e21, `1e+21`. A finite number's text is the
+    /// core's, as the core writes it in a message context (#281); Swift's own
+    /// spelling (`1e-07`, `1e+16`) is used only if the core refuses, which
+    /// it does not for a finite number.
     static func format(_ n: Double) -> String {
         if n.isNaN { return "NaN" }
         if n.isInfinite { return n > 0 ? "Infinity" : "-Infinity" }
-        return JSONValue.format(n)
+        return coreNumberText(n) ?? JSONValue.format(n)
+    }
+
+    /// The core's text for a finite number: the context line of a message
+    /// whose only context is that number.
+    private static func coreNumberText(_ n: Double) -> String? {
+        let prefix = "]]>openui:content\n\n]]>openui:context\n"
+        guard let message = try? OpenUIFFI.buildMessage(parts: #"{"content":"","context":"# + JSONValue.format(n) + "}"),
+              message.hasPrefix(prefix) else { return nil }
+        return String(message.dropFirst(prefix.count))
     }
 }
 

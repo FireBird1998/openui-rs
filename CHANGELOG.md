@@ -52,6 +52,18 @@
   real click. Closing the window stops the video; showing it again loads
   the video afresh.
 
+- OpenUINative writes numbers as upstream does (#281). A `min`, `max`,
+  `minLength` or `maxLength` message spells its bound in the core's number
+  text, JavaScript's `String(n)`: `1e-7` (was `1e-07`) and
+  `10000000000000000` (was `1e+16`), pinned against upstream's recorded
+  messages. A NaN or infinite number is written `null` wherever OpenUINative
+  writes JSON, as `JSON.stringify` writes it: `set`, binding writes, form
+  fields, persisted values, function and tool-provider results, prompt specs
+  and message contexts (a bare one gives the context line `null`, as
+  upstream's). Until now the core refused Swift's `nan` text: the call threw,
+  a function call gave null with an error, and a tool result left its query
+  unsettled. `defineFunction` now says not to
+  rely on how often a function is called.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

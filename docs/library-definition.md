@@ -157,6 +157,15 @@ The synchronous `@Sendable` closure runs on the session's callback thread.
 It must not wait synchronously on the main actor (`DispatchQueue.main.sync`,
 `MainActor.assumeIsolated`): `LiveProgram` waits on the main thread while it
 evaluates, so doing so deadlocks or traps.
+Don't rely on how often a function is called. Give the same answer for the
+same arguments, and put effects the app depends on in an action. A call can
+run again with the same arguments (each evaluation, a preview's own session),
+or not run again where an earlier value is reused (an action run evaluates
+query defaults at most once). The counts differ from upstream's renderer:
+recorded call counts describe the test harness's policy, not a contract
+(CONFORMANCE.md, "What's checked" and "Reproducing").
+A NaN or infinite number in a result reaches the program as null, as
+`JSON.stringify` writes it.
 A rejected argument or return value, or a thrown Swift error, gives null and
 a diagnostic. A declaration can omit its implementation while a library is in
 development. Its calls then give null and use no registration slots.

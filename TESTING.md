@@ -4336,3 +4336,24 @@ and preferences and only reach the loopback interface.
 `scripts/check-viewer.sh` also checks Chat's executable linker map, dynamic
 libraries, package pins, and sandbox entitlements. The chat app README
 has the account-specific Notion sign-in checklist.
+
+## Swift number text and non-finite numbers (#281)
+
+`swift test --filter "RuleMessageNumbers|NonFiniteJSON|NonFiniteLiveWrites|ADeepStateValue"`
+in `swift/OpenUINative` runs without a display. `RuleMessageNumbers` compares
+every `min`, `max`, `minLength` and `maxLength` message with upstream's own,
+recorded by `reference/validation-messages.ts` (run by
+`scripts/regen-golden.sh`, or alone from `reference/` with
+`bun --no-install validation-messages.ts`) into
+`conformance/golden/validation-messages.json`: 30 bounds, each as its
+float64 bits, including `1e-7`, `1e15`, `1e16`, `1e21`, the signed zeros
+and the non-finite ones. `NonFiniteJSON` and `NonFiniteLiveWrites` write
+NaN and both infinities through `compact`, `buildMessage` (against
+upstream's text), `buildActionUserMessage`, the prompt calls, `set`, a
+binding write, a form field, a persisted value, a function result and a
+tool-provider result, and expect `null` (or the same outcome as JSON null).
+`ADeepStateValue` pins what a state value 600 levels deep (past
+`JSONValue.parse`'s 512, within the core's 800) does today: a `set` throws
+after the store took it and every later `set` and `show` fails until it is
+replaced, while a persisted one is refused whole. It changes when the
+maintainer decides the decoder's depth.

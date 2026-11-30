@@ -21,6 +21,8 @@ public enum McpToolOutcome: Sendable, Equatable {
 extension Core {
     /// Writes a message with lang-core's marker lines. Attribute pairs preserve
     /// insertion order. A string context is written verbatim and null is omitted.
+    /// A NaN or infinite number is written `null`, as `JSON.stringify` writes
+    /// it, a bare one included (upstream writes the context line `null`).
     public func buildMessage(content: String, context: JSONValue? = nil,
                              attributes: [(key: String, value: String)] = [],
                              end: Bool = false) async throws(OpenUIError) -> String {
@@ -28,7 +30,11 @@ extension Core {
             // Each attribute needs at least five bytes in the parts JSON ("":"").
             guard attributes.count <= messageByteLimit / 5 else { throw messageTooLarge }
             var parts: [(key: String, value: JSONValue)] = [("content", .string(content))]
-            if let context { parts.append(("context", context)) }
+            // Upstream writes a bare NaN or infinity as the line `null`
+            // (`JSON.stringify`); a JSON null context would be omitted, so it
+            // goes as the text `null`, which the core writes verbatim.
+            if case let .number(n)? = context, !n.isFinite { parts.append(("context", .string("null"))) }
+            else if let context { parts.append(("context", context)) }
             if !attributes.isEmpty {
                 parts.append(("attributes", .object(attributes.map { ($0.key, .string($0.value)) })))
             }

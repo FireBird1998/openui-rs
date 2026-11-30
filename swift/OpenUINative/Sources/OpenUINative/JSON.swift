@@ -63,7 +63,8 @@ public enum JSONValue: Sendable, Equatable {
     }
 
     /// Compact JSON text, for showing values that have no better form and
-    /// for handing values to the core. Written from an explicit stack, as
+    /// for handing values to the core. A NaN or infinite number is written
+    /// `null`, as `JSON.stringify` writes it. Written from an explicit stack, as
     /// `parse` reads, so no depth of nesting adds a call frame: the async
     /// calls that send an app's values to the core run on threads with small
     /// stacks.
@@ -89,7 +90,9 @@ public enum JSONValue: Sendable, Equatable {
                 switch value {
                 case .null: out += "null"
                 case let .bool(b): out += b ? "true" : "false"
-                case let .number(n): out += JSONValue.format(n)
+                // JSON has no NaN or infinity: `JSON.stringify` writes them
+                // null, the boundary rule ruled for #259 (#281).
+                case let .number(n): out += n.isFinite ? JSONValue.format(n) : "null"
                 case let .string(s):
                     guard Self.appendQuoted(s, to: &out, byteLimit: byteLimit) else { return false }
                 case let .array(items):

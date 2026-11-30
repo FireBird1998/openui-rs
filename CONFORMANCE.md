@@ -691,6 +691,17 @@ JSON escape `\ud800` for a lone high surrogate U+D800. The chat test
 `loneSurrogateInActionContextMatchesPinnedWire` pins the replacement
 character's UTF-8 bytes in the outgoing request.
 
+OpenUINative writes a NaN or infinite number as `null` in every JSON it
+hands the core (#281), as `JSON.stringify` and the Kotlin library do. A
+message context that is a bare non-finite number gives the context line
+`null`, as upstream's writer does, not the omitted context JSON null gives.
+`NumberTextTests.swift` pins upstream's message text and each Swift entry
+point that writes JSON. Form rule messages spell their bound in the core's
+number text, checked against upstream's own messages for 30 bounds under
+each of the four rules that print one
+([recorded messages](conformance/golden/validation-messages.json),
+[reference](reference/validation-messages.ts)).
+
 The native Gateway client ends a reply at `[DONE]` and releases the body,
 even when the transport stays open. The pinned react-headless OpenAI adapter
 skips the marker and reads until the body closes. The native tests check both

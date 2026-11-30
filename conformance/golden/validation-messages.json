@@ -1,0 +1,842 @@
+[
+ {
+  "rule": "min",
+  "bound": "3e7ad7f29abcaf48",
+  "text": "1e-7",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1e-7"
+ },
+ {
+  "rule": "min",
+  "bound": "3eb0c6f7a0b5ed8d",
+  "text": "0.000001",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0.000001"
+ },
+ {
+  "rule": "min",
+  "bound": "3e8421f5f40d8376",
+  "text": "1.5e-7",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1.5e-7"
+ },
+ {
+  "rule": "min",
+  "bound": "3eb4b3fd5942cd96",
+  "text": "0.000001234",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0.000001234"
+ },
+ {
+  "rule": "min",
+  "bound": "3ee4f8b588e368f1",
+  "text": "0.00001",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0.00001"
+ },
+ {
+  "rule": "min",
+  "bound": "3fb999999999999a",
+  "text": "0.1",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0.1"
+ },
+ {
+  "rule": "min",
+  "bound": "3fd3333333333335",
+  "text": "0.3000000000000001",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0.3000000000000001"
+ },
+ {
+  "rule": "min",
+  "bound": "3ff0000000000000",
+  "text": "1",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1"
+ },
+ {
+  "rule": "min",
+  "bound": "bff0000000000000",
+  "text": "-1",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least -1"
+ },
+ {
+  "rule": "min",
+  "bound": "0000000000000000",
+  "text": "0",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0"
+ },
+ {
+  "rule": "min",
+  "bound": "8000000000000000",
+  "text": "0",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 0"
+ },
+ {
+  "rule": "min",
+  "bound": "430c6bf526340000",
+  "text": "1000000000000000",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1000000000000000"
+ },
+ {
+  "rule": "min",
+  "bound": "430c6bf52633fff8",
+  "text": "999999999999999",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 999999999999999"
+ },
+ {
+  "rule": "min",
+  "bound": "430c6bf526340008",
+  "text": "1000000000000001",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1000000000000001"
+ },
+ {
+  "rule": "min",
+  "bound": "4340000000000000",
+  "text": "9007199254740992",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 9007199254740992"
+ },
+ {
+  "rule": "min",
+  "bound": "4340000000000001",
+  "text": "9007199254740994",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 9007199254740994"
+ },
+ {
+  "rule": "min",
+  "bound": "4341c37937e08000",
+  "text": "10000000000000000",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 10000000000000000"
+ },
+ {
+  "rule": "min",
+  "bound": "c341c37937e08000",
+  "text": "-10000000000000000",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least -10000000000000000"
+ },
+ {
+  "rule": "min",
+  "bound": "437b69b4ba630f35",
+  "text": "123456789012345680",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 123456789012345680"
+ },
+ {
+  "rule": "min",
+  "bound": "4415af1d78b58c40",
+  "text": "100000000000000000000",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 100000000000000000000"
+ },
+ {
+  "rule": "min",
+  "bound": "444b1ae4d6e2ef50",
+  "text": "1e+21",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1e+21"
+ },
+ {
+  "rule": "min",
+  "bound": "4480f0cf064dd592",
+  "text": "1e+22",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1e+22"
+ },
+ {
+  "rule": "min",
+  "bound": "c44b1ae4d6e2ef50",
+  "text": "-1e+21",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least -1e+21"
+ },
+ {
+  "rule": "min",
+  "bound": "7fefffffffffffff",
+  "text": "1.7976931348623157e+308",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 1.7976931348623157e+308"
+ },
+ {
+  "rule": "min",
+  "bound": "0000000000000001",
+  "text": "5e-324",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 5e-324"
+ },
+ {
+  "rule": "min",
+  "bound": "8000000000000001",
+  "text": "-5e-324",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least -5e-324"
+ },
+ {
+  "rule": "min",
+  "bound": "0011fa182c40c60d",
+  "text": "2.5e-308",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least 2.5e-308"
+ },
+ {
+  "rule": "min",
+  "bound": "7ff8000000000000",
+  "text": "NaN",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least NaN"
+ },
+ {
+  "rule": "min",
+  "bound": "7ff0000000000000",
+  "text": "Infinity",
+  "value": -1.7976931348623157e+308,
+  "message": "Must be at least Infinity"
+ },
+ {
+  "rule": "min",
+  "bound": "fff0000000000000",
+  "text": "-Infinity",
+  "value": -1.7976931348623157e+308,
+  "message": null
+ },
+ {
+  "rule": "max",
+  "bound": "3e7ad7f29abcaf48",
+  "text": "1e-7",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1e-7"
+ },
+ {
+  "rule": "max",
+  "bound": "3eb0c6f7a0b5ed8d",
+  "text": "0.000001",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0.000001"
+ },
+ {
+  "rule": "max",
+  "bound": "3e8421f5f40d8376",
+  "text": "1.5e-7",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1.5e-7"
+ },
+ {
+  "rule": "max",
+  "bound": "3eb4b3fd5942cd96",
+  "text": "0.000001234",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0.000001234"
+ },
+ {
+  "rule": "max",
+  "bound": "3ee4f8b588e368f1",
+  "text": "0.00001",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0.00001"
+ },
+ {
+  "rule": "max",
+  "bound": "3fb999999999999a",
+  "text": "0.1",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0.1"
+ },
+ {
+  "rule": "max",
+  "bound": "3fd3333333333335",
+  "text": "0.3000000000000001",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0.3000000000000001"
+ },
+ {
+  "rule": "max",
+  "bound": "3ff0000000000000",
+  "text": "1",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1"
+ },
+ {
+  "rule": "max",
+  "bound": "bff0000000000000",
+  "text": "-1",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than -1"
+ },
+ {
+  "rule": "max",
+  "bound": "0000000000000000",
+  "text": "0",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0"
+ },
+ {
+  "rule": "max",
+  "bound": "8000000000000000",
+  "text": "0",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 0"
+ },
+ {
+  "rule": "max",
+  "bound": "430c6bf526340000",
+  "text": "1000000000000000",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1000000000000000"
+ },
+ {
+  "rule": "max",
+  "bound": "430c6bf52633fff8",
+  "text": "999999999999999",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 999999999999999"
+ },
+ {
+  "rule": "max",
+  "bound": "430c6bf526340008",
+  "text": "1000000000000001",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1000000000000001"
+ },
+ {
+  "rule": "max",
+  "bound": "4340000000000000",
+  "text": "9007199254740992",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 9007199254740992"
+ },
+ {
+  "rule": "max",
+  "bound": "4340000000000001",
+  "text": "9007199254740994",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 9007199254740994"
+ },
+ {
+  "rule": "max",
+  "bound": "4341c37937e08000",
+  "text": "10000000000000000",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 10000000000000000"
+ },
+ {
+  "rule": "max",
+  "bound": "c341c37937e08000",
+  "text": "-10000000000000000",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than -10000000000000000"
+ },
+ {
+  "rule": "max",
+  "bound": "437b69b4ba630f35",
+  "text": "123456789012345680",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 123456789012345680"
+ },
+ {
+  "rule": "max",
+  "bound": "4415af1d78b58c40",
+  "text": "100000000000000000000",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 100000000000000000000"
+ },
+ {
+  "rule": "max",
+  "bound": "444b1ae4d6e2ef50",
+  "text": "1e+21",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1e+21"
+ },
+ {
+  "rule": "max",
+  "bound": "4480f0cf064dd592",
+  "text": "1e+22",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 1e+22"
+ },
+ {
+  "rule": "max",
+  "bound": "c44b1ae4d6e2ef50",
+  "text": "-1e+21",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than -1e+21"
+ },
+ {
+  "rule": "max",
+  "bound": "7fefffffffffffff",
+  "text": "1.7976931348623157e+308",
+  "value": 1.7976931348623157e+308,
+  "message": null
+ },
+ {
+  "rule": "max",
+  "bound": "0000000000000001",
+  "text": "5e-324",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 5e-324"
+ },
+ {
+  "rule": "max",
+  "bound": "8000000000000001",
+  "text": "-5e-324",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than -5e-324"
+ },
+ {
+  "rule": "max",
+  "bound": "0011fa182c40c60d",
+  "text": "2.5e-308",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than 2.5e-308"
+ },
+ {
+  "rule": "max",
+  "bound": "7ff8000000000000",
+  "text": "NaN",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than NaN"
+ },
+ {
+  "rule": "max",
+  "bound": "7ff0000000000000",
+  "text": "Infinity",
+  "value": 1.7976931348623157e+308,
+  "message": null
+ },
+ {
+  "rule": "max",
+  "bound": "fff0000000000000",
+  "text": "-Infinity",
+  "value": 1.7976931348623157e+308,
+  "message": "Must be no more than -Infinity"
+ },
+ {
+  "rule": "minLength",
+  "bound": "3e7ad7f29abcaf48",
+  "text": "1e-7",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3eb0c6f7a0b5ed8d",
+  "text": "0.000001",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3e8421f5f40d8376",
+  "text": "1.5e-7",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3eb4b3fd5942cd96",
+  "text": "0.000001234",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3ee4f8b588e368f1",
+  "text": "0.00001",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3fb999999999999a",
+  "text": "0.1",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3fd3333333333335",
+  "text": "0.3000000000000001",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "3ff0000000000000",
+  "text": "1",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "bff0000000000000",
+  "text": "-1",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "0000000000000000",
+  "text": "0",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "8000000000000000",
+  "text": "0",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "430c6bf526340000",
+  "text": "1000000000000000",
+  "value": "x",
+  "message": "Must be at least 1000000000000000 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "430c6bf52633fff8",
+  "text": "999999999999999",
+  "value": "x",
+  "message": "Must be at least 999999999999999 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "430c6bf526340008",
+  "text": "1000000000000001",
+  "value": "x",
+  "message": "Must be at least 1000000000000001 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "4340000000000000",
+  "text": "9007199254740992",
+  "value": "x",
+  "message": "Must be at least 9007199254740992 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "4340000000000001",
+  "text": "9007199254740994",
+  "value": "x",
+  "message": "Must be at least 9007199254740994 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "4341c37937e08000",
+  "text": "10000000000000000",
+  "value": "x",
+  "message": "Must be at least 10000000000000000 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "c341c37937e08000",
+  "text": "-10000000000000000",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "437b69b4ba630f35",
+  "text": "123456789012345680",
+  "value": "x",
+  "message": "Must be at least 123456789012345680 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "4415af1d78b58c40",
+  "text": "100000000000000000000",
+  "value": "x",
+  "message": "Must be at least 100000000000000000000 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "444b1ae4d6e2ef50",
+  "text": "1e+21",
+  "value": "x",
+  "message": "Must be at least 1e+21 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "4480f0cf064dd592",
+  "text": "1e+22",
+  "value": "x",
+  "message": "Must be at least 1e+22 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "c44b1ae4d6e2ef50",
+  "text": "-1e+21",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "7fefffffffffffff",
+  "text": "1.7976931348623157e+308",
+  "value": "x",
+  "message": "Must be at least 1.7976931348623157e+308 characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "0000000000000001",
+  "text": "5e-324",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "8000000000000001",
+  "text": "-5e-324",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "0011fa182c40c60d",
+  "text": "2.5e-308",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "minLength",
+  "bound": "7ff8000000000000",
+  "text": "NaN",
+  "value": "x",
+  "message": "Must be at least NaN characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "7ff0000000000000",
+  "text": "Infinity",
+  "value": "x",
+  "message": "Must be at least Infinity characters"
+ },
+ {
+  "rule": "minLength",
+  "bound": "fff0000000000000",
+  "text": "-Infinity",
+  "value": "x",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3e7ad7f29abcaf48",
+  "text": "1e-7",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 1e-7 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3eb0c6f7a0b5ed8d",
+  "text": "0.000001",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0.000001 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3e8421f5f40d8376",
+  "text": "1.5e-7",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 1.5e-7 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3eb4b3fd5942cd96",
+  "text": "0.000001234",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0.000001234 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3ee4f8b588e368f1",
+  "text": "0.00001",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0.00001 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3fb999999999999a",
+  "text": "0.1",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0.1 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3fd3333333333335",
+  "text": "0.3000000000000001",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0.3000000000000001 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "3ff0000000000000",
+  "text": "1",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 1 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "bff0000000000000",
+  "text": "-1",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than -1 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "0000000000000000",
+  "text": "0",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "8000000000000000",
+  "text": "0",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 0 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "430c6bf526340000",
+  "text": "1000000000000000",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "430c6bf52633fff8",
+  "text": "999999999999999",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "430c6bf526340008",
+  "text": "1000000000000001",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "4340000000000000",
+  "text": "9007199254740992",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "4340000000000001",
+  "text": "9007199254740994",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "4341c37937e08000",
+  "text": "10000000000000000",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "c341c37937e08000",
+  "text": "-10000000000000000",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than -10000000000000000 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "437b69b4ba630f35",
+  "text": "123456789012345680",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "4415af1d78b58c40",
+  "text": "100000000000000000000",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "444b1ae4d6e2ef50",
+  "text": "1e+21",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "4480f0cf064dd592",
+  "text": "1e+22",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "c44b1ae4d6e2ef50",
+  "text": "-1e+21",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than -1e+21 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "7fefffffffffffff",
+  "text": "1.7976931348623157e+308",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "0000000000000001",
+  "text": "5e-324",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 5e-324 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "8000000000000001",
+  "text": "-5e-324",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than -5e-324 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "0011fa182c40c60d",
+  "text": "2.5e-308",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than 2.5e-308 characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "7ff8000000000000",
+  "text": "NaN",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than NaN characters"
+ },
+ {
+  "rule": "maxLength",
+  "bound": "7ff0000000000000",
+  "text": "Infinity",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": null
+ },
+ {
+  "rule": "maxLength",
+  "bound": "fff0000000000000",
+  "text": "-Infinity",
+  "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message": "Must be no more than -Infinity characters"
+ }
+]
