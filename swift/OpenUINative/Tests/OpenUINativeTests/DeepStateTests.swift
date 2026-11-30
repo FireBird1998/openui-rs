@@ -1,17 +1,13 @@
-// #281's deep-value question, answered: a state value deeper than
+// #281's deep-value question, answered by #346: a state value deeper than
 // `JSONValue.parse` reads (512 levels) but within the core's JSON depth
-// (800). These tests pin what happens today; whether to raise the decoder's
-// depth or record the behaviour is the maintainer's call, so when that is
-// decided these expectations change with it.
+// (800).
 //
-// - `set`: the core admits the value, then the redraw cannot read the
-//   store's snapshot back, so `set` throws (.decode) although the store has
-//   changed. Every later `set` and `show` fails the same way while the value
-//   is held, and the sets that throw still change the store; setting the
-//   deep value to a shallow one ends it.
-// - A persisted value: the replacement is refused whole (.limitExceeded,
-//   the native view's depth check before commit), nothing changes, and the
-//   next `show` works.
+// - `set`: refused before the core takes it (.invalidJSON, #346), so the
+//   store, the drawing and the version are unchanged, and later sets and
+//   shows work. (#281 pinned the earlier behaviour, where the refused set
+//   still changed the store and every later set and show failed.)
+// - A persisted value: the replacement is refused whole (.invalidJSON at
+//   the boundary, #346), nothing changes, and the next `show` works.
 import OpenUINative
 import Testing
 
@@ -31,35 +27,30 @@ root = TextContent("n: " + $n)
 private let deepDepth = 600
 
 @Suite @MainActor struct ADeepStateValue {
-    @Test func aDeepSetMakesEveryLaterShowFailUntilTheValueIsReplaced() async throws {
+    @Test func aDeepSetIsRefusedAndChangesNothing() async throws {
         let core = Core()
         let library = try await core.library(schema: liveSchema)
         let live = try LiveProgram(library: library)
         try live.show(try await core.parseOneShot(deepProgram, library: library))
         let version = live.version
 
-        let first = #expect(throws: OpenUIError.self) { try live.set("$v", to: nestedArrays(deepDepth)) }
-        #expect(first?.kind == .decode)
-        #expect(first?.description.contains("nested too deeply") == true)
-        // The drawing and its state are the last ones decoded.
+        let refused = #expect(throws: OpenUIError.self) { try live.set("$v", to: nestedArrays(deepDepth)) }
+        #expect(refused?.kind == .invalidJSON)
+        // Nothing changed: not the store, not the drawing, not the version.
         #expect(live.version == version)
         #expect(live.value(of: "$v") == .number(0))
         #expect(texts(drawing: live) == ["/": "n: 1"])
 
-        // A later set throws too, and a later show is refused.
-        let later = #expect(throws: OpenUIError.self) { try live.set("$n", to: .number(2)) }
-        #expect(later?.kind == .decode)
-        #expect(texts(drawing: live) == ["/": "n: 1"])
-        let next = try await core.parseOneShot(deepProgram + "\nother = TextContent(\"y\")", library: library)
-        let shown = #expect(throws: OpenUIError.self) { try live.show(next) }
-        #expect(shown?.kind == .limitExceeded)
-        #expect(texts(drawing: live) == ["/": "n: 1"])
-
-        // Replacing the deep value ends it, and shows that the set of $n
-        // that threw had changed the store.
-        try live.set("$v", to: .number(0))
+        // A later set works and redraws.
+        try live.set("$n", to: .number(2))
         #expect(live.value(of: "$n") == .number(2))
+        #expect(live.value(of: "$v") == .number(0))
         #expect(texts(drawing: live) == ["/": "n: 2"])
+
+        // A later show works.
+        let next = try await core.parseOneShot(deepProgram + "\nother = TextContent(\"y\")", library: library)
+        try live.show(next)
+        #expect(live.value(of: "$v") == .number(0))
     }
 
     @Test func aDeepPersistedValueIsRefusedWholeAndTheNextShowWorks() async throws {
@@ -70,7 +61,7 @@ private let deepDepth = 600
         let refused = #expect(throws: OpenUIError.self) {
             try live.show(step, persisted: .object([("$v", nestedArrays(deepDepth))]))
         }
-        #expect(refused?.kind == .limitExceeded)
+        #expect(refused?.kind == .invalidJSON)
         #expect(texts(drawing: live).isEmpty)
         #expect(live.value(of: "$n") == nil)
 
