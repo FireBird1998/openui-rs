@@ -230,6 +230,12 @@ Compose's own limits, can still meet Compose's limit (#454).
   less than its minimum breaks inside its box, never past it. A wrapper that
   draws the content twice side by side gives the second copy what is left,
   possibly nothing; an empty wrapper (`Box {}`) draws nothing.
+- **A Tabs behind a wrapper takes its last tab's minimum.** Its minimum
+  width is its shown panel's (upstream mounts only the shown tab's content),
+  but behind an app's wrapper the minimum is worked out from the element
+  alone, which doesn't record the tab a person picked: it is the panel the
+  Tabs shows when drawn whole, its last tab's, even after a person picks
+  another tab. Unwrapped, the Tabs' own node reports the shown panel's.
 - **The library's own content taller than the bound** (262,142 px on a
   phone) in a column that doesn't scroll is not drawn as CSS draws it: the
   column item stops at the bound, so what follows it is drawn over its
