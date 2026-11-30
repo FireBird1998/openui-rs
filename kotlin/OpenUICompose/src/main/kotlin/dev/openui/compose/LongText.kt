@@ -446,12 +446,15 @@ private fun LongText(text: String, style: TextStyle, modifier: Modifier, color: 
                 val bottom = view.bottom + margin + scrolled
                 val ink = drawColor.toArgb()
                 // The lines are as wide as the layout, which is the width the
-                // node was given; only its height clips them.
+                // node was given; but a layout made for an earlier, wider
+                // width is still the one drawn while the worker makes the
+                // new one (the box shrank), so the drawing is clipped to the
+                // box itself: its old lines never reach past it.
                 val dx = if (layout.typesetting.rtl) size.width - layout.width else 0f
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     native.save()
-                    native.clipRect(minOf(0f, dx), 0f, maxOf(size.width, dx + layout.width), size.height)
+                    native.clipRect(0f, 0f, size.width, size.height)
                     var index = firstPieceAt(layout.pieces, top)
                     while (index < layout.pieces.size && layout.pieces[index].top < bottom) {
                         val piece = layout.pieces[index]
