@@ -126,8 +126,11 @@ actor MCPService {
         do {
             // A refused add must leave no grant in the Keychain. Keep the
             // registered client in memory so another add can sign in again.
-            let registration = retainingRegistration ? try store.load(endpoint)?.registration : nil
+            // A refreshed login the Keychain refused goes with the record.
+            let unsaved = store.attempts.unsavedLogin(for: endpoint)
+            let registration = retainingRegistration ? try unsaved?.registration ?? store.load(endpoint)?.registration : nil
             try store.delete(endpoint)
+            store.attempts.keepUnsaved(nil, for: endpoint)
             store.attempts.remember(registration, for: endpoint)
         } catch { throw MCPFailure.credentials }
     }

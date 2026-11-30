@@ -4399,6 +4399,45 @@ failed refresh followed by retry, tool-name collisions, persistent
 switches and the response byte limit. The tests use in-memory credentials
 and preferences and only reach the loopback interface.
 
+The three sign-in faults of #289 each have a fixture test, and a test
+that needs no port:
+
+- A refresh whose Keychain write fails:
+  `aRotatedTokenWhoseSaveFailedIsKeptAndSavedOnTheNextTry` fails the write
+  after the provider has rotated the refresh token. It checks that a second
+  failed write asks nothing of the provider, and that the next try refreshes
+  with the rotated token. A store holding only what was then saved refreshes
+  again without a browser. `removingAServerDropsARotatedTokenWhoseSaveFailed`
+  checks that Remove drops the held login. With no server,
+  `aHeldRefreshIsSavedBeforeTheNextAttemptUsesIt` and
+  `removingAServerDropsAHeldRefresh` check the same rules at
+  `MCPAuthorization` and `MCPService.remove`.
+- Junk connections to the callback:
+  `twentyJunkConnectionsDoNotHoldUpTheRealCallback` opens 20 idle
+  connections, or sends 20 refused requests, before the real redirect.
+  `LoopbackHTTPListenerTests` does the same over socket pairs.
+  `aConnectionBeingAnsweredIsNotEvicted` checks that newcomers evict the
+  13 oldest waiting connections, spare the one whose request is with the
+  handler, and are themselves answered. `noDeadlineOutlivesItsConnection`
+  opens 100 short connections and checks, with a `DeadlineRecorder` handed
+  to the listener's deadline seam, that each armed one deadline and that
+  none is still pending: the recorder counts the timeout work itself, apart
+  from the listener's records, and fires nothing on its own.
+  `anIdleConnectionIsClosedAtItsDeadline` checks that the real timer still
+  closes a silent connection after 5 seconds and leaves nothing pending.
+- Names that resolve to local addresses:
+  `discoveryRefusesANameThatResolvesToALocalAddress` advertises
+  `https://localhost:<port>` as the resource metadata, authorization,
+  registration and token URL in turn. `localhost` resolves without a
+  network. A `TCPProbe` on that port must see no connection.
+  `discoveryRefusesALiteralLocalAddress` covers loopback, `0.0.0.0`, mapped
+  and unique-local literals. `MCPHostAddressTests` holds the address ranges
+  at their edges, reads inet_aton spellings such as `2130706433`, and checks
+  a real lookup of `localhost` and a cancelled one.
+
+The fixture tests bind loopback ports. Tests that need no port can run where
+binding is refused.
+
 `scripts/check-viewer.sh` also checks Chat's executable linker map, dynamic
 libraries, package pins, and sandbox entitlements. The chat app README
 has the account-specific Notion sign-in checklist.
