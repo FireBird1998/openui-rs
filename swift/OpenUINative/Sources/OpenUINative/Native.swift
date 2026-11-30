@@ -964,31 +964,93 @@ struct SeriesChart: View {
             }
         }
         self.points = points
-        variant = props.keyword("variant", kind == .line ? "linear" : "stacked")
+        variant = props.keyword("variant", kind == .line ? "natural" : "grouped")
         xLabel = props.keyword("xLabel", "")
         yLabel = props.keyword("yLabel", "")
     }
 
+    private var interpolation: InterpolationMethod {
+        switch variant {
+        case "linear": .linear
+        case "step": .stepCenter
+        default: .monotone
+        }
+    }
+
+    private struct StackEnd: Hashable {
+        let label: String
+        let isNegative: Bool
+    }
+
+    private var stackedBarTips: Set<Int> {
+        // Swift Charts stacks each sign away from zero in series order.
+        var last: [StackEnd: Int] = [:]
+        for point in points where point.value != 0 {
+            last[StackEnd(label: point.label, isNegative: point.value < 0)] = point.id
+        }
+        return Set(last.values)
+    }
+
     var body: some View {
+        let spansNegative = points.contains { $0.value < 0 }
+        let grouped = variant == "grouped"
+        let stackTips = kind == .bar && !grouped ? stackedBarTips : []
         Chart(points) { point in
             switch kind {
             case .line:
                 LineMark(x: .value("x", point.label), y: .value("y", point.value))
                     .foregroundStyle(by: .value("Series", point.series))
-                    .interpolationMethod(variant == "natural" ? .catmullRom : variant == "step" ? .stepCenter : .linear)
+                    .interpolationMethod(interpolation)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
             case .bar:
-                if variant == "grouped" {
-                    BarMark(x: .value("x", point.label), y: .value("y", point.value))
-                        .foregroundStyle(by: .value("Series", point.series))
+                let mark = BarMark(x: .value("x", point.label), y: .value("y", point.value))
+                    .foregroundStyle(by: .value("Series", point.series))
+                    .cornerRadius(0)
+                let tip = BarTip(isNegative: point.value < 0)
+                if grouped {
+                    mark
                         .position(by: .value("Series", point.series))
+                        .clipShape(tip)
+                } else if stackTips.contains(point.id) {
+                    mark.clipShape(tip)
                 } else {
-                    BarMark(x: .value("x", point.label), y: .value("y", point.value))
-                        .foregroundStyle(by: .value("Series", point.series))
+                    mark
                 }
+            }
+        }
+        .chartXAxis {
+            AxisMarks {
+                AxisTick()
+                AxisValueLabel()
+            }
+        }
+        .chartYAxis {
+            AxisMarks { tick in
+                let solid = spansNegative && tick.as(Double.self) == 0
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: solid ? [] : [3, 3]))
+                    .foregroundStyle(Color.primary.opacity(0.06))
+                AxisTick()
+                AxisValueLabel()
             }
         }
         .modifier(AxisTitles(x: xLabel, y: yLabel))
         .frame(minHeight: 180)
+    }
+}
+
+private struct BarTip: Shape {
+    let isNegative: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // Upstream squares short or narrow bars and clamps the tip radius to
+        // the size of the mark after the plot is laid out.
+        guard rect.width >= 2, rect.height >= 7 else { return Path(rect) }
+        let radius = min(4, rect.width / 2, rect.height / 2)
+        let top = isNegative ? 0 : radius
+        let bottom = isNegative ? radius : 0
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                      bottomTrailingRadius: bottom, topTrailingRadius: top,
+                                      style: .circular).path(in: rect)
     }
 }
 

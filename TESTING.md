@@ -4291,6 +4291,16 @@ must match the filled primary bitmap. AppKit captures the test's own
 offscreen hosting view with padding around the button, without a display.
 Kotlin #263 can reuse these programs when it adds Button drawing.
 
+## React-ui LineChart and BarChart defaults (#335)
+
+`SeriesChartDrawingTests` draws variant-less programs through `ElementView`
+against the imported react-ui schema. It uses the full Swift Charts plot frame
+to measure the monotone-X curve and 2-point stroke, grouped bars sharing zero,
+the 4-point radius at positive and negative tips, and a short bar's square
+tip. It also records horizontal grid paint and both legend swatches, and
+checks that an explicit stacked bar still stacks. All measurements run
+offscreen.
+
 ## Mac chat thread storage (#152)
 
 `ConversationsTests` drives the production HTTP client through recorded

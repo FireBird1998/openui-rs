@@ -10,6 +10,10 @@
   when `values` is absent or empty, and still accepts the bench library's
   `slices` prop (#333).
 
+- Swift `LineChart` defaults to the upstream natural curve with a 2-point
+  stroke. `BarChart` defaults to grouped bars with 4-point rounded tips.
+  Both show a horizontal grid and a series legend (#335).
+
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click
