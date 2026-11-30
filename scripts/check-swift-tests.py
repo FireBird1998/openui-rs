@@ -72,6 +72,7 @@ MENU_TESTS = (
     "everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()",
 )
 NATIVE_FRAME_TESTS = (
+    "layoutContainersDrawAtTheDeepestNesting(_:_:)",
     "markdownTableSelectedTextCanBeCopied()",
     "codeCopyWritesToTheSystemPasteboard()",
     "codeHorizontalSwipeScrollsOnlyTheBody()",

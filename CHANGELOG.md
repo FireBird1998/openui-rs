@@ -73,6 +73,16 @@
 - Swift Intelligent UI Image removes an address's `.` and `..` path
   segments, as a browser does, including the `%2e` spellings (#288). Link
   uses the same address rules.
+
+- OpenUINative draws react-ui's callouts as upstream does (#282). A
+  `TextCallout` with no title or description draws an empty callout instead
+  of the fallback box. A `Callout` drawn `"error"` takes the warning look,
+  and an absent or unknown variant takes the info look; before, `"error"`
+  was red and an unknown variant grey. `TextCallout`'s own variants are
+  unchanged. A default `Card` now shadows only its box. Its shadow used to
+  cover everything inside the card, so nested cards doubled the drawing work
+  at every level: 128 nested cards, which the core admits, never finished
+  drawing. Text inside a card no longer casts its faint shadow.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse
