@@ -44,8 +44,16 @@ public enum GalleryReplay {
 /// program, the light or dark switch and a stream replay.
 @MainActor @Observable
 public final class GalleryModel {
-    public private(set) var examples: [GalleryExample] = []
-    public var selection: GalleryExample.ID?
+    public private(set) var selectedLibrary: GalleryLibrary = .intelligentUI
+    public var examples: [GalleryExample] { pages[selectedLibrary]?.examples ?? [] }
+    public var selection: GalleryExample.ID? {
+        get { selectedID }
+        set {
+            guard selectedID != newValue else { return }
+            selectedID = newValue
+            showSelected()
+        }
+    }
     public var appearance: GalleryAppearance = .system
     /// The live program drawn for the selected example.
     public private(set) var live: LiveProgram?
@@ -59,12 +67,14 @@ public final class GalleryModel {
     /// Whether the window shows the example's program text.
     public var showsProgram = false
     /// Network examples the person agreed to show in this run.
-    public private(set) var allowedNetwork: Set<GalleryExample.ID> = []
+    public var allowedNetwork: Set<GalleryExample.ID> { networkConsent[selectedLibrary] ?? [] }
 
-    private var library: Library?
+    private var pages: [GalleryLibrary: (library: Library, examples: [GalleryExample])] = [:]
+    private var selectedID: GalleryExample.ID?
+    private var networkConsent: [GalleryLibrary: Set<GalleryExample.ID>] = [:]
     private var loopback: GalleryLoopback?
     private var showing: Task<Void, Never>?
-    private var starting = false
+    private var startRequest: UUID?
 
     public init() {}
 
@@ -81,37 +91,64 @@ public final class GalleryModel {
         return !allowedNetwork.contains(example.id)
     }
 
-    /// Loads the examples and the library once, starts the loopback server
+    /// Loads the examples and libraries once, starts the loopback server
     /// if it isn't running, then shows the selected example, the first one
     /// to begin with. The window calls it when it appears.
     public func start() async {
-        guard !starting else { return }
-        starting = true
-        defer { starting = false }
+        guard startRequest == nil, loopback == nil else { return }
+        let request = UUID()
+        startRequest = request
+        defer { if startRequest == request { startRequest = nil } }
         do {
-            if examples.isEmpty {
-                var order: [String: Int] = [:]
-                for (index, component) in IntelligentUI.components.enumerated() where order[component.name] == nil {
-                    order[component.name] = index
+            if pages.isEmpty {
+                let core = Core()
+                var loaded: [GalleryLibrary: (library: Library, examples: [GalleryExample])] = [:]
+                for page in GalleryLibrary.allCases {
+                    let examples = try GalleryExample.bundled(for: page)
+                    let library = try await page.makeLibrary(using: core)
+                    guard startRequest == request, !Task.isCancelled else { return }
+                    loaded[page] = (library, page == .intelligentUI ? Self.intelligentUIOrder(examples) : examples)
                 }
-                examples = try GalleryExample.bundled().sorted {
-                    (order[$0.component] ?? Int.max, $0.component, $0.number)
-                        < (order[$1.component] ?? Int.max, $1.component, $1.number)
-                }
+                pages = loaded
             }
-            if loopback == nil { loopback = try await GalleryLoopback.start() }
-            if library == nil { library = try await Core().intelligentUILibrary() }
+            let server = try await GalleryLoopback.start()
+            guard startRequest == request, !Task.isCancelled else {
+                server.stop()
+                return
+            }
+            loopback = server
         } catch {
+            guard startRequest == request, !Task.isCancelled else { return }
             failure = "The gallery couldn't start: \(error)"
             return
         }
-        if selection == nil { selection = examples.first?.id }
+        if selectedID == nil { selectedID = examples.first?.id }
+        showSelected()
+    }
+
+    private static func intelligentUIOrder(_ examples: [GalleryExample]) -> [GalleryExample] {
+        var order: [String: Int] = [:]
+        for (index, component) in IntelligentUI.components.enumerated() where order[component.name] == nil {
+            order[component.name] = index
+        }
+        return examples.sorted {
+            (order[$0.component] ?? Int.max, $0.component, $0.number)
+                < (order[$1.component] ?? Int.max, $1.component, $1.number)
+        }
+    }
+
+    /// Switches the list and shows the first example from the selected library.
+    public func selectLibrary(_ page: GalleryLibrary) {
+        guard selectedLibrary != page else { return }
+        selectedLibrary = page
+        selectedID = examples.first?.id
         showSelected()
     }
 
     /// Stops the example being shown and the loopback server. The window
     /// calls it when it goes away; `start()` brings both back.
     public func stop() {
+        startRequest = nil
         showing?.cancel()
         showing = nil
         isReplaying = false
@@ -123,7 +160,7 @@ public final class GalleryModel {
     /// Lets the selected network example show, for this run.
     public func allowNetwork() {
         guard let example = selected else { return }
-        allowedNetwork.insert(example.id)
+        networkConsent[selectedLibrary, default: []].insert(example.id)
         showSelected()
     }
 
@@ -142,23 +179,20 @@ public final class GalleryModel {
         isReplaying = false
         replayProgress = 0
         status = nil
-        guard let example = selected, let library else {
-            live = nil
-            return
-        }
-        guard !needsNetworkConsent else {
-            live = nil
-            return
-        }
-        let text = example.program(loopback: loopback?.base)
+        live = nil
+        guard let example = selected, let library = pages[selectedLibrary]?.library, let loopback,
+              !needsNetworkConsent else { return }
+        let text = example.program(loopback: loopback.base)
         let program: LiveProgram
         do {
-            program = try LiveProgram(library: library) { [weak self] event in
-                self?.status = "Asked of the app: \(event.type), \(event.humanFriendlyMessage)"
-            }
+            program = try LiveProgram(library: library)
         } catch {
             failure = "Couldn't make a live program: \(error)"
             return
+        }
+        program.onHostEvent = { [weak self, weak program] event in
+            guard let program, self?.live === program else { return }
+            self?.status = "Asked of the app: \(event.type), \(event.humanFriendlyMessage)"
         }
         failure = nil
         live = program
@@ -172,6 +206,7 @@ public final class GalleryModel {
                         try await Task.sleep(for: GalleryReplay.interval)
                         shown += chunk
                         try await program.show(response: shown, streaming: true)
+                        guard self?.live === program else { return }
                         self?.replayProgress = Double(index + 1) / Double(chunks.count)
                     }
                 }
@@ -180,6 +215,7 @@ public final class GalleryModel {
             } catch is CancellationError {
                 return
             } catch {
+                guard self?.live === program else { return }
                 self?.failure = "\(example.id): \(error)"
             }
             if self?.live === program { self?.isReplaying = false }

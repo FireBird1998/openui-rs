@@ -1,0 +1,2 @@
+// title: Buttons in a column
+root = Buttons([Button("Publish", @ToAssistant("Published")), Button("Save draft", @ToAssistant("Saved the draft"), "secondary")], "column")

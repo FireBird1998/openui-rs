@@ -1,0 +1,2 @@
+// title: Stacked bars
+root = BarChart(["World", "Tech", "Sport"], [Series("Published", [42, 31, 27]), Series("Drafts", [8, 12, 5])], "stacked", "Desk", "Stories")

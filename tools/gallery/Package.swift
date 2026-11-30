@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
-// The component gallery: a Mac app that shows each component the Intelligent
-// UI library draws, one example program at a time, drawn through the
-// library's public interface as a host app draws it. Build and open it with
+// The component gallery: a Mac app that shows the components drawn by
+// Intelligent UI and the core library, through their public interfaces as a
+// host app draws them. Build and open it with
 // scripts/gallery.sh, which builds the core's binding first.
 import PackageDescription
 
@@ -25,7 +25,7 @@ let package = Package(
                 .product(name: "OpenUINative", package: "OpenUINative"),
                 .product(name: "OpenUIIntelligentUI", package: "OpenUINative"),
             ],
-            resources: [.copy("Examples")]
+            resources: [.copy("Examples"), .copy("Library")]
         ),
         .executableTarget(name: "Gallery", dependencies: ["GalleryKit"]),
         .testTarget(name: "GalleryKitTests", dependencies: [

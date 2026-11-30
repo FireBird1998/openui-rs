@@ -1,0 +1,2 @@
+// title: Success tag
+root = Tag("In review", null, "md", "success")

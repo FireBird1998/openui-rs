@@ -1,0 +1,3 @@
+// title: Summary and notes tabs
+// note: Switch tabs to see the second panel.
+root = Tabs([TabItem("summary", "Summary", [TextContent("The evening edition has 12 stories.")]), TabItem("notes", "Notes", [TextContent("Two stories are still in review.")])])

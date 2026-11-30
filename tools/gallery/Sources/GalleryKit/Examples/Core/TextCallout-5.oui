@@ -1,0 +1,2 @@
+// title: Neutral text callout
+root = TextCallout("neutral", "Edition status", "Review the latest changes before sending the edition.")

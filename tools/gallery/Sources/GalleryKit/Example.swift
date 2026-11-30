@@ -1,6 +1,7 @@
 import Foundation
 
-/// One example: an OpenUI Lang program kept as `Examples/<Component>-<n>.oui`.
+/// One example: an OpenUI Lang program in `Examples` or `Examples/Core`,
+/// named `<Component>-<n>.oui`.
 ///
 /// A file starts with header comments, then the program:
 ///
@@ -75,12 +76,12 @@ public struct GalleryExample: Sendable, Identifiable, Hashable {
         self.program = program
     }
 
-    /// Every example bundled with the gallery, by component then number.
-    public static func bundled() throws -> [GalleryExample] {
+    /// Every example for the given library, by component then number.
+    public static func bundled(for library: GalleryLibrary = .intelligentUI) throws -> [GalleryExample] {
         guard let folder = Bundle.module.url(forResource: "Examples", withExtension: nil) else {
             throw GalleryExampleError.noFolder
         }
-        return try load(from: folder)
+        return try load(from: library == .core ? folder.appending(path: "Core") : folder)
     }
 
     /// Every `.oui` file in `folder`, by component then number.

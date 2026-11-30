@@ -1,0 +1,2 @@
+// title: Info text callout
+root = TextCallout("info", "Edition status", "Review the latest changes before sending the edition.")

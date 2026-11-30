@@ -258,7 +258,25 @@ scripts/chat.sh run        # build the binding and the app, sign it for this Mac
 
 ## The component gallery
 
-A Mac app in `tools/gallery/` that shows each component the Intelligent UI library draws, so a person can see and use it by hand. Its sidebar lists example programs by component, kept as files in `tools/gallery/Sources/GalleryKit/Examples/<Component>-<n>.oui`; the selected one is drawn through the library's public interface as a host app would draw it. The toolbar switches between the system's appearance, light and dark, and replays the example as a stream. Pictures and the page a link opens come from the gallery's own server on 127.0.0.1, so nothing reaches the network unless an example says it does and you agree. Its tests fail when a component the library draws has no example, or when an example draws the fallback box or the placeholder. It needs macOS 27 and Xcode.
+A Mac app in `tools/gallery/` for trying the components by hand. The library
+picker at the top of the sidebar opens one of two pages.
+
+- **Intelligent UI** shows the components drawn by `OpenUIIntelligentUI`.
+  Its programs are in `tools/gallery/Sources/GalleryKit/Examples/`.
+- **Core** shows the components drawn by `OpenUINative` with the pinned
+  react-ui schema. Its programs are in
+  `tools/gallery/Sources/GalleryKit/Examples/Core/`. Under **Stack**, open
+  **Mixed items in a row** or **2:1 text overflow** and resize the window
+  to see how items share space.
+
+Each page groups its `<Component>-<n>.oui` files by component and draws the
+selected program through the library's public interface. The toolbar switches
+between the system's appearance, light and dark, replays the example as a
+stream, and shows its program text. Pictures and the page a link opens come
+from the gallery's own server on 127.0.0.1, so nothing reaches the network
+unless an example says it does and you agree. Tests fail when a drawn
+component has no example or an example falls back to a labeled box or
+placeholder. The gallery needs macOS 27 and Xcode.
 
 ```bash
 scripts/gallery.sh         # build the binding and the app, then open it
@@ -282,7 +300,7 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 | `swift/OpenUINative/` | the Swift package: binding, parse result, live programs and native drawing; `scripts/swift-binding.sh` generates its `Frameworks/` and `Sources/OpenUIFFI/` |
 | `tools/viewer/` | the viewer, a development tool built on that package |
 | `tools/chat/` | the chat app, a sandboxed Mac app on that package that talks to the Thesys Gateway |
-| `tools/gallery/` | the component gallery, a Mac app showing each component the Intelligent UI library draws |
+| `tools/gallery/` | the component gallery, a Mac app showing the components drawn by Intelligent UI and the core library |
 | `conformance/` | the corpus (`manifest.json` and friends list every case), the goldens, quirks, and the hand-written and generated edit and prompt cases |
 | `reference/` | the vendored reference (`lang-core/`, untouched) and the Bun scripts that run it: goldens, fuzz server, benchmarks, corpus import |
 | `crates/openui-wasm/` | the WebAssembly binding (`scripts/wasm.sh` builds it into `target/wasm-pkg/`) |

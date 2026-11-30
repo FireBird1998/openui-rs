@@ -1,0 +1,2 @@
+// title: Warning tag
+root = Tag("In review", null, "md", "warning")

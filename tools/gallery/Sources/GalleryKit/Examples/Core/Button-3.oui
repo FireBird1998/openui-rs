@@ -1,0 +1,2 @@
+// title: Tertiary button
+root = Button("Save draft", @ToAssistant("Saved the draft"), "tertiary")

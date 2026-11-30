@@ -1,0 +1,2 @@
+// title: Text input
+root = Input("headline", "Write a headline")

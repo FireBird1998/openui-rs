@@ -1,0 +1,2 @@
+// title: Neutral callout
+root = Callout("neutral", "Edition status", "Review the latest changes before sending the edition.")
