@@ -19,6 +19,11 @@ import org.junit.Test
  * `fitPrioritizingWidth` and `fitPrioritizingHeight`; and `copy(...)` with
  * bounds. Constant arguments are no exception: `Constraints(8192, 8192, 0,
  * 262142)` throws as surely as a computed pair.
+ *
+ * What it is: a text scan that catches the direct forms of building
+ * `Constraints` outside `Fit.kt`. It is not a proof: Kotlin has other ways
+ * to build one that it doesn't see, and review covers the rest (#454 lists
+ * the forms it misses).
  */
 class ConstraintsSourceTest {
     /** The library's sources: the JVM tests run in the module's folder. */
