@@ -1012,7 +1012,23 @@ struct PieChartView: View {
     let donut: Bool
 
     init(_ props: PropReader) throws {
-        if props.value("labels") != nil || props.value("values") != nil {
+        // Upstream looks for legacy Slice elements in labels when there are
+        // no parallel values.
+        let labelSlices: [Element]
+        if case let .list(labels)? = props.value("labels"),
+           try props.optionalList("values")?.isEmpty ?? true {
+            labelSlices = labels.compactMap { item in
+                guard case let .element(slice) = item, slice.typeName == "Slice" else { return nil }
+                return slice
+            }
+        } else {
+            labelSlices = []
+        }
+        if !labelSlices.isEmpty {
+            slices = try labelSlices.enumerated().map { i, slice in
+                try Self.slicePoint(slice, id: i)
+            }
+        } else if props.value("labels") != nil || props.value("values") != nil {
             let labels = try props.strings("labels")
             let values = try props.list("values")
             // react-ui maps over labels. A missing or nonnumeric value is zero.
@@ -1024,11 +1040,15 @@ struct PieChartView: View {
             }
         } else {
             slices = try props.elements("slices", of: "Slice").enumerated().map { i, entry in
-                let reader = PropReader(element: entry.element)
-                return ChartPoint(id: i, series: try reader.text("category").plain, label: "", value: try reader.number("value"))
+                try Self.slicePoint(entry.element, id: i)
             }
         }
         donut = props.keyword("variant", "pie") == "donut"
+    }
+
+    private static func slicePoint(_ element: Element, id: Int) throws -> ChartPoint {
+        let reader = PropReader(element: element)
+        return ChartPoint(id: id, series: try reader.text("category").plain, label: "", value: try reader.number("value"))
     }
 
     var body: some View {

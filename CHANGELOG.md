@@ -6,6 +6,10 @@
   with no fill or visible border at rest. Unknown variants draw as primary
   (#331).
 
+- OpenUINative's `PieChart` draws legacy `Slice` elements in `labels`
+  when `values` is absent or empty, and still accepts the bench library's
+  `slices` prop (#333).
+
 - The Swift Intelligent UI library draws `Button`, `IconButton` and
   `Pressable` (#174). A click runs the action's steps in order; a Button
   with no action sends its label to the assistant. Inside a `Form`, a click

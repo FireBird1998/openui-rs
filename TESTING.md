@@ -4266,6 +4266,12 @@ also checks the ordered categories and values supplied to Swift Charts.
 `lastPageKeepsItsNestedButtonsAction()` advances a mounted table and clicks
 the final row's button through its original path.
 
+`pieDrawsSliceLabelsLikeBenchSlices` (#333) checks the ordered categories
+and values and compares the full offscreen drawing with the bench `slices`
+form, once with `values` absent and once with it empty. The test library
+admits Slice elements in `labels`, which the pinned react-ui schema
+declares as `string[]`.
+
 The replay reads every react-ui case from `conformance/recorded.json` and
 shows its final parse result in a live program. It checks native dispatch
 throughout the evaluated tree, including offscreen pages and inactive tabs.

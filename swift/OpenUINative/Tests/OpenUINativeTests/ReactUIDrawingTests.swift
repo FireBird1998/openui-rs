@@ -191,6 +191,44 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         #expect(chart.donut)
     }
 
+    @Test(arguments: ["", ", []"])
+    func pieDrawsSliceLabelsLikeBenchSlices(_ values: String) async throws {
+        // The pinned react-ui schema declares labels as string[]. Use a library
+        // that admits the legacy elements so the parser passes them to drawing.
+        let legacySchema = #"""
+        {"$defs": {
+          "PieChart": {"properties": {"labels": {"type": "array"}, "values": {"type": "array"}}},
+          "Slice": {"properties": {"category": {"type": "string"}, "value": {"type": "number"}}}
+        }}
+        """#
+        let core = Core()
+        let legacyLibrary = try await core.library(schema: legacySchema)
+        let benchLibrary = try await importedLibrary("bench")
+        let labelsSource = #"root = PieChart([Slice("Search", 45), null, Slice("Social", 30), Slice("Direct", 25)]"# + values + ")"
+        let benchSource = #"root = PieChart([Slice("Search", 45), Slice("Social", 30), Slice("Direct", 25)])"#
+        let labels = try #require(try await core.parseOneShot(labelsSource, library: legacyLibrary).result.root)
+        let bench = try #require(try await core.parseOneShot(benchSource, library: benchLibrary).result.root)
+
+        for root in [bench, labels] {
+            let chart = try PieChartView(PropReader(element: root))
+            #expect(chart.slices.map(\.series) == ["Search", "Social", "Direct"])
+            #expect(chart.slices.map(\.value) == [45, 30, 25])
+        }
+
+        func picture(_ root: Element) throws -> CGImage {
+            let renderer = ImageRenderer(content: ElementView(element: root))
+            renderer.proposedSize = ProposedViewSize(width: 400, height: nil)
+            return try #require(renderer.cgImage)
+        }
+        let expected = try picture(bench)
+        let actual = try picture(labels)
+        #expect(actual.width == expected.width)
+        #expect(actual.height == expected.height)
+        let expectedPixels = try #require(expected.dataProvider?.data) as Data
+        let actualPixels = try #require(actual.dataProvider?.data) as Data
+        #expect(actualPixels == expectedPixels)
+    }
+
     @Test func everyDocumentedUnsupportedComponentDrawsItsOwnName() throws {
         let doc = try read("swift/OpenUINative/README.md")
         let heading = try #require(doc.range(of: "## Components drawn as placeholders\n"))
