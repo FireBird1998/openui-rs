@@ -579,30 +579,140 @@ private func importedLibrary(_ schema: String) async throws -> Library {
                       (5_000, 5_000_000, 320_000), (64_000, 64_000_000, 4_096_000), (64_001, 64_000_000, 4_096_064),
                       (131_072, 64_000_000, 8_388_608), (10_000_000, 64_000_000, 8_388_608), (Int.max, 64_000_000, 8_388_608)])
     func pieBudgetIsTheCoresDefaultRuleOnItsInput(_ input: Int, _ steps: Int, _ bytes: Int) {
-        let budget = PieChartView.Budget(inputBytes: input)
+        let budget = PieChartView.Budget(inputSize: input)
         #expect(budget.steps == steps)
         #expect(budget.bytes == bytes)
     }
 
-    /// The input is the chart's evaluated props written as JSON, measured
-    /// exactly, and measured no further than where both limits stop growing.
-    @Test func pieInputIsItsPropsAsJSON() async throws {
-        let (_, root) = try await drawn("x = {l: [\"Péach\", true, null, 2.5, [1, {k: 1}]]}\n"
-            + #"d = {s: [Slice("Plum", 3)]}"# + "\nroot = PieChart(x.l, [1, 2], \"donut\")")
-        let shapes: [[Prop]] = [
-            root.props,
-            Self.pie(labels: [Self.slice(.scalar(.string("A")), .scalar(.number(1))), .record([Prop(name: "k", value: .list([]))])],
-                     values: [.scalar(.number(1))]).props,
-            [],
-        ]
-        for props in shapes {
-            let json = JSONValue.object(props.map { ($0.name, $0.value.json) }).compact
-            #expect(PieChartView.Budget.inputBytes(props) == json.utf8.count, "\(json)")
+    nonisolated struct OraclePair: Sendable, CustomTestStringConvertible {
+        let name: String
+        let core: String
+        let coreBytes: Int
+        let exact: Bool
+        var testDescription: String { name }
+    }
+
+    /// Props objects and their length as the core writes them, recorded from
+    /// the core's own writer by
+    /// `cargo run -q -p openui-runtime --example pie_input_oracle`.
+    nonisolated static let oraclePairs: [OraclePair] = {
+        guard let text = try? read("swift/OpenUINative/Tests/Fixtures/pie-input-oracle.json"),
+              case let .array(rows)? = try? JSONValue.parse(text) else { return [] }
+        return rows.map { row in
+            OraclePair(name: row["class"]?.string ?? "?", core: row["core"]?.string ?? "",
+                       coreBytes: Int(row["coreBytes"]?.number ?? -1), exact: row["exact"]?.bool ?? false)
         }
+    }()
+
+    nonisolated static func props(_ core: String) throws -> [Prop] {
+        guard case let .object(entries) = try JSONValue.parse(core) else { throw PropReader.Unusable() }
+        return entries.map { Prop(name: $0.key, value: PropValue(json: $0.value)) }
+    }
+
+    /// The input size never exceeds the core's compact JSON length, and
+    /// equals it where there's nothing to escape and every number is one digit.
+    @Test(arguments: oraclePairs)
+    func pieInputSizeNeverExceedsTheCores(_ pair: OraclePair) throws {
+        let props = try Self.props(pair.core)
+        #expect(pair.core.utf8.count == pair.coreBytes)
+        let size = PieChartView.Budget.inputSize(props)
+        print("oracle: \(pair.name) | core \(pair.coreBytes) | input size \(size)")
+        #expect(size <= pair.coreBytes)
+        if pair.exact { #expect(size == pair.coreBytes) }
+        // Review finding 1: the core writes each backspace as two bytes.
+        if pair.name.hasPrefix("finding 1") { #expect(size < pair.coreBytes) }
+    }
+
+    @Test func theOracleCoversEveryClass() {
+        let names = Set(Self.oraclePairs.map(\.name))
+        #expect(Self.oraclePairs.count == 25)
+        for name in ["plain ASCII", "escape \\\"", "escape \\\\", "solidus /", "escape \\b", "escape \\f", "escape \\n",
+                     "escape \\r", "escape \\t", "control \\u0001", "DEL \\u007f", "non-ASCII, 2 bytes", "non-ASCII, 3 bytes",
+                     "non-ASCII, 4 bytes", "long number", "exponent, large", "negative zero", "integer past 2^53",
+                     "nested empty containers", "shared string", "finding 1: 1,024 backspaces"] {
+            #expect(names.contains(name), "\(name)")
+        }
+    }
+
+    /// A string reached many times is charged each time, as the core writes it.
+    @Test func aSharedStringIsChargedEachTime() throws {
+        let same = String(repeating: "s", count: 4)
+        let shared = [Prop(name: "labels", value: .list(Array(repeating: .scalar(.string(same)), count: 3))),
+                      Prop(name: "values", value: .list(Array(repeating: .scalar(.number(1)), count: 3)))]
+        let pair = try #require(Self.oraclePairs.first { $0.name == "shared string" })
+        #expect(PieChartView.Budget.inputSize(shared) == pair.coreBytes)
+    }
+
+    /// Review finding 2: 2,700 nested elements sharing one 130,000-byte
+    /// statement id. The id isn't measured, so the walk's memory doesn't grow
+    /// with it, and the size is far below the core's.
+    @Test func anElementsStatementIdIsNotMeasured() throws {
+        func chain(_ id: String) -> [Prop] {
+            var element = Element(typeName: "Box", props: [], partial: false, hasDynamicProps: false, statementId: id)
+            for _ in 1..<2_700 {
+                element = Element(typeName: "Box", props: [Prop(name: "child", value: .element(element))],
+                                  partial: false, hasDynamicProps: false, statementId: id)
+            }
+            return [Prop(name: "labels", value: .list([.element(element)]))]
+        }
+        func inUse() -> Int {
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats)
+            return stats.size_in_use
+        }
+        let long = chain(String(repeating: "i", count: 130_000))
+        let short = chain("i")
+        var frames = (long: 0, short: 0)
+        let size = PieChartView.Budget.inputSize(long) { frames.long = max(frames.long, $0) }
+        #expect(size == PieChartView.Budget.inputSize(short) { frames.short = max(frames.short, $0) })
+        #expect(size < PieChartView.Budget.inputCap)
+        #expect(size < 2_700 * 130_000)
+        #expect(frames.long == frames.short)
+        #expect(frames.long <= 2_700 + 2)
+        // Peak memory during the walk, above where it started, sampled every
+        // 64 steps (the walk takes about 5,400); the least of three runs,
+        // since other tests allocate too.
+        var peaks: [Int] = []
+        for _ in 0..<3 {
+            let start = inUse()
+            var peak = 0
+            var step = 0
+            _ = PieChartView.Budget.inputSize(long) { _ in
+                step += 1
+                if step % 64 == 0 { peak = max(peak, inUse() - start) }
+            }
+            peaks.append(max(peak, inUse() - start))
+        }
+        // Holding the id once per open element would be about 350 MB.
+        #expect(peaks.min()! < 4 << 20, "\(peaks)")
+    }
+
+    /// The walk stops at the first unit past its cap: a 10 MB string costs
+    /// one length read, and a string without contiguous UTF-8 is counted no
+    /// further than the cap.
+    @Test func theInputSizeStopsAtItsCap() {
         let cap = PieChartView.Budget.inputCap
         #expect(cap == 131_073)
-        #expect(PieChartView.Budget.inputBytes(Self.pie(labels: [Self.doubled(PropValue.scalar(.string("a")), 40)], values: []).props) == cap)
-        #expect(PieChartView.Budget.inputBytes(Self.pie(labels: [.scalar(Self.doubled(JSONValue.string("a"), 40))], values: []).props) == cap)
+        let native = String(repeating: "x", count: 10_000_000)
+        #expect(native.utf8.withContiguousStorageIfAvailable { $0.count } == 10_000_000)
+        var steps = 0
+        #expect(PieChartView.Budget.inputSize([Prop(name: "labels", value: .scalar(.string(native)))]) { _ in steps += 1 } == cap)
+        #expect(steps == 1)
+        // An immutable NSString of UTF-16, bridged lazily: its UTF-8 isn't
+        // contiguous, so its length is counted no further than the limit.
+        let built = NSMutableString()
+        for _ in 0..<1_000 { built.append(String(repeating: "é", count: 1_000)) }
+        let foreign = NSString(string: built) as String
+        print("bridged string has contiguous UTF-8:", foreign.utf8.withContiguousStorageIfAvailable({ _ in true }) ?? false)
+        if foreign.utf8.withContiguousStorageIfAvailable({ $0.count }) == nil {
+            #expect(PieChartView.Budget.utf8Length(foreign, limit: 100) == 101)
+        } else {
+            #expect(PieChartView.Budget.utf8Length(foreign, limit: 100) == 2_000_000)
+        }
+        #expect(PieChartView.Budget.utf8Length(String(repeating: "é", count: 1_000), limit: 100) == 2_000)
+        #expect(PieChartView.Budget.inputSize([Prop(name: "labels", value: .scalar(.string(foreign)))]) == cap)
+        #expect(PieChartView.Budget.inputSize(Self.pie(labels: [Self.doubled(PropValue.scalar(.string("a")), 40)], values: []).props) == cap)
+        #expect(PieChartView.Budget.inputSize(Self.pie(labels: [.scalar(Self.doubled(JSONValue.string("a"), 40))], values: []).props) == cap)
     }
 
     /// The limits leave room for a large but ordinary label.
@@ -642,8 +752,9 @@ private func importedLibrary(_ schema: String) async throws -> Library {
         let padded = PropValue.scalar(.string(" 7" + String(repeating: " ", count: 998)))
         let max = Int.max
         return [
+            // 1,000 for the list, 2 for each empty label's String.
             PathCase(name: "values path: the labels list", labels: Array(repeating: .scalar(.string("")), count: 1_000), values: one,
-                     over: (999, max), within: (1_000_000, max)),
+                     over: (2_999, max), within: (3_000, max)),
             PathCase(name: "values path: a shared label string", labels: Array(repeating: shared, count: 100), values: one,
                      over: (max, 99_999), within: (max, 100_000)),
             PathCase(name: "values path: a shared label list", labels: [doubled(PropValue.scalar(.string("")), 10)], values: one,

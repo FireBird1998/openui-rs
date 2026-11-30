@@ -1193,11 +1193,11 @@ struct PieChartView: View {
     ///
     /// The limits are the core's default work and result-size rule
     /// (`Limits::work_for` and `Limits::result_size_for`) applied to the
-    /// chart's own input: `inputBytes` is the UTF-8 size of the chart's
-    /// evaluated props as JSON, the props object in the core's shape. The six
-    /// constants carry the core's names and values, and
-    /// scripts/check-runtime-binding-api.py fails if they differ from
-    /// crates/openui-lang/src/limits.rs and lib.rs. A host's own
+    /// chart's input size, `inputSize`: a lower bound on the core's compact
+    /// JSON size of the chart's evaluated props, never more than it. It is
+    /// not the core's byte count. The six constants carry the core's names
+    /// and values, and scripts/check-runtime-binding-api.py fails if they
+    /// differ from crates/openui-lang/src/limits.rs and lib.rs. A host's own
     /// `with_work`/`with_result_size` limits aren't honoured until #463.
     struct Budget {
         static let MIN_WORK = 1_000_000
@@ -1206,20 +1206,20 @@ struct PieChartView: View {
         static let MIN_RESULT_SIZE = 64 * 1024
         static let MAX_AMPLIFICATION = 64
         static let MAX_RESULT_SIZE = 8 * 1024 * 1024
-        /// Past this many input bytes both limits are at their ceilings, so
-        /// the input is measured no further.
+        /// Past this input size both limits are at their ceilings, so the
+        /// input is measured no further.
         static let inputCap = max(MAX_WORK / WORK_PER_BYTE, MAX_RESULT_SIZE / MAX_AMPLIFICATION) + 1
         var steps: Int
         var bytes: Int
 
-        init(inputBytes: Int) {
-            let input = min(max(inputBytes, 0), Self.inputCap)
+        init(inputSize: Int) {
+            let input = min(max(inputSize, 0), Self.inputCap)
             steps = min(max(Self.MIN_WORK, Self.WORK_PER_BYTE * input), Self.MAX_WORK)
             bytes = min(max(Self.MIN_RESULT_SIZE, Self.MAX_AMPLIFICATION * input), Self.MAX_RESULT_SIZE)
         }
 
         init(_ props: [Prop]) {
-            self.init(inputBytes: Self.inputBytes(props))
+            self.init(inputSize: Self.inputSize(props))
         }
 
         /// A budget with exact limits, for tests of what each path charges.
@@ -1228,73 +1228,106 @@ struct PieChartView: View {
             self.bytes = bytes
         }
 
-        private enum Piece {
-            case text(String)
-            case quoted(String)
-            case value(PropValue)
+        /// A string's UTF-8 length, read once: O(1) for a native string,
+        /// whose UTF-8 is contiguous; otherwise counted no further than
+        /// `limit + 1`.
+        static func utf8Length(_ text: String, limit: Int) -> Int {
+            if let count = text.utf8.withContiguousStorageIfAvailable({ $0.count }) { return count }
+            return text.utf8.prefix(max(limit, 0) + 1).count
         }
 
-        /// The UTF-8 size of `{"name":value,...}` for `props`, as the core
-        /// writes it, counted up to `inputCap`. Walks an explicit stack. A
-        /// list or object is refused before its items are pushed when they
-        /// can't fit, since each item writes at least one byte and a comma,
-        /// so the count stops early on a label that holds one list many
-        /// times over.
-        static func inputBytes(_ props: [Prop]) -> Int {
-            var total = 0
-            var work: [Piece] = [.text("}")]
-            func push(_ fields: [Prop]) -> Bool {
-                guard total + 3 * fields.count <= inputCap else { return false }
-                for (i, field) in fields.enumerated().reversed() {
-                    work.append(.value(field.value))
-                    work.append(.text(":"))
-                    work.append(.quoted(field.name))
-                    if i > 0 { work.append(.text(",")) }
+        /// One open container: its items, and the next one to measure.
+        private enum Frame {
+            case members([Prop], Int)
+            case items([PropValue], Int)
+            case jsonItems([JSONValue], Int)
+            case jsonMembers([(key: String, value: JSONValue)], Int)
+        }
+
+        /// The chart's input size: a lower bound on the core's compact JSON
+        /// size of `props`, the props object, counted up to `inputCap`.
+        ///
+        /// - a string or key: its UTF-8 bytes + 2 quotes, with no escape
+        ///   expansion;
+        /// - a number: 1; `true`, `false`, `null`: 4, 5, 4;
+        /// - an array: 2 + a comma between items + the items; an object:
+        ///   2 + each member's key + 1 colon + a comma between members +
+        ///   the values;
+        /// - an element in the props: an object of its `typeName` and its
+        ///   `props` only. Its `type`, `partial`, `hasDynamicProps` and
+        ///   `statementId` aren't measured.
+        ///
+        /// A shared string or list is charged each time it is reached. One
+        /// frame per open container, holding its array (not a copy) and an
+        /// index, so memory grows with depth only; nothing is written out.
+        /// Stops at the first unit past `inputCap`.
+        /// `observe`, for tests, is called after each step with the number
+        /// of open frames.
+        static func inputSize(_ props: [Prop], observe: ((Int) -> Void)? = nil) -> Int {
+            var total = 2
+            var stack: [Frame] = [.members(props, 0)]
+            func json(_ value: JSONValue) {
+                switch value {
+                case .null: total += 4
+                case let .bool(b): total += b ? 4 : 5
+                case .number: total += 1
+                case let .string(text): total += utf8Length(text, limit: inputCap - total) + 2
+                case let .array(items):
+                    total += 2
+                    stack.append(.jsonItems(items, 0))
+                case let .object(entries):
+                    total += 2
+                    stack.append(.jsonMembers(entries, 0))
                 }
-                return true
             }
-            func add(_ json: JSONValue) -> Bool {
-                guard let text = json.compact(byteLimit: inputCap - total) else { return false }
-                total += text.utf8.count
-                return total <= inputCap
+            func key(_ name: String, first: Bool) {
+                total += (first ? 0 : 1) + utf8Length(name, limit: inputCap - total) + 2 + 1
             }
-            total = 1
-            guard push(props) else { return inputCap }
-            while let piece = work.popLast() {
-                switch piece {
-                case let .text(text):
-                    total += text.utf8.count
-                case let .quoted(text):
-                    guard add(.string(text)) else { return inputCap }
-                case let .value(.list(items)):
-                    guard total + 2 * items.count + 1 <= inputCap else { return inputCap }
-                    total += 1
-                    work.append(.text("]"))
-                    for (i, item) in items.enumerated().reversed() {
-                        work.append(.value(item))
-                        if i > 0 { work.append(.text(",")) }
-                    }
-                case let .value(.record(fields)):
-                    total += 1
-                    work.append(.text("}"))
-                    guard push(fields) else { return inputCap }
-                case let .value(.element(element)):
-                    guard add(.string(element.typeName)) else { return inputCap }
-                    total += #"{"type":"element","typeName":,"props":{"#.utf8.count
-                    var tail = "},\"partial\":\(element.partial),\"hasDynamicProps\":\(element.hasDynamicProps)"
-                    if let id = element.statementId {
-                        guard let quoted = JSONValue.string(id).compact(byteLimit: inputCap) else { return inputCap }
-                        tail += ",\"statementId\":" + quoted
-                    }
-                    work.append(.text(tail + "}"))
-                    guard push(element.props) else { return inputCap }
-                case let .value(value):
-                    // A scalar, expression, binding or plan: JSON already.
-                    guard add(value.json) else { return inputCap }
+            // Charges a value; pushes a frame for a container.
+            func value(_ value: PropValue) {
+                switch value {
+                case let .element(element):
+                    // {"typeName":<name>,"props":{…}}
+                    total += 2 + (10 + 1) + utf8Length(element.typeName, limit: inputCap - total) + 2 + 1 + (7 + 1) + 2
+                    stack.append(.members(element.props, 0))
+                case let .list(items):
+                    total += 2
+                    stack.append(.items(items, 0))
+                case let .record(fields):
+                    total += 2
+                    stack.append(.members(fields, 0))
+                case let .binding(marker): json(marker.json)
+                case let .plan(plan):
+                    // {"steps":[…]}
+                    total += 2 + (7 + 1) + 2
+                    stack.append(.jsonItems(plan.steps, 0))
+                case let .expression(scalar), let .scalar(scalar): json(scalar)
                 }
-                if total > inputCap { return inputCap }
             }
-            return total
+            while total <= inputCap, let frame = stack.popLast() {
+                switch frame {
+                case let .members(fields, i) where i < fields.count:
+                    stack.append(.members(fields, i + 1))
+                    key(fields[i].name, first: i == 0)
+                    value(fields[i].value)
+                case let .items(items, i) where i < items.count:
+                    stack.append(.items(items, i + 1))
+                    total += i == 0 ? 0 : 1
+                    value(items[i])
+                case let .jsonItems(items, i) where i < items.count:
+                    stack.append(.jsonItems(items, i + 1))
+                    total += i == 0 ? 0 : 1
+                    json(items[i])
+                case let .jsonMembers(entries, i) where i < entries.count:
+                    stack.append(.jsonMembers(entries, i + 1))
+                    key(entries[i].key, first: i == 0)
+                    json(entries[i].value)
+                default:
+                    break
+                }
+                observe?(stack.count)
+            }
+            return min(total, inputCap)
         }
 
         mutating func spend(_ cost: Int) throws(PropReader.Unusable) {
