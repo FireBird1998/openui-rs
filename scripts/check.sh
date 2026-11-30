@@ -9,8 +9,8 @@ cd "$(dirname "$0")/.."
 cargo fmt --all --check
 python3 scripts/check-runtime-binding-api.py --self-test
 python3 scripts/ci-areas.py --self-test
-python3 scripts/changelog.py --self-test
-python3 scripts/changelog.py --check
+python3 -B scripts/changelog.py --self-test
+python3 -B scripts/changelog.py --check
 python3 scripts/test-fuzz-child.py
 # Every test binary runs under an allocation cap (TESTING.md): one declared
 # without the counting allocator would run uncapped.
