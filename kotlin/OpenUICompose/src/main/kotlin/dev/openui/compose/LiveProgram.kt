@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import dev.openui.compose.ffi.ActionOutput
 import dev.openui.compose.ffi.EvaluationHandle
 import dev.openui.compose.ffi.EvaluationOutput
+import dev.openui.compose.ffi.OpenUiException
 import dev.openui.compose.ffi.ParseOutput
 import dev.openui.compose.ffi.ResponseState
 import dev.openui.compose.ffi.RuntimeSession
@@ -163,6 +164,8 @@ public class LiveProgram internal constructor(
 
     private val calls = Mutex()
     private val lifetime = Lifetime()
+
+    internal val isDisposed: Boolean get() = lifetime.isEnded
 
     /** The tool provider driver while one is attached (ToolProvider.kt); set and cleared in a turn. */
     @Volatile internal var driver: QueryDriver? = null
@@ -875,17 +878,24 @@ public class LiveProgram internal constructor(
     }
 
     /**
-     * Ends the runtime session and releases it. A call in progress finishes
-     * first, without blocking this one; later calls refuse with
-     * [OpenUIException.Kind.Disposed]. What is shown stays as it was.
-     * Calling it again does nothing.
+     * Ends the runtime session. Its first step is dispose's cutoff; then the
+     * tool provider's calls in flight and its refresh timer are cancelled,
+     * and a click waiting for its form check ends with
+     * [OpenUIException.Kind.Disposed].
+     *
+     * A turn admitted before dispose's cutoff finishes and may publish once
+     * after dispose returns; nothing is admitted after the cutoff.
+     *
+     * App calls admitted as turns after the cutoff throw
+     * [OpenUIException.Kind.Disposed] (argument checks may fail first). The
+     * session is released once no turn is using it, so this never waits for
+     * the core. A second call takes no new cutoff and releases nothing; it may
+     * stop the tool provider again.
      */
     public fun dispose() {
-        // Outstanding tool calls and the refresh timer are cancelled at once;
-        // nothing they would deliver reaches the session (ToolProvider.kt).
-        // So is a driver whose attach is still queued: its provider is never called.
-        driver?.stop()
-        val releaseNow = synchronized(attaching) { lifetime.end().also { attaching.forEach(QueryDriver::stop) } }
+        val releaseNow = lifetime.end()
+        val drivers = synchronized(attaching) { listOfNotNull(driver) + attaching }
+        drivers.forEach(QueryDriver::stop)
         if (releaseNow) release()
         // A click waiting for the form-check thread ends now, Disposed; one
         // whose match is running ends so when the match ends.
@@ -926,8 +936,31 @@ public class LiveProgram internal constructor(
      * its turn, the core's part is not cancelled halfway, and what it did is
      * published and its events handed over (#268).
      */
-    internal suspend fun <T> turn(operation: (Display) -> Turn<T>): T {
+    internal suspend fun <T> turn(operation: (Display) -> Turn<T>): T =
+        checkNotNull(runTurn(operation = operation)).value
+
+    /**
+     * The driver claims its work on the worker, calling the lifetime's enter
+     * function under its own monitor. A refused delivery or wake ends quietly.
+     */
+    internal suspend fun driverTurn(
+        admit: (() -> Boolean) -> Boolean,
+        operation: (Display) -> Turn<Unit>,
+    ) {
+        runTurn(admit, operation)
+    }
+
+    private suspend fun <T> runTurn(
+        admitOnWorker: ((() -> Boolean) -> Boolean)? = null,
+        operation: (Display) -> Turn<T>,
+    ): Turn<T>? {
         val callers = functions.admit()
+        // The guards, in order: calls.lock() can cancel the wait; then
+        // admission, where dispose's cutoff is the lifetime: an app turn's
+        // lifetime.enter() on this dispatcher can refuse it (Disposed), and a
+        // driver turn's claim on the worker checks the driver's `stopped` and
+        // enters the lifetime under the driver's monitor, ending quietly if
+        // either refuses; last, the core can refuse a closed session as Disposed.
         calls.lock()
         // From here on the call is not cancelled: the result of a
         // withContext returning into a cancelled coroutine is dropped,
@@ -935,26 +968,28 @@ public class LiveProgram internal constructor(
         // all happen inside a non-cancellable context on the caller's
         // dispatcher. A cancelled caller sees its cancellation once this
         // is done.
-        return withContext(NonCancellable) {
+        return withContext(NonCancellable) caller@{
             val turn = try {
-                if (!lifetime.enter()) throw disposed()
+                if (admitOnWorker == null && !lifetime.enter()) throw disposed()
                 val current = display
-                val turn = withContext(work) {
+                val turn = withContext(work) worker@{
+                    if (admitOnWorker != null && !admitOnWorker(lifetime::enter)) return@worker null
                     try {
                         functions.during(callers) {
-                            core {
-                                operation(current).also { turn ->
-                                    // The evaluation shown now is superseded once the
-                                    // new display is published, which nothing stops.
-                                    val next = turn.display?.evaluation
-                                    if (next != null && next !== current.evaluation) current.evaluation?.close()
-                                }
+                            operation(current).also { turn ->
+                                // The evaluation shown now is superseded once the
+                                // new display is published, which nothing stops.
+                                val next = turn.display?.evaluation
+                                if (next != null && next !== current.evaluation) current.evaluation?.close()
                             }
                         }
+                    } catch (error: OpenUiException) {
+                        if (admitOnWorker == null || error !is OpenUiException.Disposed) throw publicError(error)
+                        null
                     } finally {
                         if (lifetime.leave()) release()
                     }
-                }
+                } ?: return@caller null
                 turn.display?.let { display = it }
                 // The driver's calls start before the app's handler runs, so
                 // a handler that throws leaves no wanted call unstarted.
@@ -966,7 +1001,7 @@ public class LiveProgram internal constructor(
             }
             turn.report()
             turn.thrown?.let { throw it }
-            turn.value
+            turn
         }
     }
 

@@ -121,12 +121,14 @@ class FakeTools(private val ignoresCancellation: Boolean = false) : ToolProvider
  * A live program on test-controlled "main" and worker queues, both run on
  * the test's thread, with a tool provider scope on main.
  */
-class DriverWorld(schema: String = SCHEMA) {
+class DriverWorld internal constructor(library: Library) {
+    constructor(schema: String = SCHEMA) : this(Library(ComponentLibrary(schema), null, emptyList()))
+
     val main = TestQueue()
     val work = TestQueue()
     val scopeJob = SupervisorJob()
     val scope = CoroutineScope(main + scopeJob)
-    val live = LiveProgram(Library(ComponentLibrary(schema), null, emptyList()), null, null, emptyList(), work)
+    val live = LiveProgram(library, null, null, emptyList(), work)
     val actions = mutableListOf<ActionOutcome>()
     val errors = mutableListOf<OpenUIException>()
 

@@ -165,10 +165,15 @@ public class ActionOutcome internal constructor(
  * core's own default. Anything else is refused with
  * [OpenUIException.Kind.InvalidArgument] before anything is done.
  *
- * Nothing times a call out. Calls in flight are cancelled, and their
- * outcomes ignored, when the live program is disposed, when queries pause
- * and on [detachToolProvider]. Errors with no caller to throw to (an
- * outcome the core refused to take, a timer's) reach [onError]. Refused with
+ * Nothing times a call out. Calls in flight are cancelled when queries
+ * pause, on [detachToolProvider] and when the live program is disposed. A
+ * call cancelled by a pause or [detachToolProvider] delivers nothing.
+ *
+ * A turn admitted before dispose's cutoff finishes and may publish once
+ * after dispose returns; nothing is admitted after the cutoff.
+ *
+ * Errors with no caller to throw to (an outcome the core refused to
+ * take, a timer's) reach [onError]. Refused with
  * [OpenUIException.Kind.RefusedWrite] while a provider is attached, with
  * [OpenUIException.Kind.InvalidArgument] for a [scope] that is already
  * cancelled, and with [OpenUIException.Kind.Disposed] after disposal, or
@@ -321,16 +326,19 @@ public suspend fun LiveProgram.resumeQueries() {
  * undoes the app's, and changes are applied in the order they were made.
  */
 internal suspend fun LiveProgram.applyQueryPause(change: QueryPause.Change) {
-    turn { current ->
-        val wanted = queryPause.apply(change)
-        val attached = driver
-        if (attached == null || attached.paused == wanted) {
-            Turn(null, Unit).also { it.then { queryPause.paused = wanted } }
-        } else {
-            if (wanted) attached.pause() else attached.resume()
-            attached.synced(current, null).also { it.then { queryPause.paused = wanted } }
-        }
+    turn { current -> queryPauseTurn(current, change) }
+}
+
+private fun LiveProgram.queryPauseTurn(current: LiveProgram.Display, change: QueryPause.Change): Turn<Unit> {
+    val wanted = queryPause.apply(change)
+    val attached = driver
+    val turn = if (attached == null || attached.paused == wanted) {
+        Turn(null, Unit)
+    } else {
+        if (wanted) attached.pause() else attached.resume()
+        attached.synced(current, null)
     }
+    return turn.also { it.then { queryPause.paused = wanted } }
 }
 
 /**
@@ -343,6 +351,7 @@ internal suspend fun LiveProgram.applyQueryPause(change: QueryPause.Change) {
  * Called on the owning thread.
  */
 internal fun LiveProgram.drawingVisible(visible: Boolean, changingConfiguration: Boolean = false) {
+    if (isDisposed) return
     // Counted here, at once: a detach before the turn below cannot lose it,
     // as the next provider starts from the drawings as counted.
     val away = queryPause.drawing(visible, changingConfiguration) ?: return
@@ -352,7 +361,7 @@ internal fun LiveProgram.drawingVisible(visible: Boolean, changingConfiguration:
         queryPause.paused = queryPause.apply(change)
         return
     }
-    attached.launch { applyQueryPause(change) }
+    attached.drawingPause(change)
 }
 
 /**
@@ -536,23 +545,18 @@ internal class QueryDriver(
     }
 
     /** The app's scope ended: detach, as [detachToolProvider] does, and say so. */
-    private suspend fun scopeEnded() {
-        try {
-            live.turn { current ->
-                if (live.driver !== this) return@turn Turn(null, Unit)
-                live.session.detachToolProvider()
-                stop()
-                live.driver = null
-                Turn(if (current.program != null) live.evaluated(current) else null, Unit).also { turn ->
-                    turn.then { live.queryPause.paused = live.queryPause.adopted() }
-                    turn.afterwards {
-                        onError(OpenUIException(OpenUIException.Kind.InvalidArgument,
-                            "the tool provider's coroutine scope was cancelled, so the provider was detached"))
-                    }
+    private suspend fun scopeEnded() = reporting {
+        live.driverTurn(admit = { enter -> claimTurn(enter, ready = { live.driver === this }) }) { current ->
+            live.session.detachToolProvider()
+            stop()
+            live.driver = null
+            Turn(if (current.program != null) live.evaluated(current) else null, Unit).also { turn ->
+                turn.then { live.queryPause.paused = live.queryPause.adopted() }
+                turn.afterwards {
+                    onError(OpenUIException(OpenUIException.Kind.InvalidArgument,
+                        "the tool provider's coroutine scope was cancelled, so the provider was detached"))
                 }
             }
-        } catch (_: OpenUIException) {
-            // Disposed meanwhile: nothing is left to detach.
         }
     }
 
@@ -581,15 +585,20 @@ internal class QueryDriver(
     /** Milliseconds since attaching, never going back. */
     fun now(): Long = maxOf(lastTime, origin.elapsedNow().inWholeMilliseconds)
 
-    /** Runs [block] in the driver's own scope, reporting what it throws. */
-    fun launch(block: suspend () -> Unit) {
+    /** Applies a drawing's change in the driver's own scope. */
+    fun drawingPause(change: QueryPause.Change.Drawings) {
         if (job == null) return
-        scope.launch { reporting(block) }
+        scope.launch {
+            reporting {
+                live.driverTurn(admit = { enter -> claimTurn(enter) }) { current ->
+                    live.queryPauseTurn(current, change)
+                }
+            }
+        }
     }
 
     /** Tells the session the time, if it moved: a draw, write or completion can install a refresh interval between timer wakes. In a turn. */
-    fun advanceClock() {
-        val time = now()
+    fun advanceClock(time: Long = now()) {
         if (time <= lastTime) return
         live.session.advanceQueryClock(time.toULong())
         lastTime = time
@@ -620,8 +629,8 @@ internal class QueryDriver(
     }
 
     /**
-     * Cancels the calls in flight and the timer; their outcomes and wakes are
-     * ignored. Each call's handle is closed when its coroutine ends, which
+     * Cancels the calls in flight and the timer and forgets their receipts,
+     * so no turn claims them after this. Each call's handle is closed when its coroutine ends, which
      * may be after a delivery already in its turn: never under it.
      */
     private fun retireAll() {
@@ -633,6 +642,17 @@ internal class QueryDriver(
             retired
         }
         retired.forEach { it.cancel() }
+    }
+
+    /** Keep the driver check and lifetime entry together, then claim the work for that turn. */
+    private fun claimTurn(
+        enter: () -> Boolean,
+        ready: () -> Boolean = { true },
+        claim: () -> Unit = {},
+    ): Boolean = synchronized(this) {
+        if (stopped || !ready() || !enter()) return false
+        claim()
+        true
     }
 
     /**
@@ -650,7 +670,7 @@ internal class QueryDriver(
         errors: MutableList<OpenUIException> = ArrayList(0),
     ): Turn<Unit> {
         var effects: QueryEffects = try {
-            core { live.session.takeQueryUpdate() }
+            queryCore { live.session.takeQueryUpdate() }
         } catch (error: OpenUIException) {
             errors += error
             return Turn(produced, Unit, thrown = thrown).also { turn -> turn.afterwards { errors.forEach(onError) } }
@@ -661,7 +681,7 @@ internal class QueryDriver(
         // after one is already on screen.
         if (effects.changed && !alreadyDrawn && base.program != null) {
             try {
-                core {
+                queryCore {
                     redrawn = live.evaluated(base)
                     val more = live.session.takeQueryUpdate()
                     effects = effects.copy(
@@ -720,41 +740,42 @@ internal class QueryDriver(
     /** Runs the provider for [call] and delivers its outcome, unless the call was retired meanwhile. */
     private suspend fun perform(call: Pending) {
         val (outcome, fatal) = outcome(call)
-        reporting { live.turn { current -> delivered(current, call, outcome) } }
+        reporting {
+            var time = 0L
+            live.driverTurn(admit = { enter ->
+                // The clock is supplied by the app. Sample it before the
+                // claim, outside the driver monitor and lifetime.
+                time = now()
+                claimTurn(enter, ready = { call in calls }) { calls.remove(call) }
+            }) { current -> delivered(current, call, outcome, time) }
+        }
         // Ended as failed first, so nothing stays loading; then the VM's error goes on.
         fatal?.let { throw it }
     }
 
-    /** Runs [block], reporting a refusal to [onError]; a disposed live program just ends it. */
+    /** Reports errors that escape a driver turn, including errors from the app's callbacks. */
     private suspend fun reporting(block: suspend () -> Unit) {
         try {
             block()
         } catch (error: OpenUIException) {
-            if (error.kind != OpenUIException.Kind.Disposed) onError(error)
+            onError(error)
         }
     }
 
-    /** The outcome reached the core's turn: finish the call, unless it was retired or the driver stopped. In a turn. */
-    private fun delivered(current: LiveProgram.Display, call: Pending, outcome: String): Turn<Unit> {
-        // Only a call still in the set is delivered: a pause, detach or
-        // dispose retires calls in a turn of its own, before this one.
-        val deliverable = synchronized(this) { calls.remove(call) != null && !stopped }
-        if (!deliverable) return Turn(null, Unit)
+    /** Finish the receipt claimed by this turn. */
+    private fun delivered(current: LiveProgram.Display, call: Pending, outcome: String, time: Long): Turn<Unit> {
         val errors = ArrayList<OpenUIException>(0)
+        // The clock moves first. A failure in a live session must not skip
+        // delivery because a receipt that is never finished stays live.
         try {
-            core {
-                // The clock moves first, but its failure must not skip the
-                // delivery: a receipt that is never finished stays live.
-                try {
-                    advanceClock()
-                } catch (error: OpenUiException) {
-                    errors += publicError(error)
-                }
-                // The provider's final answer: the session settles an outcome
-                // it refuses (over its limits or invalid JSON) as the call's
-                // tool error, so the query shows an error, not loading for ever.
-                live.session.finishToolCall(call.handle, outcome)
-            }
+            queryCore { advanceClock(time) }
+        } catch (error: OpenUIException) {
+            errors += error
+        }
+        // The session settles an outcome it refuses (over its limits or
+        // invalid JSON) as the call's tool error so the query can finish.
+        try {
+            queryCore { live.session.finishToolCall(call.handle, outcome) }
         } catch (error: OpenUIException) {
             errors += error
         }
@@ -775,27 +796,45 @@ internal class QueryDriver(
                 if (wait <= 0) break
                 delay(wait)
             }
-            reporting { live.turn { current -> fired(current, armed) } }
+            reporting {
+                live.driverTurn(admit = { enter ->
+                    claimTurn(enter, ready = { timer === armed }) { timer = null }
+                }, operation = ::fired)
+            }
         }
         armed.job = running
         timer = armed
         running.start()
     }
 
-    /** The timer woke: tell the session the time, unless it was replaced or the driver stopped. In a turn. */
-    private fun fired(current: LiveProgram.Display, armed: Timer): Turn<Unit> {
-        synchronized(this) {
-            if (timer !== armed || stopped) return Turn(null, Unit)
-            timer = null
-        }
+    /** Tell the session the time after this turn claims the timer. */
+    private fun fired(current: LiveProgram.Display): Turn<Unit> {
         val errors = ArrayList<OpenUIException>(0)
         try {
-            core { advanceClock() }
+            queryCore { advanceClock() }
         } catch (error: OpenUIException) {
             errors += error
         }
         return synced(current, null, errors = errors)
     }
+
+    /**
+     * Pass binding shutdown up to turn execution so it cannot become a query report.
+     *
+     * In an app turn ([queryTurn]) that raw Disposed leaves [synced] too: the
+     * app's call throws the library's Disposed and what it produced is not
+     * published. No public API reaches this. The transport closes only in
+     * LiveProgram's release, which runs once no turn holds the lifetime, so
+     * it never closes under a turn; only the internal seam
+     * (`live.session.dispose()`) can.
+     */
+    private inline fun <T> queryCore(block: () -> T): T =
+        try {
+            block()
+        } catch (error: OpenUiException) {
+            if (error is OpenUiException.Disposed) throw error
+            throw publicError(error)
+        }
 
     /**
      * Runs the provider and turns what it returns or throws into the

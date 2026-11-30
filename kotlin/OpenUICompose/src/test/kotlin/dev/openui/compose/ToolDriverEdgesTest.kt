@@ -1,5 +1,6 @@
 package dev.openui.compose
 
+import dev.openui.compose.ffi.OpenUiException
 import dev.openui.compose.ffi.RuntimeSession
 import dev.openui.compose.ffi.parse
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -9,16 +10,23 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.AbstractLongTimeSource
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.DurationUnit
 
 /**
  * The tool provider driver at its edges (#81, the review's first round): a
@@ -260,15 +268,15 @@ class ToolDriverEdgesTest {
     // 4: the guard that ignores a late outcome, on a path not cancelled.
 
     @Test
-    fun aDeliveryAlreadyInItsTurnWhenTheProgramIsDisposedAppliesNothing() {
+    fun aDeliveryQueuedOnTheWorkerWhenTheProgramIsDisposedAppliesNothing() {
         show(query)
         val tools = FakeTools()
         world.attach(tools)
         val shown = live.root
         tools.answer("read", str("late"))
         // The provider's answer is written on the worker, then the delivery
-        // takes its turn and waits for the worker: it is past every point
-        // where cancellation could stop it.
+        // takes the call mutex and waits for worker-side admission. It is
+        // past every point where coroutine cancellation could stop it.
         assertTrue(world.runMainUntilWorkWaits())
         assertTrue(world.work.runOne())
         assertTrue(world.runMainUntilWorkWaits())
@@ -279,6 +287,276 @@ class ToolDriverEdgesTest {
         assertTrue(world.actions.isEmpty())
         assertTrue(world.errors.toString(), world.errors.isEmpty())
         assertTrue(world.scopeJob.children.none())
+    }
+
+    /** The delivery samples this clock immediately before it can finish the receipt. */
+    private class DeliveryClock : AbstractLongTimeSource(DurationUnit.MILLISECONDS) {
+        var onRead: (() -> Unit)? = null
+
+        override fun read(): Long {
+            val callback = onRead
+            onRead = null
+            callback?.invoke()
+            return 0
+        }
+    }
+
+    @Test
+    fun disposalDuringTheDeliveryClockSampleLeavesTheAnswerUnapplied() {
+        show(query)
+        val tools = FakeTools()
+        val clock = DeliveryClock()
+        world.onMain { attachToolProvider(world.scope, timeSource = clock, provider = tools) }?.let { throw it }
+        val shown = live.root
+        val queries = live.queries
+        var disposed = false
+        clock.onRead = {
+            live.dispose()
+            disposed = true
+        }
+
+        tools.answer("read", str("late"))
+        world.idle()
+
+        assertTrue("dispose returned before the clock sample completed", disposed)
+        assertEquals("Got none", world.drawn)
+        assertSame(shown, live.root)
+        assertEquals(queries, live.queries)
+        assertTrue(world.scopeJob.children.none())
+    }
+
+    @Test
+    fun anAppTurnStartedByDriverCancellationIsRefused() {
+        show(query)
+        val app = TestQueue()
+        var cancelled = false
+        var refused: OpenUIException? = null
+        world.onMain {
+            attachToolProvider(world.scope, timeSource = world.main.time) { _, _ ->
+                suspendCancellableCoroutine { continuation ->
+                    continuation.invokeOnCancellation {
+                        cancelled = true
+                        CoroutineScope(app).launch {
+                            try {
+                                live.show("root = Text(\"after\")")
+                            } catch (error: OpenUIException) {
+                                refused = error
+                            }
+                        }
+                        app.runOne()
+                    }
+                }
+            }
+        }?.let { throw it }
+        val shown = live.root
+
+        live.dispose()
+        world.idle()
+        while (app.runOne()) Unit
+
+        assertTrue("the driver cancelled the tool call inside dispose", cancelled)
+        assertEquals("the app call started during disposal must be refused", OpenUIException.Kind.Disposed, refused?.kind)
+        assertSame(shown, live.root)
+        assertEquals("Got none", world.drawn)
+    }
+
+    @Test
+    fun aDisposedFromAnotherProgramThrownByOnActionReachesOnError() {
+        show("m = Mutation(\"save\")\nroot = Button(\"Go\", Action([@Run(m), @ToAssistant(\"done\")]))")
+        val other = LiveProgram(live.library)
+        other.dispose()
+        val refused = world.onMain { other.set("\$unused", str("value")) } as OpenUIException
+        assertEquals(OpenUIException.Kind.Disposed, refused.kind)
+        val tools = FakeTools()
+        world.onMain {
+            attachToolProvider(world.scope, timeSource = world.main.time,
+                onAction = { throw refused }, onError = { world.errors += it }, provider = tools)
+        }?.let { throw it }
+        world.click()
+        tools.answer("save", JsonPrimitive(true))
+        world.idle()
+
+        assertEquals(listOf(refused), world.errors)
+    }
+
+    // Dispose's rule (#385): a turn admitted before dispose's cutoff finishes
+    // and may publish once after dispose returns; nothing is admitted after
+    // the cutoff. This test pins the first half for a tool answer; the next
+    // one bounds it to a single publication with
+    // a second delivery waiting at the call lock.
+
+    @Test
+    fun aDeliveryAlreadyApplyingItsAnswerStillPublishesAfterDisposal() {
+        val text = defineComponent("Text", "", listOf(PropDefinition("text", PropType.string)))
+        val disposeDuringRedraw = AtomicReference<(() -> Unit)?>(null)
+        val draw = defineFunction("UseAnswer", "", listOf(FieldDefinition("answer", PropType.string)),
+            returns = PropType.string) { args ->
+            args.getValue("answer").also { answer ->
+                if (answer == str("delivered")) disposeDuringRedraw.get()?.invoke()
+            }
+        }
+        val delivery = DriverWorld(createLibrary(listOf(text), functions = listOf(draw)))
+        try {
+            delivery.onMain {
+                show("q = Query(\"read\", {}, \"none\")\nroot = Text(@UseAnswer(q))")
+            }?.let { throw it }
+            val tools = FakeTools()
+            delivery.attach(tools)
+            assertEquals("none", delivery.drawn)
+            val displaysDuringDispose = CopyOnWriteArrayList<String?>()
+            disposeDuringRedraw.set {
+                delivery.live.dispose()
+                displaysDuringDispose += delivery.drawn
+            }
+            tools.answer("read", str("delivered"))
+            delivery.idle()
+
+            assertEquals(listOf("none"), displaysDuringDispose)
+            assertEquals("delivered", delivery.drawn)
+            assertTrue(delivery.errors.isEmpty())
+            assertTrue(delivery.scopeJob.children.none())
+        } finally {
+            delivery.close()
+        }
+    }
+
+    /**
+     * The bound: one publication after dispose. When dispose runs, a first
+     * answer holds its admitted turn on the worker, and a second answer (its
+     * outcome already written) and an app call are both waiting at
+     * calls.lock(). Dispose cancels the second delivery's wait there and the
+     * app call is refused at lifetime.enter(); only the first turn publishes.
+     */
+    @Test
+    fun aDeliveryWaitingAtTheCallLockWhenDisposeRunsIsRefusedAndOnlyTheAdmittedTurnPublishes() {
+        val text = defineComponent("Text", "", listOf(PropDefinition("text", PropType.string)))
+        val disposeDuringRedraw = AtomicReference<(() -> Unit)?>(null)
+        val draw = defineFunction("UseAnswer", "", listOf(FieldDefinition("answer", PropType.string)),
+            returns = PropType.string) { args ->
+            args.getValue("answer").also { answer ->
+                if (answer == str("first")) disposeDuringRedraw.getAndSet(null)?.invoke()
+            }
+        }
+        val world2 = DriverWorld(createLibrary(listOf(text), functions = listOf(draw)))
+        try {
+            world2.onMain {
+                show("a = Query(\"ra\", {}, \"none\")\nb = Query(\"rb\", {}, \"none\")\n" +
+                    "root = Text(@UseAnswer(a) + \"/\" + b)")
+            }?.let { throw it }
+            val tools = FakeTools()
+            world2.attach(tools)
+            assertEquals("none/none", world2.drawn)
+            var disposed = false
+            disposeDuringRedraw.set {
+                world2.live.dispose()
+                disposed = true
+            }
+            tools.answer("ra", str("first"))
+            tools.answer("rb", str("second"))
+            // Both providers return on main and queue their outcomes' writing
+            // on the worker; the worker writes both.
+            while (world2.main.runOne()) Unit
+            assertEquals(2, world2.work.pending)
+            assertTrue(world2.work.runOne())
+            assertTrue(world2.work.runOne())
+            // Main runs both deliveries to the call lock: the first takes it and
+            // queues its turn on the worker, the second waits there. An app
+            // call then waits there too.
+            var refused: OpenUIException? = null
+            CoroutineScope(world2.main).launch {
+                try {
+                    world2.live.show("root = Text(\"app\")")
+                } catch (error: OpenUIException) {
+                    refused = error
+                }
+            }
+            while (world2.main.runOne()) Unit
+            assertEquals("only the first delivery's turn is on the worker", 1, world2.work.pending)
+            val second = tools.made.single { it.name == "rb" }
+            assertTrue("the second provider returned", second.returned)
+            assertFalse("the second delivery is still waiting", second.cancelled)
+
+            // The first turn's redraw disposes. Count what is published after.
+            var last = world2.live.root
+            var publishedAfter = 0
+            while (world2.work.runOne() || world2.main.runOne()) {
+                if (world2.live.root !== last) {
+                    last = world2.live.root
+                    if (disposed) publishedAfter++
+                }
+            }
+
+            assertTrue("dispose ran inside the first answer's turn", disposed)
+            assertTrue("dispose cancelled the second delivery's wait", second.cancelled)
+            assertEquals("only the turn admitted at the cutoff publishes", 1, publishedAfter)
+            assertEquals("first/none", world2.drawn)
+            assertEquals(OpenUIException.Kind.Disposed, refused?.kind)
+            assertTrue(world2.errors.isEmpty())
+            assertTrue(world2.scopeJob.children.none())
+        } finally {
+            world2.close()
+        }
+    }
+
+    @Test
+    fun disposalClosesTheBindingTransport() {
+        show(query)
+        live.dispose()
+
+        assertThrows(OpenUiException.Disposed::class.java) { live.session.version() }
+    }
+
+    @Test
+    fun aBindingDisposedRefusalAbandonsTheDriverTurnQuietly() {
+        show(query)
+        val tools = FakeTools()
+        world.attach(tools)
+        val shown = live.root
+        live.session.dispose()
+
+        tools.answer("read", str("late"))
+        world.idle()
+
+        assertSame(shown, live.root)
+        assertTrue(world.errors.isEmpty())
+    }
+
+    @Test
+    fun aQueuedDrawingTurnIsRefusedByAStoppedDriverWhileTheLifetimeIsOpen() {
+        show(query)
+        world.attach(FakeTools())
+        live.drawingVisible(true)
+        live.drawingVisible(false)
+        assertTrue("the drawing turn is waiting for the worker", world.runMainUntilWorkWaits())
+        val shown = live.root
+
+        checkNotNull(live.driver).stop()
+        world.idle()
+
+        assertFalse(live.queriesPaused)
+        assertSame(shown, live.root)
+        assertTrue(world.errors.isEmpty())
+    }
+
+    @Test
+    fun aRefreshWokenBeforeDisposalDoesNotRunWhileStillQueued() {
+        show("q = Query(\"read\", {}, \"none\", 5)\nroot = Text(\"Got \" + q)")
+        val tools = FakeTools()
+        world.attach(tools)
+        tools.answer("read", str("first"))
+        world.idle()
+        val shown = live.root
+        val queries = live.queries
+        world.main.advanceBy(5_000) {}
+        assertTrue("the timer is waiting for the worker", world.runMainUntilWorkWaits())
+
+        live.dispose()
+        world.idle()
+
+        assertSame(shown, live.root)
+        assertEquals(queries, live.queries)
+        assertEquals(1, tools.made.size)
+        assertTrue(world.errors.isEmpty())
     }
 
     // 7: virtual machine errors from a provider.
