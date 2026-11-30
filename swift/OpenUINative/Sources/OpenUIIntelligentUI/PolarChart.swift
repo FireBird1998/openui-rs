@@ -311,21 +311,11 @@ private struct PolarChartTooltip: View {
     let label: String
     let items: [Item]
     var remaining: Int = 0
-    /// The label's and names' exact bytes, so SwiftUI sees an equivalent respelling as a change.
-    private let exact: ExactTexts
     @Environment(\.intelligentTheme) private var theme
-
-    init(label: String, items: [Item], remaining: Int = 0) {
-        self.label = label
-        self.items = items
-        self.remaining = remaining
-        exact = ExactTexts(texts: [label] + items.map(\.name))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: label)
-                .id(ExactText(text: label))
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
             ForEach(items) { item in
@@ -337,11 +327,11 @@ private struct PolarChartTooltip: View {
                         .accessibilityHidden(true)
                     if items.count + remaining <= 2 {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(verbatim: item.name).id(ExactText(text: item.name))
+                            Text(verbatim: item.name)
                             Text(verbatim: item.value)
                         }
                     } else {
-                        Text(verbatim: item.name).id(ExactText(text: item.name))
+                        Text(verbatim: item.name)
                         Spacer(minLength: 8)
                         Text(verbatim: item.value)
                     }

@@ -85,17 +85,9 @@ struct ChartHover: View {
 // hover selection and value formatting.
 struct ChartTooltip: View {
     let text: String
-    /// The text's exact bytes, so SwiftUI sees an equivalent respelling as a change.
-    private let exact: ExactText
-
-    init(text: String) {
-        self.text = text
-        exact = ExactText(text: text)
-    }
 
     var body: some View {
         Text(verbatim: text)
-            .id(exact)
             .font(.caption)
             .padding(6)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))

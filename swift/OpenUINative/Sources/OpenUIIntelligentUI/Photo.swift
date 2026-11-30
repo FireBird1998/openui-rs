@@ -30,7 +30,7 @@ struct IntelligentPhoto: View {
                     EmptyPhoto()
                         .accessibilityElement(children: .ignore)
                         .accessibilityAddTraits(.isImage)
-                        .accessibilityLabel(Text(exactly: alt))
+                        .accessibilityLabel(Text(verbatim: alt))
                 }
             }
             .clipContainer(to: bounds)
@@ -95,7 +95,7 @@ private struct PhotoContent: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isImage)
-        .accessibilityLabel(Text(exactly: alt))
+        .accessibilityLabel(Text(verbatim: alt))
         .accessibilityHidden(alt.isEmpty)
     }
 

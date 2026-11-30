@@ -27,8 +27,7 @@ extension LayoutChild {
     @MainActor func draw(in parent: String) -> some View {
         Group {
             switch content {
-            // A host's text selection reaches this text; its bytes are its identity, as in ListItem.
-            case let .text(string): Text(verbatim: string).id(ExactText(text: string))
+            case let .text(string): Text(verbatim: string)
             case let .element(child): ElementView(element: child, path: path(in: parent))
             }
         }
