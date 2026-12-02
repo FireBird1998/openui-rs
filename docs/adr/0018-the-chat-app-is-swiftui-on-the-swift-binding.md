@@ -57,3 +57,5 @@ the chat app with the package and the Viewer.
 (2026-11-25: since #153, cloud prompt mode starts each launch, Settings offers full prompt mode, and the model and theme selections persist as app preferences.)
 
 (2026-11-25: since #154, the sandbox also allows incoming connections for the MCP browser hand-back, which listens on 127.0.0.1 during sign-in.)
+
+(2026-12-02: on branch `chat/openui-swift-runtime`, the app draws with upstream's Swift OpenUI runtime and Intelligent UI library from a local openui checkout instead of OpenUINative, sends that library's lang-core prompt in full prompt mode, and no longer links the binding. The Settings prompt-mode choice is gone.)

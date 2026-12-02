@@ -252,10 +252,10 @@ Run the same batch command again to resume. Matching completed batch recordings 
 
 ## The chat app
 
-A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you type a message, the Gateway answers in OpenUI Lang with react-ui's library in cloud prompt mode, and the answer is drawn natively with OpenUINative as it streams. Your Thesys API key goes into Settings and is kept in the Keychain. So far it has one thread; [its README](tools/chat/README.md) says how to run it and what to try. It needs macOS 27 and Xcode.
+A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you type a message, the Gateway answers in OpenUI Lang with the Intelligent UI library in full prompt mode, and the answer is drawn natively as it streams by upstream's Swift OpenUI runtime and Intelligent UI library (from a local checkout of thesysdev/openui). Your Thesys API key goes into Settings and is kept in the Keychain. So far it has one thread; [its README](tools/chat/README.md) says how to run it and what to try. It needs macOS 27 and Xcode.
 
 ```bash
-scripts/chat.sh run        # build the binding and the app, sign it for this Mac, then open it
+scripts/chat.sh run        # build the app, sign it for this Mac, then open it
 ```
 
 ## In the browser
@@ -275,7 +275,7 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 | `crates/openui-ffi/` | the UniFFI binding that OpenUINative (and later Dynamic News) calls, with the bindings generator |
 | `swift/OpenUINative/` | the Swift package: binding, parse result, live programs and native drawing; `scripts/swift-binding.sh` generates its `Frameworks/` and `Sources/OpenUIFFI/` |
 | `tools/viewer/` | the viewer, a development tool built on that package |
-| `tools/chat/` | the chat app, a sandboxed Mac app on that package that talks to the Thesys Gateway |
+| `tools/chat/` | the chat app, a sandboxed Mac app on upstream's Swift OpenUI runtime that talks to the Thesys Gateway |
 | `conformance/` | the corpus (`manifest.json` and friends list every case), the goldens, quirks, and the hand-written and generated edit and prompt cases |
 | `reference/` | the vendored reference (`lang-core/`, untouched) and the Bun scripts that run it: goldens, fuzz server, benchmarks, corpus import |
 | `crates/openui-wasm/` | the WebAssembly binding (`scripts/wasm.sh` builds it into `target/wasm-pkg/`) |
