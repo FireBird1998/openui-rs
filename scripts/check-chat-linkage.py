@@ -21,8 +21,12 @@ LINKED = {
 RESOLUTION_ONLY = {
     "swift-atomics", "swift-collections", "swift-docc-plugin",
     "swift-docc-symbolkit", "swift-nio",
+    # The OpenUI macros' compiler plugin: it runs at build time only.
+    "swift-syntax",
 }
-LOCAL = {"Chat", "ChatKit", "OpenUINative", "OpenUIFFI"}
+# The app, and upstream's Swift OpenUI runtime and Intelligent UI library,
+# which are path dependencies on a local openui checkout (not pinned).
+LOCAL = {"Chat", "ChatKit", "OpenUI", "OpenUILang", "OpenUIMacroSupport", "OpenUIIntelligentUI"}
 
 
 def check_pins():
@@ -97,7 +101,8 @@ def main():
     expected = {"com.apple.security." + key for key in ("app-sandbox", "network.client", "network.server")}
     if entitlements != dict.fromkeys(expected, True):
         raise ValueError("unexpected Chat sandbox entitlements")
-    print("Chat link and entitlement audit passed: MCP, swift-system, swift-log, eventsource and system libraries")
+    print("Chat link and entitlement audit passed: OpenUI, Intelligent UI, MCP, swift-system, swift-log, "
+          "eventsource and system libraries")
 
 
 if __name__ == "__main__":
