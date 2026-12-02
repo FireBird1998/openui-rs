@@ -2,9 +2,12 @@
 // The chat app: a sandboxed Mac app that asks the Thesys Gateway for answers
 // in OpenUI Lang and draws them natively with upstream's Swift OpenUI runtime
 // (`swift-lang`) and its Intelligent UI library (`intelligent-ui-swift`),
-// both from a local checkout of thesysdev/openui at ~/thesys/openui. The app
-// does not link the core's Rust binding. Build it with scripts/chat.sh.
+// both from a local checkout of thesysdev/openui: ~/thesys/openui, or the
+// folder named by OPENUI_CHECKOUT (absolute, or relative to this package).
+// The app does not link the core's Rust binding. Build it with scripts/chat.sh.
 import PackageDescription
+
+let openui = Context.environment["OPENUI_CHECKOUT"] ?? "../../../../thesys/openui"
 
 let package = Package(
     name: "Chat",
@@ -13,8 +16,8 @@ let package = Package(
         .executable(name: "Chat", targets: ["Chat"]),
     ],
     dependencies: [
-        .package(path: "../../../../thesys/openui/packages/swift-lang"),
-        .package(path: "../../../../thesys/openui/packages/libraries/intelligent-ui-swift"),
+        .package(path: "\(openui)/packages/swift-lang"),
+        .package(path: "\(openui)/packages/libraries/intelligent-ui-swift"),
         // Test support only, for the test target below.
         .package(path: "../../swift/SwiftTestSupport"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),

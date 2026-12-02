@@ -232,7 +232,7 @@ public final class ChatThread {
                 restored.append(.user(UserTurn(rawText: message.content, text: message.content, parsed: parsed)))
             case .assistant:
                 let answer = makeAssistant()
-                answer.restore(message.content)
+                try answer.restore(message.content)
                 restored.append(.assistant(answer))
             case .system:
                 continue
@@ -360,8 +360,10 @@ public final class AssistantTurn: Identifiable {
         })
     }
 
-    /// Shows a stored answer, complete.
-    func restore(_ text: String) {
+    /// Shows a stored answer, complete. One longer than `maxBytes` is
+    /// refused, as a streamed one would have been.
+    func restore(_ text: String) throws(ChatError) {
+        guard text.utf8.count <= Self.maxBytes else { throw Self.tooLong }
         rawText = text
         framed = true
         session.update(source: OpenUIMessage.parse(text).content, isStreaming: false)

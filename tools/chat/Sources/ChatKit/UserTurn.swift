@@ -60,26 +60,8 @@ struct FormData {
         }
     }
 
-    /// Swift and JavaScript choose different ranges for printing exponents.
+    /// The number as JavaScript prints it.
     private static func displayNumber(_ number: Double) -> String {
-        let text = JSONValue.format(number)
-        let parts = text.split(separator: "e", maxSplits: 1)
-        guard parts.count == 2, let mantissa = parts.first, let exponent = parts.last.flatMap({ Int($0) }) else {
-            return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
-        }
-        guard (-6..<21).contains(exponent) else {
-            return "\(mantissa)e\(exponent >= 0 ? "+" : "")\(exponent)"
-        }
-
-        let sign = mantissa.hasPrefix("-") ? "-" : ""
-        let digits = mantissa.dropFirst(sign.count).filter { $0 != "." }
-        let point = exponent + 1
-        if point <= 0 {
-            return sign + "0." + String(repeating: "0", count: -point) + digits
-        }
-        if point >= digits.count {
-            return sign + digits + String(repeating: "0", count: point - digits.count)
-        }
-        return sign + digits.prefix(point) + "." + digits.dropFirst(point)
+        JSONValue.format(number)
     }
 }

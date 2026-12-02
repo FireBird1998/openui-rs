@@ -128,9 +128,31 @@ public enum JSONValue: Sendable, Equatable {
         case object(ArraySlice<(key: String, value: JSONValue)>)
     }
 
-    /// A number the way JavaScript prints it: no ".0" on whole numbers.
+    /// A number the way JavaScript prints it (`Number.prototype.toString`):
+    /// Swift's shortest digits, in fixed notation for exponents -7 < e < 21
+    /// and as `1e+21` or `1e-7` outside them.
     public static func format(_ n: Double) -> String {
-        if n == n.rounded(), abs(n) < 1e15 { String(Int64(n)) } else { String(n) }
+        guard n.isFinite else { return "null" }
+        if n == n.rounded(), abs(n) < 1e15 { return String(Int64(n)) }
+        let text = String(n)
+        let parts = text.split(separator: "e", maxSplits: 1)
+        guard parts.count == 2, let mantissa = parts.first, let exponent = parts.last.flatMap({ Int($0) }) else {
+            return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+        }
+        let trimmed = mantissa.hasSuffix(".0") ? mantissa.dropLast(2) : mantissa
+        guard (-6..<21).contains(exponent) else {
+            return "\(trimmed)e\(exponent >= 0 ? "+" : "")\(exponent)"
+        }
+        let sign = mantissa.hasPrefix("-") ? "-" : ""
+        let digits = trimmed.dropFirst(sign.count).filter { $0 != "." }
+        let point = exponent + 1
+        if point <= 0 {
+            return sign + "0." + String(repeating: "0", count: -point) + digits
+        }
+        if point >= digits.count {
+            return sign + digits + String(repeating: "0", count: point - digits.count)
+        }
+        return sign + digits.prefix(point) + "." + digits.dropFirst(point)
     }
 
     static func quote(_ s: String) -> String {
@@ -150,6 +172,8 @@ public enum JSONValue: Sendable, Equatable {
             case "\n": out += "\\n"
             case "\r": out += "\\r"
             case "\t": out += "\\t"
+            case "\u{8}": out += "\\b"
+            case "\u{C}": out += "\\f"
             case _ where scalar.value < 0x20: out += String(format: "\\u%04x", scalar.value)
             default: out.unicodeScalars.append(scalar)
             }

@@ -27,22 +27,27 @@ struct ParsedMessage: Equatable {
 enum OpenUIMessage {
     static let prefix = "]]>openui:"
 
-    // lang-core's regular expressions, as written there (no multiline flag).
-    private static let marker = try! NSRegularExpression(pattern: #"^\]\]>openui:([a-z]+)(?:\?(.*))?$"#)
-    private static let retry = try! NSRegularExpression(pattern: #"([^\n])(?=\]\]>openui:content(?:\?|\r?\n|$))"#)
-    private static let retryCut = try! NSRegularExpression(pattern: #"[^\n](\]\]>[a-z:]*)$"#)
+    // lang-core's regular expressions. JavaScript's `$` without the m flag is
+    // the end of input; ICU's would also match before a final `\r`, so `\z`.
+    private static let marker = try! NSRegularExpression(pattern: #"^\]\]>openui:([a-z]+)(?:\?(.*))?\z"#)
+    private static let retry = try! NSRegularExpression(pattern: #"([^\n])(?=\]\]>openui:content(?:\?|\r?\n|\z))"#)
+    private static let retryCut = try! NSRegularExpression(pattern: #"[^\n](\]\]>[a-z:]*)\z"#)
 
     /// Splits a stored message into its content, context, attributes and end
     /// flag. While `streaming`, a last line that may still become a marker is
     /// held back.
     static func parse(_ raw: String, streaming: Bool = false) -> ParsedMessage {
+        // Lines split on U+000A alone: a Swift Character joins "\r\n".
         guard raw.contains("]]>") else {
-            let lastLine = raw.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? raw
+            let scalars = raw.unicodeScalars
+            let newline = scalars.lastIndex(of: "\n")
+            let lastLine = String(newline.map { scalars[scalars.index(after: $0)...] } ?? scalars[...])
             let held = streaming && !lastLine.isEmpty && prefix.hasPrefix(lastLine)
             var content = raw
             if held {
-                content = raw.lastIndex(of: "\n").map { String(raw[..<$0]) } ?? ""
-                if content.hasSuffix("\r") { content.removeLast() }
+                var kept = newline.map { scalars[..<$0] } ?? scalars[scalars.startIndex..<scalars.startIndex]
+                if kept.last == "\r" { kept = kept.dropLast() }
+                content = String(kept)
             }
             return ParsedMessage(content: content, context: .null, attributes: [], end: false)
         }
@@ -52,7 +57,7 @@ enum OpenUIMessage {
            let whole = Range(cut.range, in: text) {
             text = String(text[..<text.index(after: whole.lowerBound)])
         }
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let last = lines.last ?? ""
         let held = streaming && !last.isEmpty && (last.hasPrefix(prefix) || prefix.hasPrefix(last))
         if held { lines.removeLast() }
@@ -66,12 +71,13 @@ enum OpenUIMessage {
         // The newline (and its `\r`) before a marker is not part of the body.
         func close() {
             guard var body = sections[sections.count - 1].lines.last else { return }
-            if body.hasSuffix("\r") { body.removeLast() }
+            if body.unicodeScalars.last == "\r" { body.unicodeScalars.removeLast() }
             sections[sections.count - 1].lines[sections[sections.count - 1].lines.count - 1] = body
         }
         var endAt = -1
         for (i, line) in lines.enumerated() {
-            let bare = line.hasSuffix("\r") ? String(line.dropLast()) : line
+            var bare = line
+            if bare.unicodeScalars.last == "\r" { bare.unicodeScalars.removeLast() }
             guard let match = marker.firstMatch(in: bare, range: NSRange(bare.startIndex..., in: bare)),
                   let kindRange = Range(match.range(at: 1), in: bare) else {
                 sections[sections.count - 1].lines.append(line)
