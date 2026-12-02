@@ -1,5 +1,4 @@
 import Foundation
-import OpenUINative
 
 /// One message of a Chat Completions request.
 public struct ChatMessage: Sendable, Equatable {

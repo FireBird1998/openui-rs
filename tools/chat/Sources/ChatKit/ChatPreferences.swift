@@ -12,10 +12,6 @@ extension UserDefaults: ChatPreferenceStore {
     func set(_ value: String?, forKey key: String) { set(value as Any?, forKey: key) }
 }
 
-enum ChatPromptMode {
-    case cloud, full
-}
-
 /// One set of preferences shared by the app's windows and conversations.
 @MainActor @Observable
 public final class ChatPreferences {
@@ -32,7 +28,6 @@ public final class ChatPreferences {
 
     private(set) var modelSelection: ModelSelection
     public var modelID: String { modelSelection.modelID }
-    var promptMode: ChatPromptMode = .cloud
 
     /// No override until the person uses the toggle.
     private(set) var themeOverride: ColorScheme?

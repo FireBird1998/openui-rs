@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Observation
-import OpenUINative
+import OpenUI
 
 /// What the template shows and sends, copied from upstream's openui-cloud
 /// template and react-ui (#129, amendment 12).
@@ -73,8 +73,6 @@ public final class ChatThread {
     /// The prefix of `turns` eligible for replay. The visible suffix belongs
     /// to the running request and is discarded unless it commits.
     @ObservationIgnored private var committedCount = 0
-    /// For tests: given to each answer as its `refusesDraw`.
-    @ObservationIgnored var refusesDraw: (@MainActor (Int) -> OpenUIError?)?
 
     public init(library: ChatLibrary, gateway: any GatewayClient, model: String = Template.defaultModel,
                 openBrowser: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
@@ -104,22 +102,23 @@ public final class ChatThread {
         return true
     }
 
-    private func handle(_ event: HostEvent) {
-        if event.type == "open_url" {
-            if let address = event.params["url"]?.string, let url = URL(string: address),
+    /// Does what a press in an answer asks: opens an absolute HTTP or HTTPS
+    /// link in the browser, or sends the press as the next user turn, as
+    /// react-ui's chat does (`runChatAction`).
+    func perform(_ action: ChatAction) {
+        switch action {
+        case let .openURL(address):
+            if let url = URL(string: address),
                let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
                let host = url.host(), !host.isEmpty {
                 openBrowser(url)
             }
-            return
-        }
-        guard event.type == "continue_conversation", !isRunning else { return }
-        startAnswer(isAction: true) {
-            let core = self.library.core
-            let raw = try await core.buildActionUserMessage(event)
-            // A presentation refusal still leaves an already encoded message to send.
-            let parsed = try? await core.parseMessage(raw)
-            return UserTurn(rawText: raw, text: event.humanFriendlyMessage, parsed: parsed)
+        case let .continueConversation(label, formState, context):
+            guard !isRunning else { return }
+            startAnswer(isAction: true) {
+                let raw = OpenUIMessage.actionUserMessage(label: label, formState: formState, context: context)
+                return UserTurn(rawText: raw, text: label, parsed: OpenUIMessage.parse(raw))
+            }
         }
     }
 
@@ -130,7 +129,7 @@ public final class ChatThread {
         isRunning = true
         stopRequested = false
         let selection = preferences?.modelSelection
-        let systemPrompt = preferences?.promptMode == .full ? library.fullSystemPrompt : library.systemPrompt
+        let systemPrompt = library.systemPrompt
         run = Task {
             await answer(isAction: isAction, selection: selection, systemPrompt: systemPrompt, preparing: prepare)
         }
@@ -176,13 +175,13 @@ public final class ChatThread {
             }
             if requiresCompleteReply {
                 requestFailure = current?.drawFailure ?? Self.message(for: error)
-            } else if !(error is OpenUIError) || current?.drawFailure == nil {
+            } else if !(error is ChatError) || current?.drawFailure == nil {
                 requestFailure = Self.message(for: error)
             }
         } catch {}
 
-        // A stopped answer is drawn too, in a task the stop doesn't cancel.
-        if let answer = current { await Task { await answer.finish() }.value }
+        // A stopped answer is drawn as complete too.
+        current?.finish()
         let failure = requestFailure ?? (requiresCompleteReply ? current?.drawFailure : nil)
         if let failure, conversation != nil || !stopRequested {
             error = failure
@@ -229,11 +228,11 @@ public final class ChatThread {
             try Task.checkCancellation()
             switch message.role {
             case .user:
-                let parsed = try? await library.core.parseMessage(message.content)
+                let parsed = OpenUIMessage.parse(message.content)
                 restored.append(.user(UserTurn(rawText: message.content, text: message.content, parsed: parsed)))
             case .assistant:
-                let answer = try makeAssistant(requiresCompleteReply: false)
-                try await answer.restore(message.content)
+                let answer = makeAssistant()
+                answer.restore(message.content)
                 restored.append(.assistant(answer))
             case .system:
                 continue
@@ -282,188 +281,137 @@ public final class ChatThread {
 
     private func receive(_ delta: String, requiresCompleteReply: Bool) async throws {
         if let current {
-            try await current.receive(delta)
+            try current.receive(delta)
             return
         }
-        let turn = try makeAssistant(requiresCompleteReply: requiresCompleteReply)
-        turn.refusesDraw = refusesDraw
-        if requiresCompleteReply {
-            // A draw can fail while the reader is waiting for another event.
-            turn.onDrawRefusal = { [weak self] in self?.run?.cancel() }
-        }
+        let turn = makeAssistant()
         turns.append(.assistant(turn))
         current = turn
-        try await turn.receive(delta)
+        try turn.receive(delta)
     }
 
-    private func makeAssistant(requiresCompleteReply: Bool) throws -> AssistantTurn {
-        let turn = try AssistantTurn(library: library, requiresCompleteReply: requiresCompleteReply)
-        turn.live.onHostEvent = { [weak self] event in self?.handle(event) }
-        return turn
+    private func makeAssistant() -> AssistantTurn {
+        AssistantTurn(library: library) { [weak self] action in self?.perform(action) }
     }
 
     static func message(for error: any Error) -> String {
-        let message = (error as? GatewayError)?.message ?? (error as? OpenUIError)?.message ?? error.localizedDescription
+        let message = (error as? GatewayError)?.message ?? (error as? ChatError)?.message ?? error.localizedDescription
         return message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Template.errorFallback : message
     }
 }
 
-/// One answer: the raw text it streamed and the live program it is drawn
-/// from. The session takes each delta before the next is read, so the text
-/// holds only what the session accepted; drawing follows behind, and the
-/// deltas that arrive during one draw are drawn together by the next (#206).
+/// What a press in a drawn answer asks the app to do.
+public enum ChatAction: Equatable, Sendable {
+    /// Send the press as the next user turn: `@ToAssistant`, or a button
+    /// without an action. `formState` is the press's form (or the answer's
+    /// state outside a form), `context` the action's context value.
+    case continueConversation(label: String, formState: JSONValue?, context: JSONValue?)
+    /// Open a link, as the model wrote it.
+    case openURL(String)
+
+    /// The runtime's event as the app's action; nil for a library action,
+    /// which the app does not handle.
+    init?(_ event: OpenUIActionEvent) {
+        switch event {
+        case .continueConversation:
+            let formState = event.formState.flatMap { try? JSONValue.parse($0.json) }
+            let context = event.params[key: "context"].flatMap { try? JSONValue.parse($0.jsonString) }
+            self = .continueConversation(label: event.humanFriendlyMessage, formState: formState, context: context)
+        case let .openURL(url, _):
+            self = .openURL(url.absoluteString)
+        case .custom:
+            return nil
+        }
+    }
+}
+
+/// One answer: the raw text it streamed and the OpenUI session that draws
+/// it. The session takes the answer's program, the content section of the
+/// text (`OpenUIMessage.parse`), as it grows; it parses the deltas of one
+/// main-actor turn together and redraws what changed.
 @MainActor @Observable
 public final class AssistantTurn: Identifiable {
     public let id = UUID()
-    /// The answer as the session accepted it.
+    /// The answer as the app accepted it.
     public private(set) var rawText = ""
-    public let live: LiveProgram
-    /// Why the answer could not be drawn, if it could not: the session's own
-    /// message, such as its refusal of a response past its program-size
-    /// limit.
+    /// The runtime of this answer, shown with `OpenUIView(session:)`.
+    public let session: OpenUISession
+    /// Why the answer ended before its end, if it did: it grew past
+    /// `maxBytes`.
     public private(set) var drawFailure: String?
-    /// How many streaming draws ran, for tests.
-    @ObservationIgnored private(set) var draws = 0
-    /// For tests: given the number of a streaming draw that succeeded, a
-    /// refusal to report in its place, as the session reports one for a
-    /// limit it reaches only when drawing.
-    @ObservationIgnored var refusesDraw: (@MainActor (Int) -> OpenUIError?)?
 
-    /// Text the session refused for a reason other than one of its limits:
-    /// kept, as the app always kept it, and handed over again with the next
-    /// delta, so the session reads the whole text. Reading refuses only for
-    /// limits today; this keeps the app and the session in step should that
-    /// change.
-    @ObservationIgnored private var untaken = ""
-    /// The draw that is running, if one is.
-    @ObservationIgnored private var drawing: Task<Void, Never>?
-    /// The session took text that is not drawn yet.
-    @ObservationIgnored private var undrawn = false
-    @ObservationIgnored private var drawRefusal: OpenUIError?
-    @ObservationIgnored var onDrawRefusal: (@MainActor () -> Void)?
-    @ObservationIgnored private let requiresCompleteReply: Bool
-    /// How much of the text the last streaming draw that succeeded drew.
-    @ObservationIgnored private var drawnBytes = 0
-    @ObservationIgnored private var finished = false
+    /// The longest answer the app takes: the runtime's message limit
+    /// (`OpenUILimits.messageBytes`, 1 MiB). The runtime would cut a longer
+    /// one; the app ends the answer there instead, so reading stops and the
+    /// request is cancelled.
+    static let maxBytes = OpenUILimits.default.messageBytes
+    static let tooLong = ChatError(.limitExceeded, "The answer is longer than the 1 MiB the app draws.")
 
-    init(library: ChatLibrary, requiresCompleteReply: Bool) throws(OpenUIError) {
-        self.requiresCompleteReply = requiresCompleteReply
-        live = try LiveProgram(library: library.library, promptSpec: library.promptSpec)
-        live.isStreaming = true
+    /// UTF-8 bytes of `rawText` the session has as its program, while no
+    /// marker line has been seen. Then the program is a prefix of the text,
+    /// and each delta is appended rather than the whole text parsed again.
+    @ObservationIgnored private var sentBytes = 0
+    /// A `]]>` appeared: the program is read with the message protocol.
+    @ObservationIgnored private var framed = false
+
+    init(library: ChatLibrary, onAction: @escaping @MainActor (ChatAction) -> Void) {
+        session = OpenUISession(library: library.library, onAction: { event in
+            if let action = ChatAction(event) { onAction(action) }
+        })
     }
 
-    func restore(_ text: String) async throws(OpenUIError) {
-        try await live.show(response: text, streaming: false)
-        live.isStreaming = false
-        finished = true
+    /// Shows a stored answer, complete.
+    func restore(_ text: String) {
         rawText = text
+        framed = true
+        session.update(source: OpenUIMessage.parse(text).content, isStreaming: false)
     }
 
-    /// Hands `delta` to the session, to be drawn by the next draw. A limit
-    /// refusal keeps the text as it was. Other refusals may be retried with
-    /// the next local composer delta. A stored turn or an action requires
-    /// every delta to be accepted.
-    func receive(_ delta: String) async throws(OpenUIError) {
-        if let drawRefusal { throw drawRefusal }
-        let piece = untaken + delta
-        let refusal: OpenUIError?
-        do {
-            try await live.append(response: piece, streaming: true)
-            refusal = nil
-        } catch {
-            refusal = error
+    /// Takes `delta` and gives the session the program so far. A delta that
+    /// would take the answer past `maxBytes` is refused: the answer ends at
+    /// the text before it.
+    func receive(_ delta: String) throws(ChatError) {
+        if drawFailure != nil { throw Self.tooLong }
+        guard rawText.utf8.count + delta.utf8.count <= Self.maxBytes else {
+            drawFailure = Self.tooLong.message
+            throw Self.tooLong
         }
-        // A draw refused while this delta was being taken ended the answer
-        // at the text it drew and cut the text back to it: adding the delta
-        // now would leave a gap.
-        if let drawRefusal { throw drawRefusal }
-        if let refusal {
-            if refusal.kind == .limitExceeded || requiresCompleteReply {
-                drawFailure = refusal.message
-                throw refusal
-            }
-            untaken = piece
-        } else {
-            untaken = ""
-        }
+        let tail = rawText.utf8.suffix(2)
         rawText += delta
-        draw()
-    }
-
-    /// Draws what the session has taken, unless drawing is under way: then
-    /// the next draw takes in everything taken by the time it starts.
-    ///
-    /// A draw holds the main actor and the core's thread, which taking a
-    /// delta needs too, so while one runs no delta is taken. After each draw
-    /// the next waits (`pause(afterDrawThatTook:)`), and the deltas taken
-    /// meanwhile are drawn together. A slow answer is drawn delta by delta,
-    /// as before; a fast one is drawn less often as it grows, rather than
-    /// once per delta at a cost that grows with it.
-    private func draw() {
-        undrawn = true
-        guard drawing == nil else { return }
-        drawing = Task {
-            while undrawn && !finished && drawRefusal == nil {
-                undrawn = false
-                let started = ContinuousClock.now
-                await drawTaken()
-                if finished { break }
-                try? await Task.sleep(for: Self.pause(afterDrawThatTook: ContinuousClock.now - started))
-            }
-            drawing = nil
+        if !framed, (String(decoding: tail, as: UTF8.self) + delta).contains("]]>") { framed = true }
+        if framed {
+            session.update(source: OpenUIMessage.parse(rawText, streaming: true).content, isStreaming: true)
+            return
         }
-    }
-
-    /// How long the next streaming draw waits after one: as long as that
-    /// draw took. The pause comes from the draws' own cost, not from a
-    /// number in the app.
-    ///
-    /// Why: drawing then gets at most half the time, however long the
-    /// answer, so taking deltas, and with it reading, is never starved.
-    ///
-    /// The review of #206 measured the alternatives against it:
-    /// - Drawing again right after a draw, with only a `Task.yield`, is as
-    ///   slow as drawing every delta was: 31 KB took 12.6 s, 106 KB 125.8 s.
-    /// - Buffering the deltas that arrive during a draw, with no timed wait,
-    ///   matches its speed, but stop latency doubles: 206 ms at 106 KB
-    ///   against 82–93 ms, and 1.30 s at 1 MiB against 0.65 s.
-    /// - That buffered form also reads ahead of what the session has taken:
-    ///   18.5 KB ahead at a stop at 71.6 KB, and 1.51 MB read against
-    ///   1.29 MB in the endless case, which breaks #150's "nothing read
-    ///   ahead".
-    private static func pause(afterDrawThatTook drawTook: Duration) -> Duration {
-        drawTook
-    }
-
-    /// A draw the session refuses for one of its limits ends the answer at
-    /// the last text that drew, as a refused delta always did: reading stops,
-    /// which cancels the request, and the finished draw shows that text.
-    private func drawTaken() async {
-        draws += 1
-        do throws(OpenUIError) {
-            let step = try await live.showResponse(streaming: true)
-            if let refusal = refusesDraw?(draws) { throw refusal }
-            drawnBytes = step.response?.sourceByteCount ?? drawnBytes
-        } catch where error.kind == .limitExceeded || requiresCompleteReply {
-            drawFailure = error.message
-            drawRefusal = error
-            rawText = String(decoding: rawText.utf8.prefix(drawnBytes), as: UTF8.self)
-            untaken = ""
-            onDrawRefusal?()
-        } catch {}
+        // Without a marker the program is the text, less a last line that
+        // may still become a marker (and the `\r` before it).
+        let bytes = rawText.utf8
+        var programEnd = bytes.endIndex
+        var lineStart = bytes.endIndex
+        var lineLength = 0
+        while lineStart > bytes.startIndex, lineLength <= OpenUIMessage.prefix.utf8.count {
+            let before = bytes.index(before: lineStart)
+            if bytes[before] == UInt8(ascii: "\n") { break }
+            lineStart = before
+            lineLength += 1
+        }
+        if lineLength > 0, lineLength <= OpenUIMessage.prefix.utf8.count,
+           OpenUIMessage.prefix.utf8.starts(with: bytes[lineStart...]) {
+            programEnd = lineStart == bytes.startIndex ? lineStart : bytes.index(before: lineStart)
+            if programEnd > bytes.startIndex, bytes[bytes.index(before: programEnd)] == UInt8(ascii: "\r") {
+                programEnd = bytes.index(before: programEnd)
+            }
+        }
+        let end = bytes.distance(from: bytes.startIndex, to: programEnd)
+        guard end > sentBytes else { return }
+        let from = bytes.index(bytes.startIndex, offsetBy: sentBytes)
+        session.append(String(decoding: bytes[from..<programEnd], as: UTF8.self))
+        sentBytes = end
     }
 
     /// Draws the answer as complete: after it streamed to the end, stopped,
-    /// failed or was refused. A stored turn or an action settles its pending
-    /// streaming draw first so any refusal is accounted for before commit.
-    func finish() async {
-        finished = true
-        if requiresCompleteReply { await drawing?.value }
-        live.isStreaming = false
-        do {
-            try await live.show(response: rawText, streaming: false)
-        } catch {
-            if drawFailure == nil { drawFailure = error.message }
-        }
+    /// failed or was refused.
+    func finish() {
+        session.update(source: OpenUIMessage.parse(rawText).content, isStreaming: false)
     }
 }

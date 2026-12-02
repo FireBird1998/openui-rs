@@ -1,4 +1,4 @@
-import OpenUINative
+import OpenUI
 import SwiftUI
 
 /// The app's window: load the library and open a workspace for the saved key.
@@ -39,7 +39,7 @@ public struct ChatWindow: View {
             workspace = nil
             loadFailure = nil
             do {
-                if library == nil { library = try await ChatLibrary.reactUI() }
+                if library == nil { library = try ChatLibrary.intelligentUI() }
                 try Task.checkCancellation()
                 guard let library else { return }
                 let keyStore = keySettings.store
@@ -48,6 +48,15 @@ public struct ChatWindow: View {
                                         storage: ThesysConversations(keyStore: keyStore, transport: transport),
                                         preferences: preferences)
                 workspace = chats
+                #if DEBUG
+                // A debug build started with CHAT_REPLAY_ANSWER (an OpenUI
+                // Lang answer) shows it in the blank thread, with no request,
+                // so a build can be checked without a key.
+                if let answer = ProcessInfo.processInfo.environment["CHAT_REPLAY_ANSWER"] {
+                    try await chats.thread.restore([ChatMessage(.user, "Replay a recorded answer"),
+                                                    ChatMessage(.assistant, answer)])
+                }
+                #endif
                 if keySettings.hasKey { await chats.loadThreads() }
             } catch is CancellationError {
             } catch {
@@ -149,15 +158,15 @@ struct UserBubble: View {
     }
 }
 
-/// An answer drawn from its program; text outside the program is not
-/// shown, and an answer with no program is an empty bubble, as upstream. An
-/// answer that could not be drawn shows why under it.
+/// An answer drawn from its program by its OpenUI session; text outside the
+/// program is not shown, and an answer with no program is an empty bubble,
+/// as upstream. An answer that ended early shows why under it.
 private struct AnswerBubble: View {
     let answer: AssistantTurn
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ElementView(live: answer.live)
+            OpenUIView(session: answer.session)
             // The template has no failed drawing; the app shows why in the
             // same danger callout it uses for a failed request.
             if let failure = answer.drawFailure {

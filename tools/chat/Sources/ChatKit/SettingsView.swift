@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings for the system message, the Thesys API key and MCP servers.
+/// Settings for the Thesys API key and MCP servers.
 public struct SettingsView: View {
     @State private var settings: KeySettings
     @State private var mcp: MCPSettings
@@ -19,14 +19,7 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        @Bindable var preferences = preferences
         Form {
-            Section {
-                Picker("Prompt mode", selection: $preferences.promptMode) {
-                    Text("Cloud prompt").tag(ChatPromptMode.cloud)
-                    Text("Full prompt").tag(ChatPromptMode.full)
-                }
-            }
             Section {
                 SecureField("Thesys API key", text: $settings.draft)
                     .onSubmit { settings.save() }

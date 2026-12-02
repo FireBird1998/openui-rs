@@ -1,7 +1,9 @@
 // swift-tools-version: 6.0
 // The chat app: a sandboxed Mac app that asks the Thesys Gateway for answers
-// in OpenUI Lang and draws them natively with OpenUINative. Build it with
-// scripts/chat.sh, which builds the core's binding first.
+// in OpenUI Lang and draws them natively with upstream's Swift OpenUI runtime
+// (`swift-lang`) and its Intelligent UI library (`intelligent-ui-swift`),
+// both from a local checkout of thesysdev/openui at ~/thesys/openui. The app
+// does not link the core's Rust binding. Build it with scripts/chat.sh.
 import PackageDescription
 
 let package = Package(
@@ -11,7 +13,8 @@ let package = Package(
         .executable(name: "Chat", targets: ["Chat"]),
     ],
     dependencies: [
-        .package(path: "../../swift/OpenUINative"),
+        .package(path: "../../../../thesys/openui/packages/swift-lang"),
+        .package(path: "../../../../thesys/openui/packages/libraries/intelligent-ui-swift"),
         // Test support only, for the test target below.
         .package(path: "../../swift/SwiftTestSupport"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
@@ -21,7 +24,8 @@ let package = Package(
         .target(
             name: "ChatKit",
             dependencies: [
-                .product(name: "OpenUINative", package: "OpenUINative"),
+                .product(name: "OpenUI", package: "swift-lang"),
+                .product(name: "OpenUIIntelligentUI", package: "intelligent-ui-swift"),
                 .product(name: "MCP", package: "swift-sdk"),
             ],
             resources: [.copy("Library")]
@@ -29,6 +33,7 @@ let package = Package(
         .executableTarget(name: "Chat", dependencies: ["ChatKit"]),
         .testTarget(name: "ChatKitTests", dependencies: [
             "ChatKit", .product(name: "SwiftTestSupport", package: "SwiftTestSupport"),
+            .product(name: "OpenUI", package: "swift-lang"),
         ], resources: [.copy("Recordings")]),
     ]
 )

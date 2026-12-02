@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import OpenUINative
 
 @MainActor @Observable
 final class MCPSettings {

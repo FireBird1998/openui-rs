@@ -1,5 +1,4 @@
 import Foundation
-import OpenUINative
 
 public struct UserTurn: Identifiable {
     public let id = UUID()

@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import OpenUINative
 
 struct Conversation: Identifiable, Equatable, Sendable {
     let id: String
@@ -233,7 +232,7 @@ actor ThesysConversations {
             var data: [UInt8] = []
             for try await byte in response.body {
                 guard data.count < defaultHostByteLimit else {
-                    throw OpenUIError.hostInputByteLimitExceeded
+                    throw ChatError.hostInputByteLimitExceeded
                 }
                 data.append(byte)
             }
@@ -242,7 +241,7 @@ actor ThesysConversations {
                 throw Self.invalidResponse
             }
             return result
-        } catch let error as OpenUIError {
+        } catch let error as ChatError {
             throw error
         } catch {
             let shown = ThesysGateway.shown(error, hiding: key)

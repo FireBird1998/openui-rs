@@ -1,44 +1,33 @@
 import Foundation
-import OpenUINative
+import OpenUI
+import OpenUIIntelligentUI
 
-/// The component library answers are drawn with and the two system messages
-/// the core generates for it. The chat app starts in cloud prompt mode, as
-/// upstream's openui-cloud template does (#129, amendment 1).
-/// The two files in `Library/` are copies of the
-/// corpus's `conformance/imported/schemas/react-ui.json` (the library's JSON
-/// Schema) and `conformance/prompts/react-ui-schema.json` (its prompt spec
-/// and prompt options, the same as the template's `src/generated/spec.json`);
-/// a test keeps them equal.
+/// The component library answers are drawn with and the system message that
+/// asks for it: upstream's Intelligent UI library drawn by its Swift port
+/// (`intelligent-ui-swift`), in full prompt mode. The Gateway's cloud prompt
+/// mode names react-ui's library, which this one is not, so the app sends
+/// the whole prompt.
+///
+/// The Swift runtime writes no prompt (upstream builds it on a backend with
+/// lang-core's `generateSystemPrompt`), so the app ships lang-core's prompt
+/// for this library as `Library/intelligent-ui-prompt.txt`: a copy of
+/// intelligent-ui-swift's `Tests/OpenUIIntelligentUITests/Fixtures/expected-prompt.txt`,
+/// which that package's tests keep equal to lang-core's output for its spec.
+/// A test keeps the copy equal to the checkout's file.
 public struct ChatLibrary: Sendable {
-    public let core: Core
-    public let library: Library
-    /// The prompt spec, which says which props are bindings.
-    public let promptSpec: String
-    /// The cloud config block that is sent as the system message.
+    /// The library each answer's session draws with.
+    public let library: OpenUILibrary
+    /// The system message sent with every request.
     public let systemPrompt: String
-    let fullSystemPrompt: String
 
-    /// react-ui's library with the template's cloud config block and the
-    /// full system prompt from the same spec.
-    public static func reactUI(core: Core = Core()) async throws -> ChatLibrary {
-        let schema = try resource("react-ui-schema")
-        let promptSpec = try resource("react-ui-spec")
-        let spec: JSONValue
-        do { spec = try JSONValue.parse(promptSpec) } catch { throw OpenUIError(.invalidPromptSpec, error.description) }
-        let options = spec["promptOptions"]
-        let strings: (String) -> [String]? = { key in options?[key]?.array?.compactMap(\.string) }
-        let systemPrompt = try await core.cloudConfigBlock(
-            library: spec["library"],
-            options: CloudPromptOptions(examples: strings("examples"), preamble: options?["preamble"]?.string,
-                                        additionalRules: strings("additionalRules")))
-        let fullSystemPrompt = try await core.systemPrompt(spec: promptSpec)
-        return ChatLibrary(core: core, library: try await core.library(schema: schema),
-                           promptSpec: promptSpec, systemPrompt: systemPrompt, fullSystemPrompt: fullSystemPrompt)
+    /// The Intelligent UI library and its lang-core system prompt.
+    public static func intelligentUI() throws -> ChatLibrary {
+        ChatLibrary(library: IntelligentUI.library, systemPrompt: try resource("intelligent-ui-prompt", extension: "txt"))
     }
 
-    static func resource(_ name: String) throws -> String {
-        guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Library") else {
-            throw OpenUIError(.invalidSchema, "the app has no \(name).json")
+    static func resource(_ name: String, extension ext: String) throws -> String {
+        guard let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Library") else {
+            throw ChatError(.missingResource, "the app has no \(name).\(ext)")
         }
         return try String(contentsOf: url, encoding: .utf8)
     }

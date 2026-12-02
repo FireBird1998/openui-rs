@@ -1,5 +1,4 @@
 import Foundation
-import OpenUINative
 import Synchronization
 
 /// Gives the SDK a bounded response before it starts decoding JSON or SSE.

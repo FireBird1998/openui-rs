@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import MCP
-import OpenUINative
 import Synchronization
 
 struct MCPRegistration: Codable, Equatable, Sendable {
