@@ -37,9 +37,9 @@ private func collect(_ stream: any AsyncSequence<String, any Error>) async -> (t
                                     transport: RecordedTransport(try .named("streamed-answer")))
         let (text, error) = await collect(gateway.answer(request))
         #expect(error == nil)
-        #expect(text == "root = Stack([title, card])\n"
-            + "title = TextContent(\"Paris\", \"large-heavy\")\n"
-            + "card = Card([TextContent(\"Paris is the capital of France.\")])")
+        #expect(text == "root = Col([title, card])\n"
+            + "title = Title(\"Paris\", \"lg\")\n"
+            + "card = Card([Text(\"Paris is the capital of France.\")])")
     }
 
     @Test func anHTTPErrorCarriesTheGatewaysMessageAndStatus() async throws {
@@ -54,7 +54,7 @@ private func collect(_ stream: any AsyncSequence<String, any Error>) async -> (t
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey),
                                     transport: RecordedTransport(try .named("error-mid-stream")))
         let (text, error) = await collect(gateway.answer(request))
-        #expect(text.hasPrefix("root = Stack([title, card])\n"))
+        #expect(text.hasPrefix("root = Col([title, card])\n"))
         #expect(error as? GatewayError == GatewayError("The model is overloaded. Try again later."))
     }
 

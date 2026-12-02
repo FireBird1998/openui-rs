@@ -1,5 +1,5 @@
 import Foundation
-import OpenUINative
+import OpenUI
 import Testing
 @testable import ChatKit
 
@@ -18,7 +18,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let recording = try Recording.named("streamed-answer")
         let transport = RecordedTransport(recording, recording, recording, recording)
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport)
-        let library = try await ChatLibrary.reactUI()
+        let library = try ChatLibrary.intelligentUI()
         let first = ChatThread(library: library, gateway: gateway, preferences: preferences)
         let second = ChatThread(library: library, gateway: gateway, preferences: preferences)
 
@@ -51,7 +51,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let preferences = ChatPreferences(store: store)
         let transport = RecordedTransport(try .named(recording), try .named("streamed-answer"))
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport)
-        let library = try await ChatLibrary.reactUI()
+        let library = try ChatLibrary.intelligentUI()
         let thread = ChatThread(library: library, gateway: gateway, preferences: preferences)
         thread.send("Use the default")
         await thread.waitUntilIdle()
@@ -79,7 +79,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let preferences = ChatPreferences(store: store)
         preferences.selectModel(selected)
         let transport = RecordedTransport(try .named(recording))
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(),
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(),
                                 gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport),
                                 preferences: preferences)
         thread.send("Hello")
@@ -112,7 +112,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let preferences = ChatPreferences(store: store)
         let chunk = status == 200 ? "data: \(body)\n\n" : body
         let transport = RecordedTransport(Recording(status: status, chunks: [chunk]))
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(),
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(),
                                 gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport),
                                 preferences: preferences)
         thread.send("Hello")
@@ -130,7 +130,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let body = #"{"error":{"code":"model_not_found","message":"The model anthropic/claude-sonnet-5.5 is unavailable for key \#(testKey)."}} "#
         let transport = RecordedTransport(Recording(status: 404, chunks: [body]))
         let preferences = ChatPreferences(store: MemoryPreferences())
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(),
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(),
                                 gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport),
                                 preferences: preferences)
         thread.send("Hello")
@@ -150,7 +150,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         let transport = ProbedTransport(status: 404, body: cappedBody + (heldOpen ? "" : "x"),
                                         remaining: heldOpen ? remaining : nil)
         let preferences = ChatPreferences(store: MemoryPreferences())
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(),
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(),
                                 gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport),
                                 preferences: preferences)
         thread.send("Hello")
@@ -165,45 +165,28 @@ final class MemoryPreferences: ChatPreferenceStore {
         #expect(preferences.modelID == "google/gemini-3.6-flash-free")
     }
 
-    @Test func eachPromptModeSendsTheExactCoreGeneratedSystemMessage() async throws {
+    @Test func everyRequestSendsTheIntelligentUIPromptInFull() async throws {
         let store = MemoryPreferences()
         let preferences = ChatPreferences(store: store)
         let recording = try Recording.named("streamed-answer")
-        let transport = RecordedTransport(recording, recording, recording, recording)
-        let library = try await ChatLibrary.reactUI()
+        let transport = RecordedTransport(recording, recording)
+        let library = try ChatLibrary.intelligentUI()
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport)
         let thread = ChatThread(library: library, gateway: gateway, preferences: preferences)
-        #expect(preferences.promptMode == .cloud)
-        thread.send("Use cloud")
+        thread.send("First")
         await thread.waitUntilIdle()
-        preferences.promptMode = .full
-        thread.send("Use full")
-        await thread.waitUntilIdle()
-
         let relaunched = ChatThread(library: library, gateway: gateway, preferences: ChatPreferences(store: store))
-        relaunched.send("Use the launch default")
+        relaunched.send("After a relaunch")
         await relaunched.waitUntilIdle()
-        #expect(preferences.promptMode == .full)
 
-        preferences.promptMode = .cloud
-        thread.send("Back to cloud")
-        await thread.waitUntilIdle()
-
-        let cloud = try promptGolden("react-ui-cloud")
-        let full = try promptGolden("react-ui-schema")
+        let prompt = Array(try ChatLibrary.resource("intelligent-ui-prompt", extension: "txt").utf8)
         let sent = try transport.sent.map {
             let system = try #require(try JSONValue.parse($0.bodyText)["messages"]?.array?.first)
             #expect(system["role"]?.string == "system")
             return Array(try #require(system["content"]?.string).utf8)
         }
-        #expect(sent.elementsEqual([cloud, full, cloud, cloud], by: ==))
-    }
-
-    private func promptGolden(_ name: String) throws -> [UInt8] {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("conformance/golden/prompts/\(name).json"), encoding: .utf8)
-        return Array(try #require(try JSONValue.parse(source)["prompt"]?.string).utf8)
+        #expect(sent.count == 2)
+        #expect(sent.allSatisfy { $0 == prompt })
     }
 
     @Test func theModelMenuUsesTheTemplateGroupsAndLabelsWithSonnet55Added() {
@@ -246,7 +229,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         defer { release.finish() }
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey),
                                     transport: DelayedResponse(recorded: recorded, ready: ready))
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(), gateway: gateway, preferences: preferences)
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(), gateway: gateway, preferences: preferences)
         thread.send("Use the old selection")
         try #require(await eventually { recorded.sent.count == 1 })
         preferences.selectModel("openai/gpt-5.4-mini")
@@ -269,7 +252,7 @@ final class MemoryPreferences: ChatPreferenceStore {
         defer { release.finish() }
         let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey),
                                     transport: DelayedResponse(recorded: recorded, ready: ready))
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(), gateway: gateway, preferences: preferences)
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(), gateway: gateway, preferences: preferences)
         thread.send("Use the old selection")
         try #require(await eventually { recorded.sent.count == 1 })
         #expect(try JSONValue.parse(recorded.sent[0].bodyText)["model"]?.string == Template.defaultModel)

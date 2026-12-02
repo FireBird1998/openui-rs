@@ -1,5 +1,6 @@
 import Foundation
-import OpenUINative
+import OpenUI
+import OpenUIIntelligentUI
 import Synchronization
 @testable import ChatKit
 
@@ -162,7 +163,7 @@ extension URLRequest {
 /// the bytes read and notices when the reader lets the body go, which is how
 /// the request is cancelled.
 final class EndlessTransport: HTTPTransport {
-    static let head = "root = Stack([title])\ntitle = TextContent(\"Endless\")\n"
+    static let head = "root = Col([title])\ntitle = Title(\"Endless\")\n"
     let bytesRead = Counter()
     let released = Flag()
     /// How many characters each statement's string holds after the head.
@@ -231,4 +232,37 @@ final class Counter: Sendable {
     private let value = Mutex(0)
     func add(_ n: Int) { value.withLock { $0 += n } }
     var count: Int { value.withLock { $0 } }
+}
+
+/// The text of every Title and Text the session's tree holds, in order:
+/// what an answer draws, read from the runtime without a window.
+@MainActor
+func drawnTexts(_ session: OpenUISession) -> [String] {
+    var texts: [String] = []
+    var pending: [OpenUINodeInfo] = session.rootNode.map { [$0] } ?? []
+    while let node = pending.popLast() {
+        if node.typeName == "Title" || node.typeName == "Text" {
+            if let text = node.props.first(where: { $0.name == "text" })?.value.displayString {
+                texts.append(text)
+            } else {
+                let scalars = node.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
+                    if case let .scalar(value) = entry { value.displayString } else { nil }
+                }
+                texts.append(scalars.joined())
+            }
+        }
+        let children = node.slots.flatMap { $0.items.joined() }.compactMap { entry -> OpenUINodeInfo? in
+            if case let .child(child) = entry { child } else { nil }
+        }
+        pending.append(contentsOf: children.reversed())
+    }
+    return texts
+}
+
+/// The component types of the root's direct children, in order.
+@MainActor
+func childTypes(_ session: OpenUISession) -> [String] {
+    session.rootNode?.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
+        if case let .child(child) = entry { child.typeName } else { nil }
+    } ?? []
 }

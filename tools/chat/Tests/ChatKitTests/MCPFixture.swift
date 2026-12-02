@@ -1,7 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
-import OpenUINative
+import OpenUI
 import Synchronization
 @testable import ChatKit
 

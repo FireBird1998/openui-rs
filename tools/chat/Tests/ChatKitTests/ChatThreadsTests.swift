@@ -1,5 +1,5 @@
 import Foundation
-import OpenUINative
+import OpenUI
 import Testing
 import Synchronization
 @testable import ChatKit
@@ -33,8 +33,9 @@ import Synchronization
         #expect(reopened.selectedID == "created")
         let drawn = try #require(assistant(in: reopened.thread))
         #expect(drawn.rawText == recordedAnswer)
-        #expect(drawn.live.root?.typeName == "Stack")
-        #expect(!drawn.live.isStreaming)
+        #expect(drawn.session.rootNode?.typeName == "Col")
+        #expect(drawnTexts(drawn.session) == ["Recorded"])
+        #expect(!drawn.session.isStreaming)
         #expect(drawn.drawFailure == nil)
         let click = try await recordedClick()
         #expect(reopened.thread.send(click))
@@ -115,15 +116,10 @@ import Synchronization
         await chats.loadThreads()
         await chats.open("created")
         let answer = try #require(assistant(in: chats.thread))
-        let stack = try #require(answer.live.root)
-        guard case let .list(children)? = stack.props.first(where: { $0.name == "children" })?.value,
-              case let .element(button)? = children.first else {
-            Issue.record("Restored answer did not render its button")
-            return
-        }
-        #expect(button.typeName == "Button")
+        #expect(childTypes(answer.session) == ["Button"])
 
-        try answer.live.run("action", of: button, message: "Next")
+        // The press as the runtime reports `@ToAssistant("Next", 0)`.
+        chats.thread.perform(.continueConversation(label: "Next", formState: nil, context: .number(0)))
         await chats.thread.waitUntilIdle()
 
         #expect(transport.sent.suffix(2).map { $0.url?.path } ==
@@ -197,7 +193,7 @@ import Synchronization
         let deleting = Task { await chats.delete("created") }
         try #require(await eventually { transport.sent.last?.httpMethod == "DELETE" })
         finishReply.set()
-        try #require(await eventually { assistant(in: active)?.live.isStreaming == false })
+        try #require(await eventually { assistant(in: active)?.session.isStreaming == false })
         #expect(appends(in: transport).isEmpty)
         finishDelete.set()
         await deleting.value
@@ -284,14 +280,13 @@ import Synchronization
         #expect(transport.sent.count == 4)
         #expect(ChatPreferences(store: store).modelID == "google/gemini-3.6-flash-free")
 
-        preferences.promptMode = .full
         #expect(chats.thread.send("Next"))
         await chats.thread.waitUntilIdle()
         #expect(chats.thread.error == nil)
         let request = try #require(transport.sent.dropLast().last)
         let json = try JSONValue.parse(request.bodyText)
         #expect(json["model"]?.string == "google/gemini-3.6-flash-free")
-        let fullPrompt = try #require(try JSONValue.parse(conformance("golden/prompts/react-ui-schema.json"))["prompt"]?.string)
+        let fullPrompt = try ChatLibrary.intelligentUI().systemPrompt
         let system = try #require(json["messages"]?.array?.first)
         #expect(system["role"]?.string == "system")
         let sentPrompt = try #require(system["content"]?.string)
@@ -431,7 +426,7 @@ import Synchronization
         await chats.open("created")
         let active = chats.thread
         await chats.open("older")
-        #expect(chats.storageError == "response bundle exceeds the program-size limit")
+        #expect(chats.storageError == AssistantTurn.tooLong.message)
         let sameThread = chats.thread === active
         #expect(sameThread)
         #expect(chats.selectedID == "created")
@@ -483,7 +478,7 @@ import Synchronization
 
     private func workspace(_ transport: RecordedTransport, keyStore: any APIKeyStore = InMemoryKeyStore(testKey),
                            preferences: ChatPreferences = ChatPreferences(store: MemoryPreferences())) async throws -> ChatThreads {
-        ChatThreads(library: try await ChatLibrary.reactUI(),
+        ChatThreads(library: try ChatLibrary.intelligentUI(),
                     gateway: ThesysGateway(keyStore: keyStore, transport: transport),
                     storage: ThesysConversations(keyStore: keyStore, transport: transport),
                     preferences: preferences)

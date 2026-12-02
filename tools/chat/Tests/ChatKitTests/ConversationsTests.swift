@@ -1,5 +1,5 @@
 import Foundation
-import OpenUINative
+import OpenUI
 import Testing
 @testable import ChatKit
 
@@ -90,7 +90,7 @@ struct ConversationsTests {
         let oversized = Recording(status: 200, chunks: [String(repeating: " ", count: defaultHostByteLimit) + "{}"])
         let transport = try RecordedTransport(.named("threads-token"), oversized)
         let storage = ThesysConversations(keyStore: InMemoryKeyStore(testKey), transport: transport)
-        await #expect(throws: OpenUIError(.limitExceeded, "host input byte limit")) {
+        await #expect(throws: ChatError(.limitExceeded, "host input byte limit")) {
             _ = try await storage.list()
         }
     }
@@ -108,10 +108,10 @@ struct ConversationsTests {
     }
 }
 
-let recordedAnswer = "]]>openui:content\nroot = Stack([TextContent(\"Recorded\")])\n\n]]>openui:end"
+let recordedAnswer = "]]>openui:content\nroot = Col([Text(\"Recorded\")])\n\n]]>openui:end"
 
 func recordedClick() async throws -> String {
-    let message = try await Core().buildActionUserMessage(label: "Next", context: .number(0))
+    let message = OpenUIMessage.actionUserMessage(label: "Next", formState: nil, context: .number(0))
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../..", directoryHint: .isDirectory)
     let url = repo.appending(path: "conformance/golden/action-messages.json")

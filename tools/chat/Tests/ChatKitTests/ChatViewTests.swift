@@ -1,5 +1,5 @@
 import AppKit
-import OpenUINative
+import OpenUI
 import SwiftUI
 import Testing
 @testable import ChatKit
@@ -15,7 +15,7 @@ import Testing
     ])
     func theWelcomeShowsTemplateCopyAndAStarterSendsImmediately(label: String, prompt: String) async throws {
         let transport = RecordedTransport(try .named("streamed-answer"))
-        let thread = ChatThread(library: try await ChatLibrary.reactUI(),
+        let thread = ChatThread(library: try ChatLibrary.intelligentUI(),
                                 gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport))
         let view = MountedChatContent(ChatView(thread: thread), width: 700, height: 480)
         defer { view.close() }

@@ -1,6 +1,6 @@
 {
   "status": 200,
   "chunks": [
-    "data: {\"choices\":[{\"delta\":{\"content\":\"]]>openui:content\\nroot = Stack([TextContent(\\\"Recorded\\\")])\\n\\n]]>openui:end\"}}]}\n\ndata: [DONE]\n\n"
+    "data: {\"choices\":[{\"delta\":{\"content\":\"]]>openui:content\\nroot = Col([Text(\\\"Recorded\\\")])\\n\\n]]>openui:end\"}}]}\n\ndata: [DONE]\n\n"
   ]
 }
