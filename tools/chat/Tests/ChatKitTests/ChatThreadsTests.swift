@@ -1,5 +1,6 @@
 import Foundation
-import OpenUI
+@testable import OpenUI
+import OpenUIIntelligentUI
 import Testing
 import Synchronization
 @testable import ChatKit
@@ -33,9 +34,9 @@ import Synchronization
         #expect(reopened.selectedID == "created")
         let drawn = try #require(assistant(in: reopened.thread))
         #expect(drawn.rawText == recordedAnswer)
-        #expect(drawn.session.rootNode?.typeName == "Col")
-        #expect(drawnTexts(drawn.session) == ["Recorded"])
-        #expect(!drawn.session.isStreaming)
+        #expect(drawnSession(drawn).rootNode?.typeName == "Col")
+        #expect(drawnTexts(drawn) == ["Recorded"])
+        #expect(!drawn.isStreaming)
         #expect(drawn.drawFailure == nil)
         let click = try await recordedClick()
         #expect(reopened.thread.send(click))
@@ -116,7 +117,7 @@ import Synchronization
         await chats.loadThreads()
         await chats.open("created")
         let answer = try #require(assistant(in: chats.thread))
-        #expect(childTypes(answer.session) == ["Button"])
+        #expect(childTypes(answer) == ["Button"])
 
         // The press as the runtime reports `@ToAssistant("Next", 0)`.
         chats.thread.perform(.continueConversation(label: "Next", formState: nil, context: .number(0)))
@@ -193,7 +194,7 @@ import Synchronization
         let deleting = Task { await chats.delete("created") }
         try #require(await eventually { transport.sent.last?.httpMethod == "DELETE" })
         finishReply.set()
-        try #require(await eventually { assistant(in: active)?.session.isStreaming == false })
+        try #require(await eventually { assistant(in: active)?.isStreaming == false })
         #expect(appends(in: transport).isEmpty)
         finishDelete.set()
         await deleting.value

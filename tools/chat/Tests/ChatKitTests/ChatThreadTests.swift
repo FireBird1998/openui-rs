@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
-import OpenUI
+@testable import OpenUI
+import OpenUIIntelligentUI
 import SwiftUI
 import Testing
 @testable import ChatKit
@@ -70,10 +71,10 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(turn.text == "What is the capital of France?")
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText.hasSuffix("Paris is the capital of France.\")])"))
-        #expect(answer.session.rootNode?.typeName == "Col")
-        #expect(drawnTexts(answer.session) == ["Paris", "Paris is the capital of France."])
-        #expect(!answer.session.isStreaming)
-        #expect(answer.session.errors.isEmpty, "\(answer.session.errors)")
+        #expect(drawnSession(answer).rootNode?.typeName == "Col")
+        #expect(drawnTexts(answer) == ["Paris", "Paris is the capital of France."])
+        #expect(!answer.isStreaming)
+        #expect(drawnSession(answer).errors.isEmpty, "\(drawnSession(answer).errors)")
         #expect(answer.drawFailure == nil)
 
         let sent = try messages(of: try #require(transport.sent.first))
@@ -102,8 +103,8 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         await chat.waitUntilIdle()
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText.hasPrefix("Here are the booking controls.\n]]>openui:content?library=intelligent-ui\n"))
-        #expect(childTypes(answer.session) == ["Button", "Form", "Button"])
-        #expect(answer.session.errors.isEmpty, "\(answer.session.errors)")
+        #expect(childTypes(answer) == ["Button", "Form", "Button"])
+        #expect(drawnSession(answer).errors.isEmpty, "\(drawnSession(answer).errors)")
     }
 
     @Test func aPressSendsTheActionAndDrawsTheReply() async throws {
@@ -133,7 +134,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(turn.text == "Continue")
         #expect(turn.formData == nil)
         let reply = try #require(assistant(chat.turns.last))
-        #expect(drawnTexts(reply.session) == ["Paris", "Paris is the capital of France."])
+        #expect(drawnTexts(reply) == ["Paris", "Paris is the capital of France."])
     }
 
     @Test(arguments: [
@@ -196,7 +197,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(chat.error == nil)
         #expect(chat.turns.count == 4)
         let reply = try #require(assistant(chat.turns.last))
-        #expect(drawnTexts(reply.session) == ["Paris", "Paris is the capital of France."])
+        #expect(drawnTexts(reply) == ["Paris", "Paris is the capital of France."])
 
         chat.perform(continuePress)
         await chat.waitUntilIdle()
@@ -225,8 +226,8 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(chat.error == nil)
         let reply = try #require(assistant(chat.turns.last))
         #expect(reply.rawText == text)
-        #expect(drawnTexts(reply.session) == ["Complete reply"])
-        #expect(!reply.session.isStreaming)
+        #expect(drawnTexts(reply) == ["Complete reply"])
+        #expect(!reply.isStreaming)
     }
 
     @Test func stoppingAnActionKeepsItsPartialReply() async throws {
@@ -243,8 +244,8 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(chat.error == nil)
         #expect(chat.turns.count == 4)
         let reply = try #require(assistant(chat.turns.last))
-        #expect(drawnTexts(reply.session) == ["Paris"])
-        #expect(!reply.session.isStreaming)
+        #expect(drawnTexts(reply) == ["Paris"])
+        #expect(!reply.isStreaming)
     }
 
     @Test func submittingAnEarlierAnswersFormSendsTheWholeRecordedThreadAndDrawsTheReply() async throws {
@@ -274,7 +275,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
                 expected.map { $0["content"]?.string.map { Array($0.utf8) } })
         let reply = try #require(assistant(chat.turns.last))
         #expect(reply.id != first.id)
-        #expect(drawnTexts(reply.session) == ["Paris", "Paris is the capital of France."])
+        #expect(drawnTexts(reply) == ["Paris", "Paris is the capital of France."])
     }
 
     @Test func browserOpensOnlyAbsoluteHTTPAndHTTPS() throws {
@@ -376,9 +377,9 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(chat.turns.count == 2)
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText == "root = Col([title, card])\ntitle = Title(\"Paris\", \"lg\")\n")
-        #expect(drawnTexts(answer.session) == ["Paris"])
+        #expect(drawnTexts(answer) == ["Paris"])
         #expect(answer.drawFailure == nil, "\(answer.drawFailure ?? "")")
-        #expect(!answer.session.isStreaming)
+        #expect(!answer.isStreaming)
     }
 
     @Test func anHTTPErrorShowsTheCalloutWithTheGatewaysMessageAndRestoresTheEmptyThread() async throws {
@@ -461,7 +462,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText == "Just words, no program.")
         #expect(chat.error == nil)
-        #expect(drawnTexts(answer.session).isEmpty)
+        #expect(drawnTexts(answer).isEmpty)
         #expect(answer.drawFailure == nil)
     }
 
@@ -485,8 +486,8 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         // Read no further than the refused event: its text plus each event's JSON around it.
         #expect(transport.bytesRead.count < AssistantTurn.maxBytes * 3 / 2)
         #expect(await eventually { transport.released.isSet })
-        #expect(drawnTexts(answer.session) == ["Endless"])
-        #expect(!answer.session.isStreaming)
+        #expect(drawnTexts(answer) == ["Endless"])
+        #expect(!answer.isStreaming)
     }
 
     @Test func aLongAnswerInSmallDeltasDrawsAsItsWholeTextDoes() async throws {
@@ -502,7 +503,6 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
             rest = rest.dropFirst(50)
         }
         let events = deltas.map(deltaEvent)
-        let library = try ChatLibrary.intelligentUI()
         let chat = try thread(RecordedTransport(Recording(status: 200, chunks: [events.joined() + "data: [DONE]\n\n"])))
         chat.send("Sixty cards")
         await chat.waitUntilIdle()
@@ -510,23 +510,26 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText == text)
         #expect(answer.drawFailure == nil)
-        let whole = OpenUISession(library: library.library)
-        whole.update(source: text, isStreaming: false)
-        #expect(drawnTexts(answer.session) == drawnTexts(whole))
-        #expect(drawnTexts(answer.session).count == 120)
+        #expect(answer.program == text)
+        #expect(drawnTexts(answer) == drawnTexts(drawnSession(text)))
+        #expect(drawnTexts(answer).count == 120)
     }
 
     /// A drawn answer's controls reach the thread as actions: a real press
     /// in a window, through the runtime's event, becomes the next user turn.
     @Test func pressingADrawnButtonInAWindowSendsTheAction() async throws {
         let transport = RecordedTransport(try .named("action-controls"), try .named("streamed-answer"))
-        let chat = try thread(transport)
+        var opened: [URL] = []
+        let chat = ChatThread(library: try ChatLibrary.intelligentUI(),
+                              gateway: ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: transport),
+                              openBrowser: { opened.append($0) })
         chat.send("Show booking controls")
         await chat.waitUntilIdle()
         let answer = try #require(assistant(chat.turns.last))
 
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: OpenUIView(session: answer.session)
+        let host = NSHostingView(rootView: AnswerView(answer: answer)
+            .openUILibrary(IntelligentUI.library)
             .environment(\.accessibilityEnabled, true)
             .frame(width: 480, height: 400, alignment: .topLeading))
         let window = NSWindow(contentRect: CGRect(x: 60, y: 60, width: 480, height: 400),
@@ -545,6 +548,13 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         let button = try #require(accessibilityNodes(host).first {
             accessibilityText($0).contains("Continue") && $0.accessibilityPerformPress != nil
         })
+        // A link button reaches the thread through `openURL`.
+        let docs = try #require(accessibilityNodes(host).first {
+            accessibilityText($0).contains("Docs") && $0.accessibilityPerformPress != nil
+        })
+        #expect(docs.accessibilityPerformPress?() == true)
+        #expect(await eventually { opened.map(\.absoluteString) == ["https://example.com/guide?q=1#forms"] },
+                "\(opened)")
         #expect(button.accessibilityPerformPress?() == true)
         #expect(await eventually { transport.sent.count == 2 })
         await chat.waitUntilIdle()

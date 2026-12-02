@@ -1,5 +1,5 @@
 import Foundation
-import OpenUI
+@testable import OpenUI
 import OpenUIIntelligentUI
 import Synchronization
 @testable import ChatKit
@@ -234,8 +234,25 @@ final class Counter: Sendable {
     var count: Int { value.withLock { $0 } }
 }
 
-/// The text of every Title and Text the session's tree holds, in order:
-/// what an answer draws, read from the runtime without a window.
+/// What an answer's program draws, read from a runtime session made for it
+/// (the session `OpenUIView` makes is internal, so tests make their own
+/// with `@testable import OpenUI`).
+@MainActor
+func drawnSession(_ program: String, isStreaming: Bool = false) -> OpenUISession {
+    let session = OpenUISession(library: IntelligentUI.library)
+    session.update(source: program, isStreaming: isStreaming)
+    return session
+}
+
+@MainActor
+func drawnSession(_ answer: AssistantTurn) -> OpenUISession {
+    drawnSession(answer.program, isStreaming: answer.isStreaming)
+}
+
+/// The text of every Title and Text the answer draws, in order.
+@MainActor
+func drawnTexts(_ answer: AssistantTurn) -> [String] { drawnTexts(drawnSession(answer)) }
+
 @MainActor
 func drawnTexts(_ session: OpenUISession) -> [String] {
     var texts: [String] = []
@@ -261,8 +278,8 @@ func drawnTexts(_ session: OpenUISession) -> [String] {
 
 /// The component types of the root's direct children, in order.
 @MainActor
-func childTypes(_ session: OpenUISession) -> [String] {
-    session.rootNode?.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
+func childTypes(_ answer: AssistantTurn) -> [String] {
+    drawnSession(answer).rootNode?.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
         if case let .child(child) = entry { child.typeName } else { nil }
     } ?? []
 }

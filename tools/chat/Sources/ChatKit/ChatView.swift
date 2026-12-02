@@ -23,8 +23,10 @@ public struct ChatWindow: View {
 
     public var body: some View {
         Group {
-            if let workspace {
+            if let workspace, let library {
                 ThreadWorkspace(chats: workspace, preferences: preferences)
+                    // The components every answer's OpenUIView draws with.
+                    .openUILibrary(library.library)
             } else if let loadFailure {
                 ContentUnavailableView("The library did not load", systemImage: "exclamationmark.triangle",
                                        description: Text(loadFailure))
@@ -158,15 +160,15 @@ struct UserBubble: View {
     }
 }
 
-/// An answer drawn from its program by its OpenUI session; text outside the
-/// program is not shown, and an answer with no program is an empty bubble,
-/// as upstream. An answer that ended early shows why under it.
+/// An answer drawn from its program; text outside the program is not
+/// shown, and an answer with no program is an empty bubble, as upstream. An
+/// answer that ended early shows why under it.
 private struct AnswerBubble: View {
     let answer: AssistantTurn
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            OpenUIView(session: answer.session)
+            AnswerView(answer: answer)
             // The template has no failed drawing; the app shows why in the
             // same danger callout it uses for a failed request.
             if let failure = answer.drawFailure {
@@ -174,6 +176,27 @@ private struct AnswerBubble: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+    }
+}
+
+/// One answer's program drawn by the OpenUI runtime with the library in the
+/// environment (`.openUILibrary`). The runtime owns the session; the answer
+/// keeps its state, so what the user entered survives the row being
+/// redrawn. Presses that continue the conversation and links (`@OpenUrl`,
+/// markdown links, which the runtime opens through `openURL`) both go to the
+/// thread as `ChatAction`s.
+struct AnswerView: View {
+    @Bindable var answer: AssistantTurn
+
+    var body: some View {
+        OpenUIView(answer.program, isStreaming: answer.isStreaming, state: $answer.state)
+            .onOpenUIAction { event in
+                if let action = ChatAction(event) { answer.onAction(action) }
+            }
+            .environment(\.openURL, OpenURLAction { url in
+                answer.onAction(.openURL(url.absoluteString))
+                return .handled
+            })
     }
 }
 

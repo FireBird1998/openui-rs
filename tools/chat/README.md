@@ -6,9 +6,11 @@ upstream's Swift OpenUI runtime (`packages/swift-lang`, products `OpenUI` and
 `OpenUILang`) and its Intelligent UI library
 (`packages/libraries/intelligent-ui-swift`, `OpenUIIntelligentUI`). Both come
 from a local checkout of thesysdev/openui at `~/thesys/openui`; set
-`OPENUI_CHECKOUT` to build against another checkout. Each answer has its own
-`OpenUISession`, fed the answer's program as it streams and shown with
-`OpenUIView(session:)`. The app does not link the core's Rust binding.
+`OPENUI_CHECKOUT` to build against another checkout. Each answer is drawn by
+`OpenUIView(program, isStreaming:, state:)` with the library set by
+`.openUILibrary`; the runtime owns the session, and the answer keeps its
+state so entered values survive a redraw. The app does not link the core's
+Rust binding.
 
 It asks for the Intelligent UI library in full prompt mode: the system
 message is lang-core's prompt for that library,
@@ -162,10 +164,13 @@ Notion account. The local tests use synthetic credentials.
   implementation over an HTTP transport, reading OpenAI-format server-sent
   events.
 - `Sources/ChatKit/ChatThread.swift`: one thread, sending, stopping, errors,
-  and drawing each answer in an `OpenUISession`. A press reaches the thread
-  as a `ChatAction`: `@ToAssistant` (or a button without an action) becomes
-  the next user turn, written as react-ui's `buildActionUserMessage` writes
-  it; an `@OpenUrl` opens an absolute HTTP or HTTPS link.
+  and each answer's program (`AssistantTurn`). `ChatView.swift`'s
+  `AnswerView` draws it. A press reaches the thread as a `ChatAction`:
+  `@ToAssistant` (or a button without an action) comes through
+  `.onOpenUIAction` and becomes the next user turn, written as react-ui's
+  `buildActionUserMessage` writes it; a link (`@OpenUrl` or a markdown
+  link) comes through SwiftUI's `openURL` and opens only if it is an
+  absolute HTTP or HTTPS URL.
 - `Sources/ChatKit/Message.swift`: a port of lang-core's message protocol
   (`parseMessage`, `buildMessage`); `Tests/ChatKitTests/MessageTests.swift`
   checks it against the corpus's goldens.
@@ -214,7 +219,8 @@ in a nested sandbox).
 ## Request and response limits
 
 An answer may grow to 1 MiB, the runtime's message limit
-(`OpenUILimits.messageBytes`); the delta that would pass it ends the answer.
+(`OpenUILimits.messageBytes`, internal to the runtime, so the app repeats
+the number); the delta that would pass it ends the answer.
 The app cancels the request and shows why under the answer, and refuses a
 stored answer past the limit when a thread is reopened. The network clients apply the following bounds.
 

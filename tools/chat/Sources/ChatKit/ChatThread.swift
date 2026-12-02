@@ -291,7 +291,7 @@ public final class ChatThread {
     }
 
     private func makeAssistant() -> AssistantTurn {
-        AssistantTurn(library: library) { [weak self] action in self?.perform(action) }
+        AssistantTurn { [weak self] action in self?.perform(action) }
     }
 
     static func message(for error: any Error) -> String {
@@ -310,7 +310,8 @@ public enum ChatAction: Equatable, Sendable {
     case openURL(String)
 
     /// The runtime's event as the app's action; nil for a library action,
-    /// which the app does not handle.
+    /// which the app does not handle. (Links reach the app through SwiftUI's
+    /// `openURL`, which `AnswerView` routes to `.openURL`.)
     init?(_ event: OpenUIActionEvent) {
         switch event {
         case .continueConversation:
@@ -325,39 +326,47 @@ public enum ChatAction: Equatable, Sendable {
     }
 }
 
-/// One answer: the raw text it streamed and the OpenUI session that draws
-/// it. The session takes the answer's program, the content section of the
-/// text (`OpenUIMessage.parse`), as it grows; it parses the deltas of one
-/// main-actor turn together and redraws what changed.
+/// One answer: the raw text it streamed, the program it draws (the content
+/// section of the text, `OpenUIMessage.parse`), whether it is still
+/// streaming, and the state of its controls. `AnswerView` draws it with
+/// `OpenUIView(program, isStreaming:, state:)`, whose session the runtime
+/// owns; presses come back through `onAction`.
 @MainActor @Observable
 public final class AssistantTurn: Identifiable {
     public let id = UUID()
     /// The answer as the app accepted it.
     public private(set) var rawText = ""
-    /// The runtime of this answer, shown with `OpenUIView(session:)`.
-    public let session: OpenUISession
+    /// The model is still writing: controls are disabled and errors held back.
+    public private(set) var isStreaming = true
+    /// What the user entered or set in the answer (form values,
+    /// `$variables`), kept here so it survives the row being redrawn.
+    public var state = OpenUIState([:])
     /// Why the answer ended before its end, if it did: it grew past
     /// `maxBytes`.
     public private(set) var drawFailure: String?
+    /// Where a press in the answer goes (the thread's `perform`).
+    @ObservationIgnored let onAction: @MainActor (ChatAction) -> Void
 
-    /// The longest answer the app takes: the runtime's message limit
-    /// (`OpenUILimits.messageBytes`, 1 MiB). The runtime would cut a longer
-    /// one; the app ends the answer there instead, so reading stops and the
-    /// request is cancelled.
-    static let maxBytes = OpenUILimits.default.messageBytes
+    /// The longest answer the app takes: 1 MiB, the runtime's message limit
+    /// (its internal `OpenUILimits.messageBytes`, which the public API no
+    /// longer exposes). The runtime would cut a longer one; the app ends the
+    /// answer there instead, so reading stops and the request is cancelled.
+    static let maxBytes = 1_048_576
     static let tooLong = ChatError(.limitExceeded, "The answer is longer than the 1 MiB the app draws.")
 
-    /// UTF-8 bytes of `rawText` the session has as its program, while no
-    /// marker line has been seen. Then the program is a prefix of the text,
-    /// and each delta is appended rather than the whole text parsed again.
-    @ObservationIgnored private var sentBytes = 0
-    /// A `]]>` appeared: the program is read with the message protocol.
-    @ObservationIgnored private var framed = false
+    /// While no marker line has been seen the program is a prefix of the
+    /// text: its length in UTF-8 bytes. Then each delta costs no parse.
+    private var programBytes = 0
+    /// After a `]]>`, the program read with the message protocol.
+    private var framedProgram: String?
 
-    init(library: ChatLibrary, onAction: @escaping @MainActor (ChatAction) -> Void) {
-        session = OpenUISession(library: library.library, onAction: { event in
-            if let action = ChatAction(event) { onAction(action) }
-        })
+    init(onAction: @escaping @MainActor (ChatAction) -> Void) {
+        self.onAction = onAction
+    }
+
+    /// The OpenUI Lang the answer draws.
+    public var program: String {
+        framedProgram ?? String(decoding: rawText.utf8.prefix(programBytes), as: UTF8.self)
     }
 
     /// Shows a stored answer, complete. One longer than `maxBytes` is
@@ -365,13 +374,12 @@ public final class AssistantTurn: Identifiable {
     func restore(_ text: String) throws(ChatError) {
         guard text.utf8.count <= Self.maxBytes else { throw Self.tooLong }
         rawText = text
-        framed = true
-        session.update(source: OpenUIMessage.parse(text).content, isStreaming: false)
+        framedProgram = OpenUIMessage.parse(text).content
+        isStreaming = false
     }
 
-    /// Takes `delta` and gives the session the program so far. A delta that
-    /// would take the answer past `maxBytes` is refused: the answer ends at
-    /// the text before it.
+    /// Takes `delta` and moves the program on. A delta that would take the
+    /// answer past `maxBytes` is refused: the answer ends at the text before it.
     func receive(_ delta: String) throws(ChatError) {
         if drawFailure != nil { throw Self.tooLong }
         guard rawText.utf8.count + delta.utf8.count <= Self.maxBytes else {
@@ -380,9 +388,11 @@ public final class AssistantTurn: Identifiable {
         }
         let tail = rawText.utf8.suffix(2)
         rawText += delta
-        if !framed, (String(decoding: tail, as: UTF8.self) + delta).contains("]]>") { framed = true }
-        if framed {
-            session.update(source: OpenUIMessage.parse(rawText, streaming: true).content, isStreaming: true)
+        if framedProgram == nil, (String(decoding: tail, as: UTF8.self) + delta).contains("]]>") {
+            framedProgram = ""
+        }
+        if framedProgram != nil {
+            framedProgram = OpenUIMessage.parse(rawText, streaming: true).content
             return
         }
         // Without a marker the program is the text, less a last line that
@@ -405,15 +415,13 @@ public final class AssistantTurn: Identifiable {
             }
         }
         let end = bytes.distance(from: bytes.startIndex, to: programEnd)
-        guard end > sentBytes else { return }
-        let from = bytes.index(bytes.startIndex, offsetBy: sentBytes)
-        session.append(String(decoding: bytes[from..<programEnd], as: UTF8.self))
-        sentBytes = end
+        if end != programBytes { programBytes = end }
     }
 
-    /// Draws the answer as complete: after it streamed to the end, stopped,
+    /// The answer is complete: after it streamed to the end, stopped,
     /// failed or was refused.
     func finish() {
-        session.update(source: OpenUIMessage.parse(rawText).content, isStreaming: false)
+        framedProgram = OpenUIMessage.parse(rawText).content
+        isStreaming = false
     }
 }
