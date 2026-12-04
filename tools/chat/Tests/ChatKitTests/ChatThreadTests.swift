@@ -548,7 +548,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         let button = try #require(accessibilityNodes(host).first {
             accessibilityText($0).contains("Continue") && $0.accessibilityPerformPress != nil
         })
-        // A link button reaches the thread through `openURL`.
+        // A link button reaches the thread through `.onOpenUIAction` as `.openURL`.
         let docs = try #require(accessibilityNodes(host).first {
             accessibilityText($0).contains("Docs") && $0.accessibilityPerformPress != nil
         })

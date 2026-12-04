@@ -169,8 +169,9 @@ Notion account. The local tests use synthetic credentials.
   `@ToAssistant` (or a button without an action) comes through
   `.onOpenUIAction` and becomes the next user turn, written as react-ui's
   `buildActionUserMessage` writes it; a link (`@OpenUrl` or a markdown
-  link) comes through SwiftUI's `openURL` and opens only if it is an
-  absolute HTTP or HTTPS URL.
+  link) also comes through `.onOpenUIAction`, as `.openURL` (the runtime
+  opens nothing itself), and opens only if it is an absolute HTTP or HTTPS
+  URL.
 - `Sources/ChatKit/Message.swift`: a port of lang-core's message protocol
   (`parseMessage`, `buildMessage`); `Tests/ChatKitTests/MessageTests.swift`
   checks it against the corpus's goldens.

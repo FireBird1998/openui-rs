@@ -310,8 +310,8 @@ public enum ChatAction: Equatable, Sendable {
     case openURL(String)
 
     /// The runtime's event as the app's action; nil for a library action,
-    /// which the app does not handle. (Links reach the app through SwiftUI's
-    /// `openURL`, which `AnswerView` routes to `.openURL`.)
+    /// which the app does not handle. Links (`@OpenUrl`, tapped markdown
+    /// links) arrive as `.openURL`; the runtime opens nothing itself.
     init?(_ event: OpenUIActionEvent) {
         switch event {
         case .continueConversation:

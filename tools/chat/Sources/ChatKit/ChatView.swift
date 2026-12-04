@@ -183,8 +183,8 @@ private struct AnswerBubble: View {
 /// environment (`.openUILibrary`). The runtime owns the session; the answer
 /// keeps its state, so what the user entered survives the row being
 /// redrawn. Presses that continue the conversation and links (`@OpenUrl`,
-/// markdown links, which the runtime opens through `openURL`) both go to the
-/// thread as `ChatAction`s.
+/// markdown links) both reach `.onOpenUIAction` and go to the thread as
+/// `ChatAction`s; the runtime opens nothing itself.
 struct AnswerView: View {
     @Bindable var answer: AssistantTurn
 
@@ -193,10 +193,6 @@ struct AnswerView: View {
             .onOpenUIAction { event in
                 if let action = ChatAction(event) { answer.onAction(action) }
             }
-            .environment(\.openURL, OpenURLAction { url in
-                answer.onAction(.openURL(url.absoluteString))
-                return .handled
-            })
     }
 }
 
