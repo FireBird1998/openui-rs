@@ -628,6 +628,21 @@ private let results = [
         #expect(chat.error == ThesysGateway.toolCallsOutOfOrder)
     }
 
+    @Test func aCallCutOffByItsLengthDoesNotRunWhenALaterEventSaysStop() async throws {
+        let call = toolCallReply(lookup, id: "call_1", finished: false).chunks
+        let length = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"# + "\n\n"
+        let stop = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"# + "\n\n"
+        let transport = RecordedTransport(Recording(status: 200, chunks: call + [length, stop, "data: [DONE]\n\n"]),
+                                          try .named("streamed-answer"))
+        let toolbox = FakeToolbox([lookup])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Look it up")
+        await chat.waitUntilIdle()
+        #expect(toolbox.calls.isEmpty)
+        #expect(transport.sent.count == 1)
+        #expect(chat.error == ThesysGateway.unfinishedToolCalls)
+    }
+
     // MARK: Tool names (#154 review, N5)
 
     @Test func toolNamesReachTheModelAsSafeDistinctNamesAndRunTheRightServersTool() async throws {
@@ -865,6 +880,29 @@ private let results = [
         }
         #expect(error?.message == ThesysGateway.toolCallsTooLong)
         #expect(calls.isEmpty)
+    }
+
+    // MARK: The last review's findings (#155)
+
+    @Test func aLaterFinishReasonDoesNotAuthoriseACutOffCall() async throws {
+        let call = toolCallReply(offered("lookup"), id: "c1", arguments: #"{"q":"x"}"#, finished: false).chunks
+        let finish = { (reason: String) in
+            #"data: {"choices":[{"index":0,"delta":{},"finish_reason":""# + reason + #""}]}"# + "\n\n"
+        }
+        // Cut off by its length, then a second event that says `stop` or
+        // `tool_calls`: the reply stays cut off.
+        for later in ["stop", "tool_calls"] {
+            let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: RecordedTransport(
+                Recording(status: 200, chunks: call + [finish("length"), finish(later), "data: [DONE]\n\n"])))
+            var calls: [ToolCall] = []
+            let error = await #expect(throws: GatewayError.self) {
+                for try await event in gateway.events(ChatRequest(model: "m", messages: [])) {
+                    if case let .toolCalls(asked) = event { calls = asked }
+                }
+            }
+            #expect(error?.message == ThesysGateway.unfinishedToolCalls)
+            #expect(calls.isEmpty)
+        }
     }
 }
 

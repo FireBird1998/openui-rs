@@ -286,7 +286,10 @@ public struct ThesysGateway: GatewayClient {
                             }
                             try calls.add(pieces)
                         }
-                        if let finish { finishReason = finish }
+                        // The first finish reason is the reply's: a later one
+                        // cannot turn a reply cut off by its length into one
+                        // whose tool calls run.
+                        if let finish, finishReason == nil { finishReason = finish }
                         if let text { return text }
                     case .done: return nil
                     case .ignored: continue
