@@ -34,7 +34,7 @@ import Synchronization
         #expect(reopened.selectedID == "created")
         let drawn = try #require(assistant(in: reopened.thread))
         #expect(drawn.rawText == recordedAnswer)
-        #expect(drawnSession(drawn).rootNode?.typeName == "Col")
+        #expect(rootNode(drawnSession(drawn))?.typeName == "Col")
         #expect(drawnTexts(drawn) == ["Recorded"])
         #expect(!drawn.isStreaming)
         #expect(drawn.drawFailure == nil)

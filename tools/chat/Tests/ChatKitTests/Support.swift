@@ -249,6 +249,13 @@ func drawnSession(_ answer: AssistantTurn) -> OpenUISession {
     drawnSession(answer.program, isStreaming: answer.isStreaming)
 }
 
+/// The session's root component (the runtime no longer offers one, so it
+/// is read from `OpenUISession.root` with `@testable import OpenUI`).
+@MainActor
+func rootNode(_ session: OpenUISession) -> OpenUINodeInfo? {
+    session.root.map(OpenUINodeInfo.init)
+}
+
 /// The text of every Title and Text the answer draws, in order.
 @MainActor
 func drawnTexts(_ answer: AssistantTurn) -> [String] { drawnTexts(drawnSession(answer)) }
@@ -256,7 +263,7 @@ func drawnTexts(_ answer: AssistantTurn) -> [String] { drawnTexts(drawnSession(a
 @MainActor
 func drawnTexts(_ session: OpenUISession) -> [String] {
     var texts: [String] = []
-    var pending: [OpenUINodeInfo] = session.rootNode.map { [$0] } ?? []
+    var pending: [OpenUINodeInfo] = rootNode(session).map { [$0] } ?? []
     while let node = pending.popLast() {
         if node.typeName == "Title" || node.typeName == "Text" {
             if let text = node.props.first(where: { $0.name == "text" })?.value.displayString {
@@ -279,7 +286,7 @@ func drawnTexts(_ session: OpenUISession) -> [String] {
 /// The component types of the root's direct children, in order.
 @MainActor
 func childTypes(_ answer: AssistantTurn) -> [String] {
-    drawnSession(answer).rootNode?.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
+    rootNode(drawnSession(answer))?.slots.flatMap { $0.items.joined() }.compactMap { entry -> String? in
         if case let .child(child) = entry { child.typeName } else { nil }
     } ?? []
 }
