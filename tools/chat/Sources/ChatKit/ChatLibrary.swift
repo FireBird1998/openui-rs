@@ -8,12 +8,15 @@ import OpenUIIntelligentUI
 /// mode names react-ui's library, which this one is not, so the app sends
 /// the whole prompt.
 ///
-/// The Swift runtime writes no prompt (upstream builds it on a backend with
-/// lang-core's `generateSystemPrompt`), so the app ships lang-core's prompt
-/// for this library as `Library/intelligent-ui-prompt.txt`: a copy of
-/// intelligent-ui-swift's `Tests/OpenUIIntelligentUITests/Fixtures/expected-prompt.txt`,
-/// which that package's tests keep equal to lang-core's output for its spec.
-/// A test keeps the copy equal to the checkout's file.
+/// The Swift runtime writes no prompt: upstream builds it on a backend with
+/// lang-core's `generateSystemPrompt` from the exported spec
+/// (`IntelligentUI.library.specJSON`) and the TypeScript library's
+/// `promptOptions` without the HtmlView clause. The app has no backend, so
+/// it ships lang-core's prompt for this library as
+/// `Library/intelligent-ui-prompt.txt`, the last copy upstream kept
+/// (intelligent-ui-swift's `expected-prompt.txt` fixture, removed in
+/// thesysdev/openui 30cd0bb62). A test checks it lists every component in
+/// the library's spec.
 public struct ChatLibrary: Sendable {
     /// The library each answer's session draws with.
     public let library: OpenUILibrary

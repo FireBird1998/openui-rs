@@ -14,12 +14,6 @@ func conformance(_ path: String) throws -> String {
     try String(contentsOf: repository.appendingPathComponent("conformance/\(path)"), encoding: .utf8)
 }
 
-/// intelligent-ui-swift's lang-core prompt fixture in the openui checkout
-/// the app is built against (tools/chat/Package.swift).
-private let promptFixture = repository.appendingPathComponent(
-    "../../thesys/openui/packages/libraries/intelligent-ui-swift/Tests/OpenUIIntelligentUITests/Fixtures/expected-prompt.txt")
-    .standardizedFileURL
-
 @MainActor private func thread(_ transport: RecordedTransport, key: String? = testKey) throws -> ChatThread {
     ChatThread(library: try ChatLibrary.intelligentUI(),
                gateway: ThesysGateway(keyStore: InMemoryKeyStore(key), transport: transport))
@@ -49,10 +43,18 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
                                                         context: .object([("page", .string("seat"))]))
 
 @Suite(.serialized) @MainActor struct AChatThread {
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: promptFixture.path)))
-    func theSystemPromptIsTheLibrarysLangCorePrompt() throws {
-        let fixture = try String(contentsOf: promptFixture, encoding: .utf8)
-        #expect(try ChatLibrary.intelligentUI().systemPrompt == fixture)
+    /// Upstream keeps no prompt for this library any more (its backend builds
+    /// one from the exported spec), so the bundled prompt is checked against
+    /// the library itself: one signature line for each component in the spec.
+    @Test func theSystemPromptListsEveryComponentOfTheLibrary() throws {
+        let library = try ChatLibrary.intelligentUI()
+        let components = try #require(try JSONValue.parse(library.library.specJSON)["components"])
+        guard case let .object(entries) = components else { Issue.record("no components in the spec"); return }
+        let signatures = library.systemPrompt.split(separator: "\n").compactMap { line in
+            line.firstMatch(of: /^([A-Z][A-Za-z0-9]*)\(/).map { String($0.1) }
+        }
+        #expect(Set(signatures) == Set(entries.map(\.key)))
+        #expect(signatures.count == entries.count)
     }
 
     @Test func aMessageStreamsAnAnswerThatIsDrawnNatively() async throws {
@@ -71,7 +73,7 @@ private let savePress = ChatAction.continueConversation(label: "Save", formState
         #expect(turn.text == "What is the capital of France?")
         let answer = try #require(assistant(chat.turns.last))
         #expect(answer.rawText.hasSuffix("Paris is the capital of France.\")])"))
-        #expect(drawnSession(answer).rootNode?.typeName == "Col")
+        #expect(rootNode(drawnSession(answer))?.typeName == "Col")
         #expect(drawnTexts(answer) == ["Paris", "Paris is the capital of France."])
         #expect(!answer.isStreaming)
         #expect(drawnSession(answer).errors.isEmpty, "\(drawnSession(answer).errors)")

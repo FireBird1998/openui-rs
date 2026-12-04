@@ -14,11 +14,15 @@ Rust binding.
 
 It asks for the Intelligent UI library in full prompt mode: the system
 message is lang-core's prompt for that library,
-`Sources/ChatKit/Library/intelligent-ui-prompt.txt`, a copy of
-intelligent-ui-swift's `Tests/OpenUIIntelligentUITests/Fixtures/expected-prompt.txt`.
-The Swift runtime cannot write a prompt (upstream builds it with lang-core on
-a backend), and the Gateway's cloud prompt mode names react-ui's library,
-which this one is not. A test keeps the copy equal to the checkout's file.
+`Sources/ChatKit/Library/intelligent-ui-prompt.txt`. The Swift runtime cannot
+write a prompt: upstream builds it on a backend with lang-core's
+`generateSystemPrompt` from the exported spec (`IntelligentUI.library.specJSON`)
+and the TypeScript library's `promptOptions` without the HtmlView clause. The
+app has no backend, so it keeps the last copy upstream shipped,
+intelligent-ui-swift's `expected-prompt.txt` test fixture (removed upstream in
+30cd0bb62). The Gateway's cloud prompt mode names react-ui's library, which
+this one is not. A test checks the prompt lists every component in the
+library's spec; it cannot check the rest of the text.
 Why it started as SwiftUI on the Swift binding:
 [ADR 0018](../../docs/adr/0018-the-chat-app-is-swiftui-on-the-swift-binding.md).
 The plan for the rest is spec #129.
