@@ -34,6 +34,44 @@ import Testing
         #expect(server.getsAtMCP.count == 1)
     }
 
+    @Test func listedToolsKeepTheirDescriptionSchemaAndReadOnlyHintAndACallReturnsTheResult() async throws {
+        let server = try await MCPFixture.start(toolNames: ["lookup", "create_page"])
+        defer { server.stop() }
+        let preferences = MemoryPreferences()
+        let settings = MCPSettings(service: service(), preferences: preferences)
+        settings.address = server.endpoint.absoluteString
+        await settings.addServer()
+        let schema = JSONValue.object([("type", .string("object")),
+                                       ("properties", .object([("q", .object([("type", .string("string"))]))]))])
+        for tools in [settings.offeredTools(), MCPSettings(service: service(), preferences: preferences).offeredTools()] {
+            #expect(tools.map(\.name) == ["lookup", "create_page"])
+            #expect(tools.map(\.readOnly) == [true, false])
+            #expect(tools.map(\.description) == ["Fixture tool lookup.", "Fixture tool create_page."])
+            #expect(tools.first.map { JSONValue.sortedKeys($0.inputSchema) } == JSONValue.sortedKeys(schema))
+        }
+
+        let tool = try #require(settings.offeredTools().last)
+        // A tool that changes data does not run unless the person allowed the call.
+        await #expect(throws: MCPFailure.toolNotApproved) {
+            _ = try await settings.call(tool, arguments: .object([]), approved: false)
+        }
+        #expect(server.toolCalls.count == 0)
+        let response = try await settings.call(tool, arguments: .object([("q", .string("Paris"))]), approved: true)
+        #expect(server.toolCalls.count == 1)
+        let result = ChatThread.toolResult(response)
+        #expect(!result.failed)
+        let value = try JSONValue.parse(result.content)
+        #expect(value["tool"]?.string == "create_page")
+        #expect(value["arguments"]?["q"]?.string == "Paris")
+
+        // A tool turned off in Settings no longer runs.
+        settings.setEnabled(false, server: server.endpoint, tool: "create_page")
+        await #expect(throws: MCPFailure.toolUnavailable) {
+            _ = try await settings.call(tool, arguments: .object([]), approved: true)
+        }
+        #expect(server.toolCalls.count == 1)
+    }
+
     @Test func signsInThroughLoopbackAndRemembersRegistration() async throws {
         let server = try await MCPFixture.start(protected: true)
         defer { server.stop() }
@@ -667,6 +705,48 @@ import Testing
         #expect(MCPSettings(preferences: preferences).servers.isEmpty)
     }
 
+    @Test func aRefreshedToolSpelledDifferentlyInheritsNoGrant() async throws {
+        // The server now lists the decomposed spelling of a granted name.
+        let server = try await MCPFixture.start(toolNames: ["cafe\u{301}"])
+        defer { server.stop() }
+        let preferences = MemoryPreferences()
+        let saved = try #require(MCPSettings.encoded([AlwaysAllowInSettings.server(server.endpoint, [
+            ("caf\u{E9}", false, true, true),
+        ])]))
+        preferences.set(saved, forKey: "mcpServers")
+        let settings = MCPSettings(service: service(), preferences: preferences)
+        await settings.refresh(server.endpoint)
+        #expect(settings.message == nil)
+        let tools = settings.servers.first?.tools ?? []
+        #expect(tools.map { Array($0.name.unicodeScalars) } == [Array("cafe\u{301}".unicodeScalars)])
+        #expect(tools.map(\.alwaysAllowed) == [nil])
+        #expect(!settings.isAlwaysAllowed(offered("cafe\u{301}", on: server.endpoint, readOnly: false)))
+    }
+
+    @Test func aRefreshTooLargeToSaveChangesNothingAndARevokeAfterItHolds() async throws {
+        let server = try await MCPFixture.start()
+        defer { server.stop() }
+        let preferences = MemoryPreferences()
+        // Saved as listed before #155 kept descriptions: the refresh adds
+        // them, which no longer fits.
+        let saved = try AlwaysAllowInSettings.nearlyFull([AlwaysAllowInSettings.server(server.endpoint, [
+            ("lookup", false, true, true), ("search", false, true, false),
+        ])], room: 40)
+        preferences.set(saved, forKey: "mcpServers")
+        let settings = MCPSettings(service: service(), preferences: preferences)
+        await settings.refresh(server.endpoint)
+        #expect(settings.message == MCPFailure.settingsTooLarge.localizedDescription)
+        #expect(preferences.string(forKey: "mcpServers") == saved)
+        // What Settings shows is what was saved (JSONEncoder's key order varies).
+        let shown = try JSONValue.parse(try #require(MCPSettings.encoded(settings.servers)))
+        #expect(JSONValue.sortedKeys(shown) == JSONValue.sortedKeys(try JSONValue.parse(saved)))
+
+        settings.revokeAlwaysAllow(server: server.endpoint, tool: "lookup")
+        let lookup = offered("lookup", on: server.endpoint, readOnly: false)
+        #expect(!settings.isAlwaysAllowed(lookup))
+        #expect(!MCPSettings(preferences: preferences).isAlwaysAllowed(lookup))
+    }
+
     @Test func twoServersWithDistinctToolsCanBeConnected() async throws {
         let first = try await MCPFixture.start()
         defer { first.stop() }
@@ -911,6 +991,18 @@ extension MCPTests {
     }
 }
 
+extension JSONValue {
+    /// The value with every object's keys sorted, for comparing JSON whose
+    /// writer does not keep key order.
+    static func sortedKeys(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case let .array(items): .array(items.map(sortedKeys))
+        case let .object(entries): .object(entries.sorted { $0.key < $1.key }.map { ($0.key, sortedKeys($0.value)) })
+        default: value
+        }
+    }
+}
+
 private func expectCallbackReleased(_ server: MCPFixture, sourceLocation: SourceLocation = #_sourceLocation) throws {
     #expect(try !server.callbackAcceptsTCP(), sourceLocation: sourceLocation)
     #expect(try server.callbackPortCanRebind(), sourceLocation: sourceLocation)
@@ -920,7 +1012,7 @@ private func registrationOnlySnapshot(_ server: MCPFixture) throws -> Data {
     try MemoryMCPStore.encode(MCPLogin(registration: server.issuedRegistration()))
 }
 
-private final class MemoryMCPStore: MCPCredentialStore {
+final class MemoryMCPStore: MCPCredentialStore {
     let attempts = MCPLoginAttempts()
     private let records = Mutex<[URL: MCPLogin]>([:])
     private struct Writes {

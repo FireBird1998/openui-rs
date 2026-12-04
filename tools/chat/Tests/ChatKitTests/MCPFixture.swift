@@ -33,6 +33,7 @@ final class MCPFixture: Sendable {
     let refreshes = Counter()
     let getsAtMCP = Counter()
     let invalidToolReplies = Counter()
+    let toolCalls = Counter()
     private let isProtected: Bool
     private let toolNames: [String]
     private let oversized: Bool
@@ -269,8 +270,19 @@ final class MCPFixture: Sendable {
                              body: body, sent: { self.invalidToolReplies.add(1) })
             }
             let names = cursor == nil ? toolNames.prefix(1) : toolNames.dropFirst()
-            result = ["tools": names.map { ["name": $0, "inputSchema": ["type": "object"]] }]
+            // A tool named like a lookup is marked read-only (#155).
+            result = ["tools": names.map { name -> [String: Any] in
+                ["name": name, "description": "Fixture tool \(name).",
+                 "inputSchema": ["type": "object", "properties": ["q": ["type": "string"]]],
+                 "annotations": ["readOnlyHint": name.hasPrefix("lookup")]]
+            }]
             if cursor == nil { result["nextCursor"] = "page-2" }
+        case "tools/call":
+            let params = request["params"] as? [String: Any]
+            let name = params?["name"] as? String ?? ""
+            toolCalls.add(1)
+            result = ["content": [["type": "text", "text": "called \(name)"]],
+                      "structuredContent": ["tool": name, "arguments": params?["arguments"] ?? [:]]]
         default:
             return .init(status: 400)
         }

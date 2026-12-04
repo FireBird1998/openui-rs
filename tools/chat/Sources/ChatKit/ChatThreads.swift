@@ -136,13 +136,16 @@ final class ChatThreads {
     private let gateway: ThesysGateway
     private let storage: ThesysConversations
     private let preferences: ChatPreferences
+    private let toolbox: (any ChatToolbox)?
 
-    init(library: ChatLibrary, gateway: ThesysGateway, storage: ThesysConversations, preferences: ChatPreferences) {
+    init(library: ChatLibrary, gateway: ThesysGateway, storage: ThesysConversations, preferences: ChatPreferences,
+         toolbox: (any ChatToolbox)? = nil) {
+        self.toolbox = toolbox
         self.library = library
         self.gateway = gateway
         self.storage = storage
         self.preferences = preferences
-        thread = ChatThread(library: library, gateway: gateway, preferences: preferences)
+        thread = ChatThread(library: library, gateway: gateway, preferences: preferences, toolbox: toolbox)
         attach(thread, id: nil)
     }
 
@@ -157,7 +160,7 @@ final class ChatThreads {
         guard id != selectedID, threads.contains(where: { $0.id == id }) else { return }
         await change {
             let messages = try await storage.messages(id: id)
-            let restored = ChatThread(library: library, gateway: gateway, preferences: preferences)
+            let restored = ChatThread(library: library, gateway: gateway, preferences: preferences, toolbox: toolbox)
             try await restored.restore(messages)
             try Task.checkCancellation()
             await stopCurrent()
@@ -215,7 +218,7 @@ final class ChatThreads {
     }
 
     private func showNewChat() {
-        let next = ChatThread(library: library, gateway: gateway, preferences: preferences)
+        let next = ChatThread(library: library, gateway: gateway, preferences: preferences, toolbox: toolbox)
         attach(next, id: nil)
         thread = next
     }

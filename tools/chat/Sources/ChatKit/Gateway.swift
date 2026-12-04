@@ -3,28 +3,82 @@ import Foundation
 /// One message of a Chat Completions request.
 public struct ChatMessage: Sendable, Equatable {
     public enum Role: String, Sendable {
-        case system, user, assistant
+        case system, user, assistant, tool
     }
 
     public var role: Role
     public var content: String
+    /// The tools an assistant message asked for, in order.
+    public var toolCalls: [ToolCall] = []
+    /// The call a tool message answers.
+    public var toolCallID: String?
 
     public init(_ role: Role, _ content: String) {
         self.role = role
         self.content = content
     }
+
+    /// An assistant message that asked for tools.
+    public init(assistant content: String, toolCalls: [ToolCall]) {
+        self.init(.assistant, content)
+        self.toolCalls = toolCalls
+    }
+
+    /// A tool's result, sent back to the model for its call.
+    public init(toolResult content: String, for callID: String) {
+        self.init(.tool, content)
+        toolCallID = callID
+    }
+}
+
+/// One function call the model asked for: its call ID, the function's name
+/// as the model saw it, and the arguments as the JSON text the model wrote.
+public struct ToolCall: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var arguments: String
+
+    public init(id: String, name: String, arguments: String) {
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+    }
+}
+
+/// A function tool offered to the model: a name, a description and the JSON
+/// Schema of its arguments, as an MCP tool's name, description and input
+/// schema map onto OpenAI's function tools.
+public struct FunctionTool: Sendable, Equatable {
+    public var name: String
+    public var description: String?
+    public var parameters: JSONValue
+
+    public init(name: String, description: String?, parameters: JSONValue) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+    }
 }
 
 /// What the app asks the Gateway for: a model and the whole thread, the
-/// system prompt first.
+/// system prompt first, and the tools the model may call.
 public struct ChatRequest: Sendable, Equatable {
     public var model: String
     public var messages: [ChatMessage]
+    public var tools: [FunctionTool]
 
-    public init(model: String, messages: [ChatMessage]) {
+    public init(model: String, messages: [ChatMessage], tools: [FunctionTool] = []) {
         self.model = model
         self.messages = messages
+        self.tools = tools
     }
+}
+
+/// One piece of a reply: text as it streams, and at its end, once, the tool
+/// calls it asked for, each put together from its streamed pieces.
+public enum GatewayEvent: Sendable, Equatable {
+    case text(String)
+    case toolCalls([ToolCall])
 }
 
 /// Why an answer failed, with the message the person sees under "Something
@@ -57,6 +111,8 @@ public struct GatewayError: Error, Sendable, Equatable, CustomStringConvertible 
 /// iterator go, stops the request.
 public protocol GatewayClient: Sendable {
     func answer(_ request: ChatRequest) -> any AsyncSequence<String, any Error>
+    /// The reply as events: its text deltas, then any tool calls.
+    func events(_ request: ChatRequest) -> any AsyncSequence<GatewayEvent, any Error>
 }
 
 /// What carries one HTTP exchange: the status and the body as it arrives.
@@ -110,11 +166,55 @@ public struct ThesysGateway: GatewayClient {
     }
 
     public func answer(_ request: ChatRequest) -> any AsyncSequence<String, any Error> {
-        Answer(request: request, credential: { try Self.key(from: keyStore) }, transport: transport)
+        TextOnly(answer: reply(request))
+    }
+
+    public func events(_ request: ChatRequest) -> any AsyncSequence<GatewayEvent, any Error> {
+        reply(request)
+    }
+
+    private func reply(_ request: ChatRequest) -> Answer {
+        Answer(request: request, credential: { [keyStore] in try Self.key(from: keyStore) }, transport: transport)
     }
 
     func answer(_ request: ChatRequest, credential: ConversationCredential) -> Answer {
         Answer(request: request, credential: { credential.key }, transport: transport)
+    }
+
+    /// The most bytes of call IDs, names and arguments one reply's tool calls
+    /// may hold together: the 1 MiB of `maxLineBytes` and of an answer's
+    /// text, so a reply's calls hold no more than its text may. Every piece,
+    /// and every event of no pieces, is charged, so the work a reply's tool
+    /// calls cause is bounded (#155 review).
+    public static let maxToolCallBytes = 1 << 20
+    /// The bytes of the smallest tool call piece, `{"index":0}`: what each
+    /// piece costs toward `maxToolCallBytes` besides its ID, name and
+    /// arguments.
+    static let minToolCallPieceBytes = #"{"index":0}"#.utf8.count
+    /// The `finish_reason`s of a reply whose tool calls are complete: OpenAI
+    /// sends `tool_calls`; some providers behind OpenAI-compatible APIs
+    /// send `stop` with tool calls.
+    static let toolCallFinishReasons: Set<String> = ["tool_calls", "stop"]
+    static let unfinishedToolCalls = "The model's reply ended before its tool calls were complete, so none of them ran."
+    static let toolCallsOutOfOrder = "The Gateway sent a tool call out of order."
+    static let toolCallsTooLong = "The model's tool calls were longer than \(maxToolCallBytes >> 20) MiB."
+
+    /// An answer's text deltas without its tool calls.
+    struct TextOnly: AsyncSequence, Sendable {
+        let answer: Answer
+
+        func makeAsyncIterator() -> Iterator { Iterator(events: answer.makeAsyncIterator()) }
+
+        struct Iterator: AsyncIteratorProtocol {
+            var events: Answer.Iterator
+
+            mutating func next() async throws -> String? {
+                while let event = try await events.next() {
+                    if case let .text(text) = event { return text }
+                }
+                return nil
+            }
+        }
     }
 
     /// One answer, read as it is asked for: nothing is read ahead of the
@@ -136,17 +236,27 @@ public struct ThesysGateway: GatewayClient {
             private var body: (any AsyncIteratorProtocol<UInt8, any Error>)?
             private var lines = LineSplitter(limit: ThesysGateway.maxLineBytes)
             private var ended = false
+            private var calls = ToolCallAssembly()
+            /// The reply's `finish_reason`, once the model sent one.
+            private var finishReason: String?
 
             init(answer: Answer) { self.answer = answer }
 
-            mutating func next() async throws -> String? {
+            mutating func next() async throws -> GatewayEvent? {
                 guard !ended else { return nil }
                 do {
-                    if let delta = try await read() { return delta }
+                    if let delta = try await read() { return .text(delta) }
                     ended = true
                     body = nil
                     try Task.checkCancellation()
-                    return nil
+                    guard !calls.isEmpty else { return nil }
+                    // Tool calls run only from a reply the model finished:
+                    // one cut off at the end of the body, by its length
+                    // limit or by a filter may hold half its arguments.
+                    guard let finishReason, ThesysGateway.toolCallFinishReasons.contains(finishReason) else {
+                        throw GatewayError(ThesysGateway.unfinishedToolCalls)
+                    }
+                    return .toolCalls(calls.finished())
                 } catch {
                     ended = true
                     body = nil
@@ -167,7 +277,17 @@ public struct ThesysGateway: GatewayClient {
                 }
                 while let line = try await nextLine() {
                     switch try ThesysGateway.event(fromLine: line, model: answer.request.model) {
-                    case .delta(let text): return text
+                    case let .delta(text, pieces, finish):
+                        if let pieces {
+                            // The finish reason ends the reply's tool calls:
+                            // a piece after it is refused, so it never runs.
+                            guard finishReason == nil || pieces.isEmpty else {
+                                throw GatewayError(ThesysGateway.toolCallsOutOfOrder)
+                            }
+                            try calls.add(pieces)
+                        }
+                        if let finish { finishReason = finish }
+                        if let text { return text }
                     case .done: return nil
                     case .ignored: continue
                     }
@@ -203,27 +323,60 @@ public struct ThesysGateway: GatewayClient {
         urlRequest.timeoutInterval = 600
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let messages = request.messages.map { message in
-            JSONValue.object([("role", .string(message.role.rawValue)), ("content", .string(message.content))])
-        }
-        let body = JSONValue.object([
+        let messages = request.messages.map(message)
+        var fields: [(key: String, value: JSONValue)] = [
             ("model", .string(request.model)),
             ("messages", .array(messages)),
-            ("stream", .bool(true)),
-        ])
-        urlRequest.httpBody = Data(body.compact.utf8)
+        ]
+        if !request.tools.isEmpty {
+            fields.append(("tools", .array(request.tools.map { tool in
+                var function: [(key: String, value: JSONValue)] = [("name", .string(tool.name))]
+                if let description = tool.description { function.append(("description", .string(description))) }
+                function.append(("parameters", tool.parameters))
+                return .object([("type", .string("function")), ("function", .object(function))])
+            })))
+        }
+        fields.append(("stream", .bool(true)))
+        urlRequest.httpBody = Data(JSONValue.object(fields).compact.utf8)
         return urlRequest
     }
 
+    /// A message in Chat Completions form: an assistant message that asked
+    /// for tools has null content when it said nothing, and a tool message
+    /// names the call it answers.
+    private static func message(_ message: ChatMessage) -> JSONValue {
+        switch message.role {
+        case .tool:
+            return .object([("role", .string("tool")), ("tool_call_id", .string(message.toolCallID ?? "")),
+                            ("content", .string(message.content))])
+        case .assistant where !message.toolCalls.isEmpty:
+            let calls = message.toolCalls.map { call in
+                JSONValue.object([
+                    ("id", .string(call.id)), ("type", .string("function")),
+                    ("function", .object([("name", .string(call.name)), ("arguments", .string(call.arguments))])),
+                ])
+            }
+            return .object([("role", .string("assistant")),
+                            ("content", message.content.isEmpty ? .null : .string(message.content)),
+                            ("tool_calls", .array(calls))])
+        default:
+            return .object([("role", .string(message.role.rawValue)), ("content", .string(message.content))])
+        }
+    }
+
     private enum Event {
-        case delta(String)
+        /// The pieces are nil when the delta has no `tool_calls`, and empty
+        /// for `tool_calls: []`.
+        case delta(String?, [JSONValue]?, finish: String?)
         case done
         case ignored
     }
 
     /// `[DONE]` ends the reply even when the transport remains open. For
     /// deltas, the upstream adapter reads the first choice's `delta.content`
-    /// from JSON on `data: ` lines. The OpenAI SDK reports JSON errors in-band.
+    /// from JSON on `data: ` lines, and OpenAI streams a tool call as pieces
+    /// of `delta.tool_calls` keyed by `index`. The OpenAI SDK reports JSON
+    /// errors in-band.
     private static func event(fromLine line: String, model: String) throws(GatewayError) -> Event {
         guard line.hasPrefix("data:") else { return .ignored }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
@@ -232,8 +385,13 @@ public struct ThesysGateway: GatewayClient {
         if let error = json["error"], error != .null {
             throw gatewayError(in: json, fallback: "The Gateway reported an error.", model: model)
         }
-        guard let text = json["choices"]?.array?.first?["delta"]?["content"]?.string, !text.isEmpty else { return .ignored }
-        return .delta(text)
+        let choice = json["choices"]?.array?.first
+        let delta = choice?["delta"]
+        let text = delta?["content"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        let pieces = delta?["tool_calls"]?.array
+        let finish = choice?["finish_reason"]?.string
+        guard text != nil || pieces != nil || finish != nil else { return .ignored }
+        return .delta(text, pieces, finish: finish)
     }
 
     /// The error for a refused request, with the Gateway's message read as
@@ -314,6 +472,57 @@ public struct ThesysGateway: GatewayClient {
         guard !key.isEmpty, gatewayError.message.contains(key) else { return gatewayError }
         return GatewayError(gatewayError.message.replacingOccurrences(of: key, with: keyPlaceholder),
                             status: gatewayError.status, modelRefused: gatewayError.modelRefused)
+    }
+}
+
+/// A reply's tool calls, put together from their streamed pieces: the first
+/// piece of a call brings its index (the next one), ID and name; later
+/// pieces add to its name and arguments.
+struct ToolCallAssembly {
+    private var calls: [ToolCall] = []
+    private var bytes = 0
+
+    var isEmpty: Bool { calls.isEmpty }
+
+    mutating func add(_ pieces: [JSONValue]) throws(GatewayError) {
+        // An event of no pieces, `tool_calls: []`, costs the bytes of the
+        // smallest piece once a call has begun, so a stream of them reaches
+        // the bound too.
+        if pieces.isEmpty && !calls.isEmpty {
+            bytes += ThesysGateway.minToolCallPieceBytes
+            guard bytes <= ThesysGateway.maxToolCallBytes else {
+                throw GatewayError(ThesysGateway.toolCallsTooLong)
+            }
+        }
+        for piece in pieces {
+            guard let number = piece["index"]?.number, number >= 0, number <= Double(calls.count),
+                  number == number.rounded() else {
+                throw GatewayError(ThesysGateway.toolCallsOutOfOrder)
+            }
+            let index = Int(number)
+            if index == calls.count { calls.append(ToolCall(id: "", name: "", arguments: "")) }
+            let id = piece["id"]?.string ?? ""
+            let name = piece["function"]?["name"]?.string ?? ""
+            let arguments = piece["function"]?["arguments"]?.string ?? ""
+            // Every piece also costs the bytes of the smallest piece on the
+            // wire, so a stream of empty pieces reaches the bound too.
+            bytes += ThesysGateway.minToolCallPieceBytes + id.utf8.count + name.utf8.count + arguments.utf8.count
+            guard bytes <= ThesysGateway.maxToolCallBytes else {
+                throw GatewayError(ThesysGateway.toolCallsTooLong)
+            }
+            if !id.isEmpty && calls[index].id.isEmpty { calls[index].id = id }
+            calls[index].name += name
+            calls[index].arguments += arguments
+        }
+    }
+
+    /// The calls, each with an ID: one the model left out is made from its index.
+    func finished() -> [ToolCall] {
+        calls.enumerated().map { index, call in
+            var call = call
+            if call.id.isEmpty { call.id = "call_\(index)" }
+            return call
+        }
     }
 }
 

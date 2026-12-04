@@ -85,7 +85,7 @@ actor ThesysConversations {
             let after = try cursor.map { "&after=" + (try Self.encode($0)) } ?? ""
             let response = try await frontend("GET", path: path, query: query + after, credential: credential)
             messages.append(contentsOf: try Self.listData(response).compactMap(Self.message))
-            guard response["has_more"]?.bool == true else { return messages }
+            guard response["has_more"]?.bool == true else { return Self.merge(messages) }
             guard let next = response["last_id"]?.string, !next.isEmpty, seen.insert(next).inserted else {
                 throw Self.invalidResponse
             }
@@ -95,15 +95,7 @@ actor ThesysConversations {
     }
 
     func append(id: String, messages: [ChatMessage], credential: ConversationCredential? = nil) async throws {
-        let items: [JSONValue] = messages.compactMap { message in
-            guard message.role != .system, !message.content.isEmpty else { return nil }
-            let part: JSONValue = .object([
-                ("type", .string(message.role == .user ? "input_text" : "output_text")),
-                ("text", .string(message.content)),
-            ])
-            return .object([("type", .string("message")), ("role", .string(message.role.rawValue)),
-                            ("content", .array([part]))])
-        }
+        let items = Self.items(for: messages)
         guard !items.isEmpty else { return }
         let key = try (credential ?? scopedCredential()).key
         _ = try await request("POST", path: Self.path(id) + "/items", body: .object([("items", .array(items))]),
@@ -137,9 +129,69 @@ actor ThesysConversations {
         return data
     }
 
-    private static func message(_ item: JSONValue) -> ChatMessage? {
+    /// A turn's messages as Conversations items, in the Responses item shapes
+    /// OpenAI's Conversations API stores: a message with text, then each tool
+    /// call as a `function_call` and each result as a `function_call_output`
+    /// (#155). A message with no text writes no message item.
+    static func items(for messages: [ChatMessage]) -> [JSONValue] {
+        messages.flatMap { message -> [JSONValue] in
+            switch message.role {
+            case .system:
+                return []
+            case .tool:
+                return [.object([("type", .string("function_call_output")),
+                                 ("call_id", .string(message.toolCallID ?? "")), ("output", .string(message.content))])]
+            case .user, .assistant:
+                var items: [JSONValue] = []
+                if !message.content.isEmpty {
+                    let part: JSONValue = .object([
+                        ("type", .string(message.role == .user ? "input_text" : "output_text")),
+                        ("text", .string(message.content)),
+                    ])
+                    items.append(.object([("type", .string("message")), ("role", .string(message.role.rawValue)),
+                                          ("content", .array([part]))]))
+                }
+                for call in message.toolCalls {
+                    items.append(.object([("type", .string("function_call")), ("call_id", .string(call.id)),
+                                          ("name", .string(call.name)), ("arguments", .string(call.arguments))]))
+                }
+                return items
+            }
+        }
+    }
+
+    /// Joins each `function_call` read back to the assistant message before
+    /// it, when the message has no result after it yet, as `items(for:)`
+    /// split them.
+    static func merge(_ read: [ChatMessage]) -> [ChatMessage] {
+        var merged: [ChatMessage] = []
+        for message in read {
+            if message.role == .assistant, message.content.isEmpty, !message.toolCalls.isEmpty,
+               let last = merged.last, last.role == .assistant {
+                merged[merged.count - 1].toolCalls += message.toolCalls
+            } else {
+                merged.append(message)
+            }
+        }
+        return merged
+    }
+
+    static func message(_ item: JSONValue) -> ChatMessage? {
+        switch item["type"]?.string {
+        case "function_call":
+            guard let id = item["call_id"]?.string, let name = item["name"]?.string else { return nil }
+            return ChatMessage(assistant: "", toolCalls: [
+                ToolCall(id: id, name: name, arguments: item["arguments"]?.string ?? ""),
+            ])
+        case "function_call_output":
+            guard let id = item["call_id"]?.string else { return nil }
+            return ChatMessage(toolResult: item["output"]?.string ?? item["output"]?.compact ?? "", for: id)
+        default:
+            break
+        }
         guard item["type"]?.string == "message",
-              let role = ChatMessage.Role(rawValue: item["role"]?.string ?? "user"), role != .system else { return nil }
+              let role = ChatMessage.Role(rawValue: item["role"]?.string ?? "user"), role != .system, role != .tool
+        else { return nil }
         let content = item["content"]
         let text = content?.string ?? (content?.array ?? []).compactMap { part -> String? in
             switch part["type"]?.string {

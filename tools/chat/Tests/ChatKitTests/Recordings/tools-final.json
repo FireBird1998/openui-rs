@@ -1,0 +1,9 @@
+{
+ "note": "Shaped by hand in OpenAI's Chat Completions streaming format for tool calls, which the Thesys docs say the Gateway implements; not yet recorded from the Gateway. {{name}} placeholders are replaced with the tools' model-facing names by the test.",
+ "status": 200,
+ "chunks": [
+  "data: {\"id\":\"chatcmpl-shaped\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"root = Col([Text(\\\"Done\\\")])\"},\"finish_reason\":null}]}\n\n",
+  "data: {\"id\":\"chatcmpl-shaped\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+  "data: [DONE]\n\n"
+ ]
+}

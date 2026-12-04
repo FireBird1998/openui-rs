@@ -12,7 +12,9 @@ public struct SettingsView: View {
         self.init(settings: settings, preferences: preferences, mcp: MCPSettings())
     }
 
-    init(settings: KeySettings, preferences: ChatPreferences, mcp: MCPSettings) {
+    /// `mcp` is shared with the chat windows, so a change here applies to the
+    /// next answer and an "always allow" chosen in a chat shows here.
+    public init(settings: KeySettings, preferences: ChatPreferences, mcp: MCPSettings) {
         self.preferences = preferences
         _settings = State(initialValue: settings)
         _mcp = State(initialValue: mcp)

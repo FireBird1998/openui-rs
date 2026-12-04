@@ -9,16 +9,21 @@ public struct ChatWindow: View {
     private let keySettings: KeySettings
     private let preferences: ChatPreferences
     private let transport: any HTTPTransport
+    private let tools: MCPSettings?
 
+    /// `tools` is the MCP servers in Settings, whose enabled tools each
+    /// answer may call; share it with `SettingsView`.
     public init(keySettings: KeySettings = KeySettings(store: KeychainKeyStore()),
-                preferences: ChatPreferences = ChatPreferences()) {
-        self.init(keySettings: keySettings, preferences: preferences, transport: URLSessionTransport())
+                preferences: ChatPreferences = ChatPreferences(), tools: MCPSettings? = nil) {
+        self.init(keySettings: keySettings, preferences: preferences, transport: URLSessionTransport(), tools: tools)
     }
 
-    init(keySettings: KeySettings, preferences: ChatPreferences, transport: any HTTPTransport) {
+    init(keySettings: KeySettings, preferences: ChatPreferences, transport: any HTTPTransport,
+         tools: MCPSettings? = nil) {
         self.keySettings = keySettings
         self.preferences = preferences
         self.transport = transport
+        self.tools = tools
     }
 
     public var body: some View {
@@ -48,7 +53,7 @@ public struct ChatWindow: View {
                 let chats = ChatThreads(library: library,
                                         gateway: ThesysGateway(keyStore: keyStore, transport: transport),
                                         storage: ThesysConversations(keyStore: keyStore, transport: transport),
-                                        preferences: preferences)
+                                        preferences: preferences, toolbox: tools)
                 workspace = chats
                 #if DEBUG
                 // A debug build started with CHAT_REPLAY_ANSWER (an OpenUI
@@ -98,8 +103,17 @@ public struct ChatView: View {
                 }
                 .defaultScrollAnchor(.bottom)
             }
+            // Above the composer, so it stays in view however far the
+            // thread is scrolled.
+            if let approval = thread.pendingApproval {
+                ToolApprovalPrompt(approval: approval, thread: thread)
+                    .padding([.top, .horizontal], 12)
+            }
             Composer(thread: thread)
         }
+        // Closing the window stops its answer, so a tool waiting for
+        // approval in a closed window does not wait for good.
+        .background(WindowCloseObserver { [thread] in thread.stop() })
     }
 }
 
@@ -162,13 +176,23 @@ struct UserBubble: View {
 
 /// An answer drawn from its program; text outside the program is not
 /// shown, and an answer with no program is an empty bubble, as upstream. An
-/// answer that ended early shows why under it.
-private struct AnswerBubble: View {
+/// answer that ended early shows why under it. Its tool calls are above it,
+/// under "Behind the scenes", as in react-ui's assistant message.
+struct AnswerBubble: View {
     let answer: AssistantTurn
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !answer.steps.isEmpty {
+                BehindTheScenes(steps: answer.steps, isWorking: answer.isStreaming)
+            }
             AnswerView(answer: answer)
+            if let notice = answer.notice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
             // The template has no failed drawing; the app shows why in the
             // same danger callout it uses for a failed request.
             if let failure = answer.drawFailure {

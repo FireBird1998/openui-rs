@@ -7,13 +7,14 @@ struct ChatApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var keySettings = KeySettings(store: KeychainKeyStore())
     @State private var preferences = ChatPreferences()
+    @State private var tools = MCPSettings()
 
     var body: some Scene {
         WindowGroup("Chat") {
-            ChatWindow(keySettings: keySettings, preferences: preferences)
+            ChatWindow(keySettings: keySettings, preferences: preferences, tools: tools)
         }
         Settings {
-            SettingsView(settings: keySettings, preferences: preferences)
+            SettingsView(settings: keySettings, preferences: preferences, mcp: tools)
         }
     }
 }

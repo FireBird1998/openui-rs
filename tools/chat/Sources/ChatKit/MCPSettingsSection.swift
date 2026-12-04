@@ -34,7 +34,12 @@ struct MCPSettingsSection: View {
                             get: { tool.enabled },
                             set: { settings.setEnabled($0, server: server.address, tool: tool.name) }
                         )) {
-                            Text(tool.name)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ToolName.shown(tool.name))
+                                if let escaped = ToolName.escaped(tool.name) {
+                                    Text(escaped).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         .toggleStyle(.switch)
                     }
@@ -47,6 +52,23 @@ struct MCPSettingsSection: View {
                     Text(server.address.absoluteString)
                 }
                 .disabled(settings.working)
+                // Standing permissions stay visible with the server collapsed.
+                ForEach(server.tools.filter { $0.alwaysAllowed == true }) { tool in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Always allowed: \(ToolName.shown(tool.name))")
+                            if let escaped = ToolName.escaped(tool.name) {
+                                Text(escaped).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button("Revoke") {
+                            settings.revokeAlwaysAllow(server: server.address, tool: tool.name)
+                        }
+                        .accessibilityLabel("Revoke always allow for \(ToolName.shown(tool.name))")
+                    }
+                    .font(.callout)
+                }
             }
         }
     }

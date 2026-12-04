@@ -94,7 +94,11 @@ final class RecordedTransport: HTTPTransport {
     /// Set once the app ended a body before it finished.
     let cancelled = Flag()
 
-    init(_ recordings: Recording...) {
+    convenience init(_ recordings: Recording...) {
+        self.init(recordings)
+    }
+
+    init(_ recordings: [Recording]) {
         state = Mutex((recordings, []))
     }
 

@@ -23,6 +23,30 @@ public enum Template {
         ("Help me pick a car",
          "Help me pick the right type of car for my lifestyle. Ask me a few questions first."),
     ]
+
+    // Tool calls (#155). The timeline's wording is react-ui's
+    // `ToolCallTimeline` and `toolLabels`, which the template draws with.
+    /// The timeline's header while the answer is still being made.
+    public static let working = "Working"
+    /// The timeline's header once the answer is complete.
+    public static let behindTheScenes = "Behind the scenes"
+    /// The settled header when calls failed, so errors are not hidden.
+    public static func behindTheScenes(failed: Int) -> String {
+        failed > 0 ? "\(behindTheScenes) · \(failed) failed" : behindTheScenes
+    }
+
+    // Asking first is the app's addition to the template (#129, amendment
+    // 4), and so is this wording.
+    /// The result the model gets when the person declines a tool.
+    public static let toolDeclined = "The person declined to run this tool."
+    /// The result the model gets for a tool call the person stopped.
+    public static let toolStopped = "The person stopped this turn before the tool finished."
+    /// What the person is told when an answer reaches its model calls.
+    public static let modelCallLimit = "The model wanted to keep going after \(ChatThread.maxModelCalls) model calls, "
+        + "the most one answer may make, so it was stopped there. Send a message to continue."
+    public static let allowTool = "Allow"
+    public static let alwaysAllowTool = "Always allow this tool"
+    public static let declineTool = "Decline"
 }
 
 /// One conversation with the Gateway, as upstream's chat store runs one:
@@ -37,10 +61,12 @@ public final class ChatThread {
         case user(UserTurn)
         case assistant(AssistantTurn)
 
-        @MainActor var message: ChatMessage {
+        /// The turn as the model and storage see it: the person's message, or
+        /// the answer's tool rounds and its final text.
+        @MainActor var messages: [ChatMessage] {
             switch self {
-            case let .user(turn): ChatMessage(.user, turn.rawText)
-            case let .assistant(turn): ChatMessage(.assistant, turn.rawText)
+            case let .user(turn): [ChatMessage(.user, turn.rawText)]
+            case let .assistant(turn): turn.messages
             }
         }
 
@@ -59,6 +85,12 @@ public final class ChatThread {
     public private(set) var isRunning = false
     /// The message under "Something went wrong", or nil when there is none.
     public private(set) var error: String?
+    /// A tool call waiting for the person's answer, or nil.
+    public private(set) var pendingApproval: ToolApproval?
+    /// The most model calls one answer makes (#155, #129 amendment 5): a
+    /// reply that asks for tools at the last one gets its tools run, but no
+    /// further call.
+    public nonisolated static let maxModelCalls = 10
     /// The model for a thread created without the app's preferences.
     public let model: String
 
@@ -67,6 +99,8 @@ public final class ChatThread {
     @ObservationIgnored private let library: ChatLibrary
     @ObservationIgnored private let gateway: any GatewayClient
     @ObservationIgnored private let openBrowser: @MainActor (URL) -> Void
+    @ObservationIgnored private let toolbox: (any ChatToolbox)?
+    @ObservationIgnored private var approvalContinuation: CheckedContinuation<ApprovalDecision, Never>?
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var stopRequested = false
     @ObservationIgnored var conversation: ConversationLink?
@@ -74,16 +108,21 @@ public final class ChatThread {
     /// to the running request and is discarded unless it commits.
     @ObservationIgnored private var committedCount = 0
 
+    /// `toolbox` holds the tools each answer may offer the model; with none,
+    /// no tools are offered.
     public init(library: ChatLibrary, gateway: any GatewayClient, model: String = Template.defaultModel,
+                toolbox: (any ChatToolbox)? = nil,
                 openBrowser: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.library = library
         self.gateway = gateway
         self.model = model
+        self.toolbox = toolbox
         self.openBrowser = openBrowser
     }
 
-    public convenience init(library: ChatLibrary, gateway: any GatewayClient, preferences: ChatPreferences) {
-        self.init(library: library, gateway: gateway)
+    public convenience init(library: ChatLibrary, gateway: any GatewayClient, preferences: ChatPreferences,
+                            toolbox: (any ChatToolbox)? = nil) {
+        self.init(library: library, gateway: gateway, toolbox: toolbox)
         self.preferences = preferences
     }
 
@@ -142,8 +181,11 @@ public final class ChatThread {
         var requestFailure: String?
         var credential: ConversationCredential?
         var user: UserTurn?
+        // The tools this answer offers, fixed for the answer.
+        let offered = toolbox.map { OfferedTool.unambiguous($0.offeredTools()) } ?? []
         defer {
             if turns.count > committedCount { turns.removeLast(turns.count - committedCount) }
+            resolveApproval(.stopped)
             current = nil
             isRunning = false
             run = nil
@@ -159,15 +201,27 @@ public final class ChatThread {
             try Task.checkCancellation()
             user = next
             turns.append(.user(next))
-            let request = ChatRequest(model: selection?.modelID ?? model, messages: [ChatMessage(.system, systemPrompt)]
-                                      + history + [ChatMessage(.user, next.rawText)])
+            let thread = [ChatMessage(.system, systemPrompt)] + history + [ChatMessage(.user, next.rawText)]
             let receive: @MainActor @Sendable (String) async throws -> Void = { delta in
-                try await self.receive(delta, requiresCompleteReply: requiresCompleteReply)
+                try await self.receive(delta)
             }
-            if let conversation, let credential {
-                try await Self.read(conversation.answer(request, credential: credential), into: receive)
-            } else {
-                try await Self.read(gateway.answer(request), into: receive)
+            // The cookbook's tool loop: each reply's tool calls run and go
+            // back to the model, until a reply asks for none, for at most
+            // `maxModelCalls` model calls.
+            for call in 1...Self.maxModelCalls {
+                let request = ChatRequest(model: selection?.modelID ?? model, messages: thread + (current?.rounds ?? []),
+                                          tools: offered.map(\.function))
+                let calls: [ToolCall]
+                if let conversation, let credential {
+                    calls = try await Self.read(conversation.answer(request, credential: credential), into: receive)
+                } else {
+                    calls = try await Self.read(gateway.events(request), into: receive)
+                }
+                guard !calls.isEmpty else { break }
+                let turn = current ?? beginAnswer()
+                turn.endRound(asking: calls)
+                try await runTools(calls, offered: offered, in: turn)
+                if call == Self.maxModelCalls { turn.notice = Template.modelCallLimit }
             }
         } catch where !stopRequested {
             if let selection, (error as? GatewayError)?.modelRefused == true {
@@ -192,10 +246,10 @@ public final class ChatThread {
             return
         }
         guard let credential, let user else { return }
-        // A stop before the first accepted delta leaves no turn to save.
-        guard !stopRequested || current?.rawText.isEmpty == false else { return }
-        if current?.rawText.isEmpty == true { turns.removeLast() }
-        let messages = turns.dropFirst(committedCount).map(\.message)
+        // A stop before the first accepted delta or tool call leaves no turn to save.
+        guard !stopRequested || current?.isEmpty == false else { return }
+        if current?.isEmpty == true { turns.removeLast() }
+        let messages = turns.dropFirst(committedCount).flatMap(\.messages)
         do {
             if try await conversation.save(messages, title: user.text, credential: credential,
                                            applyStored: confirmStored) {
@@ -211,6 +265,158 @@ public final class ChatThread {
     public func stop() {
         stopRequested = true
         run?.cancel()
+        resolveApproval(.stopped)
+    }
+
+    // MARK: Tools (#155)
+
+    /// Runs the calls of one reply in order, each answered with a result the
+    /// model gets back: the tool's, or why it did not run (the cookbook
+    /// returns a tool's error as its result). A stop gives the call that was
+    /// running and every later one a "stopped" result, so the thread stays
+    /// one the model can be sent, then ends the answer.
+    private func runTools(_ calls: [ToolCall], offered: [OfferedTool], in turn: AssistantTurn) async throws {
+        let unavailable = "Error: \(MCPFailure.toolUnavailable.localizedDescription)"
+        for call in calls {
+            let tool = offered.first { ToolName.same($0.alias, call.name) }
+            let step = turn.addStep(for: call, tool: tool)
+            if stopRequested || Task.isCancelled {
+                turn.finishStep(step, .stopped, result: Template.toolStopped)
+                continue
+            }
+            guard let offeredTool = tool, let toolbox else {
+                turn.finishStep(step, .failed, result: "Error: There is no tool named \(turn.steps[step].calledName).")
+                continue
+            }
+            guard let arguments = Self.arguments(call.arguments) else {
+                turn.finishStep(step, .failed, result: "Error: The tool's arguments are not a JSON object.")
+                continue
+            }
+            // Settings may have refreshed or disabled the tool since the
+            // answer began: whether it asks is decided by the tool as it is
+            // now, not by the read-only hint the answer started with.
+            guard var tool = toolbox.current(offeredTool) else {
+                turn.finishStep(step, .failed, result: unavailable)
+                continue
+            }
+            var approved = false
+            if !tool.readOnly && !toolbox.isAlwaysAllowed(tool) {
+                turn.setStatus(.waiting, of: step)
+                let decision = await ask(ToolApproval(step: turn.steps[step], arguments: arguments))
+                switch decision {
+                case .decline:
+                    turn.finishStep(step, .declined, result: Template.toolDeclined)
+                    continue
+                case .stopped:
+                    turn.finishStep(step, .stopped, result: Template.toolStopped)
+                    continue
+                case .allow, .allowAlways:
+                    approved = true
+                }
+                // The tool may have been disabled or removed while it waited.
+                // Then it does not run, and no "always allow" is kept for it.
+                guard let still = toolbox.current(tool) else {
+                    turn.finishStep(step, .failed, result: unavailable)
+                    continue
+                }
+                tool = still
+                // A stop that came before the waiting call took the answer
+                // up: the call is not wanted, so nothing is kept for it.
+                if stopRequested || Task.isCancelled {
+                    turn.finishStep(step, .stopped, result: Template.toolStopped)
+                    continue
+                }
+                if decision == .allowAlways { toolbox.alwaysAllow(tool) }
+            }
+            turn.setStatus(.running, of: step)
+            do {
+                let response = try await toolbox.call(tool, arguments: arguments, approved: approved)
+                try Task.checkCancellation()
+                let result = Self.toolResult(response)
+                turn.finishStep(step, result.failed ? .failed : .finished, result: result.content)
+            } catch {
+                if stopRequested || error is CancellationError || Task.isCancelled {
+                    turn.finishStep(step, .stopped, result: Template.toolStopped)
+                } else {
+                    turn.finishStep(step, .failed, result: "Error: \(Self.message(for: error))")
+                }
+            }
+        }
+        if stopRequested || Task.isCancelled { throw CancellationError() }
+    }
+
+    /// A call's arguments: a JSON object, or no text at all for none.
+    private static func arguments(_ text: String) -> JSONValue? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .object([]) }
+        guard let value = try? JSONValue.parse(text), case .object = value else { return nil }
+        return value
+    }
+
+    struct ToolResult: Equatable {
+        let content: String
+        let failed: Bool
+    }
+
+    /// What the model gets back for a tool's MCP `tools/call` result, read
+    /// as lang-core's `extractToolResult` reads it: a result marked
+    /// `isError` is its text parts joined by newlines ("Unknown error" when
+    /// there are none); otherwise its structured content when it has some,
+    /// else its text parts joined, as JSON when they parse and as text when
+    /// they do not, else null. A value that is a string goes back as that
+    /// string, any other as compact JSON.
+    static func toolResult(_ response: String) -> ToolResult {
+        guard let result = try? JSONValue.parse(response), case .object = result else {
+            return ToolResult(content: "Error: The MCP server's result is not a JSON object.", failed: true)
+        }
+        let texts = (result["content"]?.array ?? []).filter { $0["type"]?.string == "text" }
+            .map { $0["text"]?.string ?? "" }
+        if result["isError"]?.bool == true {
+            let text = texts.joined(separator: "\n")
+            return ToolResult(content: "Error: \(text.isEmpty ? "Unknown error" : text)", failed: true)
+        }
+        let value: JSONValue
+        if let structured = result["structuredContent"], structured != .null {
+            value = structured
+        } else if !texts.isEmpty {
+            let text = texts.joined()
+            value = (try? JSONValue.parse(text)) ?? .string(text)
+        } else {
+            value = .null
+        }
+        return ToolResult(content: value.string ?? value.compact, failed: false)
+    }
+
+    enum ApprovalDecision: Equatable {
+        case allow, allowAlways, decline, stopped
+    }
+
+    /// Runs the waiting tool once.
+    public func allow() { resolveApproval(.allow) }
+    /// Runs the waiting tool, and from now on this server's tool runs without asking.
+    public func allowAlways() { resolveApproval(.allowAlways) }
+    /// Sends the model a refusal as the waiting tool's result.
+    public func decline() { resolveApproval(.decline) }
+
+    private func ask(_ approval: ToolApproval) async -> ApprovalDecision {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled, !stopRequested else {
+                    continuation.resume(returning: .stopped)
+                    return
+                }
+                approvalContinuation = continuation
+                pendingApproval = approval
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resolveApproval(.stopped) }
+        }
+    }
+
+    private func resolveApproval(_ decision: ApprovalDecision) {
+        guard let continuation = approvalContinuation else { return }
+        approvalContinuation = nil
+        pendingApproval = nil
+        continuation.resume(returning: decision)
     }
 
     /// Waits for the running answer, if any, to end and be drawn.
@@ -218,32 +424,49 @@ public final class ChatThread {
         await run?.value
     }
 
-    /// Committed raw message text, including any action markers.
-    var history: [ChatMessage] { turns.prefix(committedCount).map(\.message) }
+    /// Committed raw message text, including any action markers, with each
+    /// answer's tool calls and results.
+    var history: [ChatMessage] { turns.prefix(committedCount).flatMap(\.messages) }
 
     /// Stage admission of every stored answer before replacing the transcript.
+    /// An answer is its tool rounds (a reply that asked for tools, then their
+    /// results), then the reply with no tool calls that ends it. So two
+    /// stored replies without tool calls are two answers, as they always
+    /// were.
     func restore(_ messages: [ChatMessage]) async throws {
         var restored: [Turn] = []
+        var answer: [ChatMessage] = []
+        let tools = toolbox?.offeredTools() ?? []
+        func flush() throws {
+            guard !answer.isEmpty else { return }
+            let turn = makeAssistant()
+            try turn.restore(answer, tools: tools)
+            restored.append(.assistant(turn))
+            answer = []
+        }
         for message in messages {
             try Task.checkCancellation()
             switch message.role {
             case .user:
+                try flush()
                 let parsed = OpenUIMessage.parse(message.content)
                 restored.append(.user(UserTurn(rawText: message.content, text: message.content, parsed: parsed)))
             case .assistant:
-                let answer = makeAssistant()
-                try answer.restore(message.content)
-                restored.append(.assistant(answer))
+                answer.append(message)
+                if message.toolCalls.isEmpty { try flush() }
+            case .tool:
+                answer.append(message)
             case .system:
                 continue
             }
         }
+        try flush()
         turns = restored
         committedCount = turns.count
     }
 
     private func confirmStored(_ messages: [ChatMessage]) async throws -> Bool {
-        let proposed = turns.map(\.message)
+        let proposed = turns.flatMap(\.messages)
         if Self.sameMessages(messages, proposed) {
             committedCount = turns.count
             return true
@@ -259,6 +482,7 @@ public final class ChatThread {
     private static func sameMessages(_ lhs: [ChatMessage], _ rhs: [ChatMessage]) -> Bool {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy {
             $0.role == $1.role && $0.content.utf8.elementsEqual($1.content.utf8)
+                && $0.toolCalls == $1.toolCalls && $0.toolCallID == $1.toolCallID
         }
     }
 
@@ -268,26 +492,33 @@ public final class ChatThread {
     /// Reads the answer off the main actor and hands each delta on, waiting
     /// for it to be taken before reading the next, so nothing is read ahead
     /// of what the session has accepted. When a delta is refused, reading
-    /// stops, which cancels the request.
+    /// stops, which cancels the request. Returns the tool calls the reply
+    /// asked for, if any.
     private nonisolated static func read(
-        _ answer: sending any AsyncSequence<String, any Error>,
+        _ answer: sending any AsyncSequence<GatewayEvent, any Error>,
         into receive: @escaping @MainActor @Sendable (String) async throws -> Void
-    ) async throws {
-        for try await delta in answer {
+    ) async throws -> [ToolCall] {
+        var calls: [ToolCall] = []
+        for try await event in answer {
             try Task.checkCancellation()
-            try await receive(delta)
+            switch event {
+            case let .text(delta): try await receive(delta)
+            case let .toolCalls(asked): calls = asked
+            }
         }
+        return calls
     }
 
-    private func receive(_ delta: String, requiresCompleteReply: Bool) async throws {
-        if let current {
-            try current.receive(delta)
-            return
-        }
+    private func receive(_ delta: String) async throws {
+        try (current ?? beginAnswer()).receive(delta)
+    }
+
+    /// The answer being received, shown once its first text or tool call arrives.
+    private func beginAnswer() -> AssistantTurn {
         let turn = makeAssistant()
         turns.append(.assistant(turn))
         current = turn
-        try turn.receive(delta)
+        return turn
     }
 
     private func makeAssistant() -> AssistantTurn {
@@ -360,6 +591,20 @@ public final class AssistantTurn: Identifiable {
     /// After a `]]>`, the program read with the message protocol.
     private var framedProgram: String?
 
+    /// The tool calls of this answer, in order: its "Behind the scenes" timeline.
+    public private(set) var steps: [ToolStep] = []
+    /// Something the person is told under the answer, such as that it
+    /// reached its model calls.
+    public internal(set) var notice: String?
+    /// The answer's tool rounds as the model sees them: each reply that asked
+    /// for tools, with its text, then each call's result.
+    private(set) var rounds: [ChatMessage] = []
+    /// Where in `rawText` the reply being received began.
+    @ObservationIgnored private var roundStart = 0
+    /// The next reply's text starts on a new line, so one reply's text does
+    /// not run into the next's program.
+    @ObservationIgnored private var separatesNextText = false
+
     init(onAction: @escaping @MainActor (ChatAction) -> Void) {
         self.onAction = onAction
     }
@@ -368,6 +613,48 @@ public final class AssistantTurn: Identifiable {
     public var program: String {
         framedProgram ?? String(decoding: rawText.utf8.prefix(programBytes), as: UTF8.self)
     }
+
+    /// Nothing arrived: no text and no tool call.
+    var isEmpty: Bool { rawText.isEmpty && rounds.isEmpty }
+
+    /// The answer as the model and storage see it: its tool rounds, then the
+    /// last reply's text. An answer without tools is its text, as before.
+    var messages: [ChatMessage] {
+        guard !rounds.isEmpty else { return [ChatMessage(.assistant, rawText)] }
+        let last = String(decoding: rawText.utf8.dropFirst(roundStart), as: UTF8.self)
+        return rounds + (last.isEmpty ? [] : [ChatMessage(.assistant, last)])
+    }
+
+    /// The reply being received asked for `calls`: its text so far is that
+    /// round's, and the next reply's text is the next round's.
+    func endRound(asking calls: [ToolCall]) {
+        let text = String(decoding: rawText.utf8.dropFirst(roundStart), as: UTF8.self)
+        rounds.append(ChatMessage(assistant: text, toolCalls: calls))
+        roundStart = rawText.utf8.count
+        separatesNextText = true
+    }
+
+    /// Adds a row for `call` to the timeline; returns its index.
+    func addStep(for call: ToolCall, tool: OfferedTool?) -> Int {
+        steps.append(ToolStep(call: call, tool: tool, status: .running))
+        return steps.count - 1
+    }
+
+    func setStatus(_ status: ToolStep.Status, of step: Int) {
+        guard steps.indices.contains(step) else { return }
+        steps[step].status = status
+    }
+
+    /// Ends a row and gives its call `result` for the model.
+    func finishStep(_ step: Int, _ status: ToolStep.Status, result: String) {
+        guard steps.indices.contains(step) else { return }
+        steps[step].status = status
+        steps[step].result = result
+        rounds.append(ChatMessage(toolResult: result, for: steps[step].id))
+    }
+
+    static let storedTooManyReplies = "A stored answer has more model replies than one answer can make."
+    static let storedUnmatchedResult = "A stored answer has a tool result for no call of the reply before it."
 
     /// Shows a stored answer, complete. One longer than `maxBytes` is
     /// refused, as a streamed one would have been.
@@ -378,9 +665,62 @@ public final class AssistantTurn: Identifiable {
         isStreaming = false
     }
 
+    /// A stored answer: its tool rounds rebuild the timeline, and its texts
+    /// together are what is drawn, as they were when it streamed. It holds
+    /// no more than a live answer may: `ChatThread.maxModelCalls` replies
+    /// with tool calls, and each result answers a call of the reply just
+    /// before it.
+    func restore(_ messages: [ChatMessage], tools: [OfferedTool]) throws {
+        var text = ""
+        var stored: [ChatMessage] = []
+        var restoredSteps: [ToolStep] = []
+        var start = 0
+        var replies = 0
+        // The calls of the last reply still waiting for a result, by ID, in
+        // order: a reused ID is matched to its next unanswered call.
+        var waiting: [String: [Int]] = [:]
+        var aliases: [ExactName: OfferedTool] = [:]
+        for tool in tools { aliases[ExactName(tool.alias)] = tool }
+        for (index, message) in messages.enumerated() {
+            if message.role == .assistant {
+                // A reply's text keeps the newline that separated it from the last.
+                text += message.content
+                if index < messages.count - 1 || !message.toolCalls.isEmpty {
+                    stored.append(message)
+                    start = text.utf8.count
+                }
+                guard !message.toolCalls.isEmpty else { continue }
+                replies += 1
+                guard replies <= ChatThread.maxModelCalls else { throw GatewayError(Self.storedTooManyReplies) }
+                waiting = [:]
+                for call in message.toolCalls {
+                    waiting[call.id, default: []].append(restoredSteps.count)
+                    restoredSteps.append(ToolStep(call: call, tool: aliases[ExactName(call.name)], status: .finished))
+                }
+            } else {
+                guard let id = message.toolCallID, let step = waiting[id]?.first else {
+                    throw GatewayError(Self.storedUnmatchedResult)
+                }
+                waiting[id]?.removeFirst()
+                stored.append(message)
+                restoredSteps[step].status = ToolStep.Status(storedResult: message.content)
+                restoredSteps[step].result = message.content
+            }
+        }
+        try restore(text)
+        rounds = stored
+        roundStart = start
+        steps = restoredSteps
+    }
+
     /// Takes `delta` and moves the program on. A delta that would take the
     /// answer past `maxBytes` is refused: the answer ends at the text before it.
     func receive(_ delta: String) throws(ChatError) {
+        var delta = delta
+        if separatesNextText {
+            separatesNextText = false
+            if !rawText.isEmpty && !rawText.hasSuffix("\n") { delta = "\n" + delta }
+        }
         if drawFailure != nil { throw Self.tooLong }
         guard rawText.utf8.count + delta.utf8.count <= Self.maxBytes else {
             drawFailure = Self.tooLong.message

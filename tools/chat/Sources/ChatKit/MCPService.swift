@@ -31,6 +31,8 @@ enum MCPFailure: LocalizedError, Equatable {
     case signIn, signInRequired, denied, signInTimeout, refresh, connection, responseLimit, toolLimit, busy
     case duplicateTool(String, URL, URL)
     case configured, serverLimit
+    case toolUnavailable, toolNotApproved, toolCall, toolSignIn, settingsTooLarge
+    case toolRefused(String)
 
     var errorDescription: String? {
         switch self {
@@ -55,11 +57,27 @@ enum MCPFailure: LocalizedError, Equatable {
             "Tool “\(name)” from \(added.absoluteString) conflicts with a tool from \(existing.absoluteString). The tool list was refused."
         case .configured: "This MCP server is already in Settings."
         case .serverLimit: "Settings can hold up to \(MCPSettings.maxServers) MCP servers."
+        case .toolUnavailable: "This tool is no longer enabled in Settings."
+        case .toolNotApproved: "This tool changes data and needs your approval before it runs."
+        case .settingsTooLarge:
+            "The MCP servers in Settings would be larger than \(MCPSettings.maxPreferenceBytes >> 20) MiB to save, so nothing was changed."
+        case .toolCall: "The MCP server did not answer the tool call."
+        case .toolSignIn: "Sign in to this server again in Settings to use its tools."
+        case let .toolRefused(message): "The MCP server refused the tool call: \(message)"
         }
     }
 }
 
 actor MCPService {
+    /// A listed tool: what Settings keeps to offer it to the model.
+    struct ListedTool: Sendable, Equatable {
+        let name: String
+        let description: String?
+        /// The input schema as compact JSON text.
+        let inputSchema: String?
+        let readOnly: Bool
+    }
+
     private let store: any MCPCredentialStore
     private let browser: MCPBrowser
     private let startCallback: MCPCallback.Start
@@ -76,7 +94,51 @@ actor MCPService {
         self.startCallback = startCallback
     }
 
-    func tools(at endpoint: URL, interactive: Bool = true, signInAgain: Bool = false) async throws -> [String] {
+    func tools(at endpoint: URL, interactive: Bool = true, signInAgain: Bool = false) async throws -> [ListedTool] {
+        try await session(at: endpoint, interactive: interactive, signInAgain: signInAgain) { client, transport in
+            try await Self.list(client, over: transport, endpoint: endpoint)
+        }
+    }
+
+    /// Calls one tool and returns the server's `tools/call` result as JSON
+    /// text, for `ChatThread.toolResult`. It never opens the browser: a
+    /// server that needs a new sign-in fails the call.
+    func call(_ name: String, arguments: JSONValue, at endpoint: URL) async throws -> String {
+        guard case let .object(entries) = arguments,
+              let object = try? JSONDecoder().decode([String: Value].self, from: Data(JSONValue.object(entries).compact.utf8))
+        else { throw MCPFailure.toolCall }
+        do {
+            return try await session(at: endpoint, interactive: false, signInAgain: false) { client, transport in
+                try Task.checkCancellation()
+                _ = try await client.connect(transport: transport)
+                let context: RequestContext<CallTool.Result> = try await client.callTool(name: name, arguments: object,
+                                                                                         meta: nil)
+                let result: CallTool.Result
+                do {
+                    result = try await context.value
+                } catch let error as MCPError where !Task.isCancelled {
+                    switch error {
+                    case .connectionClosed, .transportError: throw MCPFailure.toolCall
+                    default: throw MCPFailure.toolRefused(error.localizedDescription)
+                    }
+                }
+                guard let text = String(data: try JSONEncoder().encode(result), encoding: .utf8) else {
+                    throw MCPFailure.toolCall
+                }
+                return text
+            }
+        } catch MCPFailure.connection {
+            // Listing's wording does not fit a call.
+            throw MCPFailure.toolCall
+        } catch MCPFailure.signInRequired {
+            throw MCPFailure.toolSignIn
+        }
+    }
+
+    private func session<Result: Sendable>(
+        at endpoint: URL, interactive: Bool, signInAgain: Bool,
+        _ work: @escaping @Sendable (Client, HTTPClientTransport) async throws -> Result
+    ) async throws -> Result {
         guard MCPAddress.valid(endpoint) else { throw MCPFailure.address }
         try Task.checkCancellation()
         try store.attempts.begin(endpoint)
@@ -91,8 +153,8 @@ actor MCPService {
         let client = Client(name: "OpenUI Chat", version: "1")
         do {
             return try await withTaskCancellationHandler {
-                try await withThrowingTaskGroup(of: [String].self) { group in
-                    group.addTask { try await Self.list(client, over: transport, endpoint: endpoint) }
+                try await withThrowingTaskGroup(of: Result.self) { group in
+                    group.addTask { try await work(client, transport) }
                     group.addTask {
                         // Cancelling the SDK's caller does not release its stored
                         // RPC continuation. Disconnect to wake it on every exit.
@@ -103,8 +165,8 @@ actor MCPService {
                         throw CancellationError()
                     }
                     defer { group.cancelAll() }
-                    guard let names = try await group.next() else { throw CancellationError() }
-                    return names
+                    guard let result = try await group.next() else { throw CancellationError() }
+                    return result
                 }
             } onCancel: {
                 // Stop an active OAuth callback synchronously, including on app quit.
@@ -132,11 +194,11 @@ actor MCPService {
         } catch { throw MCPFailure.credentials }
     }
 
-    private static func list(_ client: Client, over transport: HTTPClientTransport, endpoint: URL) async throws -> [String] {
+    private static func list(_ client: Client, over transport: HTTPClientTransport, endpoint: URL) async throws -> [ListedTool] {
         try Task.checkCancellation()
         _ = try await client.connect(transport: transport)
-        var names: [String] = []
-        var known: Set<String> = []
+        var names: [ListedTool] = []
+        var known: Set<ExactName> = []
         var cursors: Set<String> = []
         var cursor: String?
         for _ in 0..<32 {
@@ -145,8 +207,10 @@ actor MCPService {
             guard page.tools.count <= maxTools - names.count else { throw MCPFailure.toolLimit }
             for tool in page.tools {
                 guard validToolName(tool.name) else { throw MCPFailure.toolLimit }
-                guard known.insert(tool.name).inserted else { throw MCPFailure.duplicateTool(tool.name, endpoint, endpoint) }
-                names.append(tool.name)
+                guard known.insert(ExactName(tool.name)).inserted else { throw MCPFailure.duplicateTool(tool.name, endpoint, endpoint) }
+                let schema = (try? JSONEncoder().encode(tool.inputSchema)).flatMap { String(data: $0, encoding: .utf8) }
+                names.append(ListedTool(name: tool.name, description: tool.description, inputSchema: schema,
+                                        readOnly: tool.annotations.readOnlyHint == true))
             }
             guard let next = page.nextCursor else { return names }
             guard next.utf8.prefix(4097).count <= 4096, cursors.insert(next).inserted else { throw MCPFailure.toolLimit }
