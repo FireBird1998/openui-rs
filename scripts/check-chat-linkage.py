@@ -41,6 +41,7 @@ def check_map(path):
     sdk = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
     swift = Path(subprocess.check_output(["xcrun", "--find", "swift"], text=True).strip())
     swift_libraries = swift.parent.parent / "lib" / "swift"
+    clang_libraries = swift.parent.parent / "lib" / "clang"
     executable = None
     modules = set()
     in_objects = False
@@ -63,6 +64,9 @@ def check_map(path):
                 if source.suffix == ".tbd" and source.is_relative_to(sdk):
                     continue
                 if source.is_relative_to(swift_libraries) and re.fullmatch(r"libswiftCompatibility\w+\.a", source.name):
+                    continue
+                # The toolchain's compiler runtime (its availability checks).
+                if source.is_relative_to(clang_libraries) and source.name == "libclang_rt.osx.a":
                     continue
                 name = source.stem
                 if name not in LINKED and name not in LOCAL:
@@ -90,13 +94,16 @@ def main():
     build = PACKAGE / ".build"
     build.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="check-chat-link-", dir=build) as temporary:
-        link_map = Path(temporary) / "Chat.map"
+        # Every product the build links gets the flag, the OpenUI macros'
+        # compiler plugin too, so each writes its own map: SwiftPM's default
+        # build system expands $(PRODUCT_NAME) and refuses two links writing
+        # one file.
         subprocess.run(
             ["swift", "build", "--package-path", str(PACKAGE), "--product", "Chat",
-             *sys.argv[1:], "-Xlinker", "-map", "-Xlinker", str(link_map)],
+             *sys.argv[1:], "-Xlinker", "-map", "-Xlinker", str(Path(temporary) / "$(PRODUCT_NAME).map")],
             check=True,
         )
-        check_map(link_map)
+        check_map(Path(temporary) / "Chat.map")
     entitlements = plistlib.loads((PACKAGE / "App/Chat.entitlements").read_bytes())
     expected = {"com.apple.security." + key for key in ("app-sandbox", "network.client", "network.server")}
     if entitlements != dict.fromkeys(expected, True):
