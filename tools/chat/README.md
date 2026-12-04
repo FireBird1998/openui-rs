@@ -161,6 +161,56 @@ See [Notion’s MCP client guide](https://developers.notion.com/guides/mcp/build
 for its discovery and refresh behavior. The checklist requires a live
 Notion account. The local tests use synthetic credentials.
 
+### Tools in a chat
+
+Each answer offers the model the enabled tools of the servers in **Chat >
+Settings… > MCP Servers** (#155), as Chat Completions function tools: the
+tool's description and input schema as the server listed them, under a
+name made safe for the model (the tool's name with every character outside
+`A–Z a–z 0–9 _ -` made `_`, cut to 40 characters, then `_` and 12 hex digits
+of a hash of the server address and the exact name). That name always means
+the same server's tool, so look-alike names on two servers never mix up.
+
+- A tool its server marks read-only runs at once. Any other tool shows
+  **Allow**, **Always allow this tool** and **Decline** above the composer,
+  with the server address and the arguments. Declining sends the model a
+  refusal as the tool's result. **Always allow** is kept per server and tool;
+  Settings lists it under the server with **Revoke**.
+- The tool's result goes back to the model as lang-core's `extractToolResult`
+  reads it: structured content first, else the text, as JSON when it parses.
+  A tool's error, a failed call, an unknown tool or unreadable arguments
+  goes back as the result too, as the cookbook's tool loop does.
+- Each answer shows its calls under a collapsed timeline, worded as
+  react-ui's: **Working** while the answer is being made, then **Behind the
+  scenes** (with "· N failed" when calls failed). Opened, each row reads
+  "Using …", "Used …" or "… failed" (the tool's name in words, or one of
+  react-ui's built-in labels such as "Searched the web"), or waiting,
+  declined or stopped; opening a row shows its arguments, then its result.
+  Names are shown with invisible characters written as `\u{…}`, and with a
+  fully escaped line when a name is not plain ASCII.
+- One answer makes at most 10 model calls (#129, amendment 5). If the tenth
+  still asks for tools, they run, no eleventh call is made, and the answer
+  says so.
+- **Stop** during a tool call or an approval ends the answer: the call is
+  cancelled and the model's next request gets "stopped" as its result.
+- A saved thread stores each call as a `function_call` item and each result
+  as a `function_call_output` item between the person's message and the
+  answer's text, as the template's server stores them, and reopening it
+  rebuilds the timeline.
+
+Bounds: one reply's tool calls hold at most 1 MiB of call IDs, names and
+arguments (`ThesysGateway.maxToolCallBytes`, the same 1 MiB as a line from
+the Gateway and an answer's text), and every piece, and every event of none,
+counts toward it. A reply's tool calls run only when its first finish reason
+says it finished (`tool_calls` or `stop`).
+
+To try it (report what you saw): with Notion connected, ask "Find my most
+recent page" (a read-only search runs without asking), then "Create a page
+called Test" (Chat asks first; try Decline, then Always allow). Open
+**Behind the scenes** under each answer. Reopen the thread from the sidebar
+and check the timeline is still there. Revoke the permission in Settings and
+ask again. Press stop while a prompt waits.
+
 ## How it is built and tested
 
 - `Sources/ChatKit/KeyStore.swift`: the key store interface and its Keychain
@@ -184,6 +234,10 @@ Notion account. The local tests use synthetic credentials.
   frontend token scoped to `demo-user` and `openui-mac-chat` for the sidebar
   and a bearer-key request to append each turn. The workspace reconstructs
   messages from the stored items when a thread is opened.
+- `Sources/ChatKit/ChatTools.swift` and `ToolViews.swift`: the tools offered
+  to the model, their safe names and how names are shown, the timeline and
+  the approval prompt. `ChatThread` runs the calls; `MCPSettings` is the
+  toolbox, shared by Settings and the chat windows.
 - `Sources/ChatKit/Library/`: the Intelligent UI system prompt.
 - `Sources/ChatKit/JSON.swift`: `JSONValue`, copied from OpenUINative.
 - `Tests/ChatKitTests/`: tests with an in-memory key store and recorded
