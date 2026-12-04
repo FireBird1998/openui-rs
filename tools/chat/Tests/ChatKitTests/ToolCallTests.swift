@@ -904,6 +904,39 @@ private let results = [
             #expect(calls.isEmpty)
         }
     }
+
+    @Test func emptyToolCallEventsBeforeTheFirstCallAreCharged() async throws {
+        let call = toolCallReply(offered("lookup"), id: "c1", arguments: "{}", finished: false).chunks
+        let empty = #"data: {"choices":[{"index":0,"delta":{"tool_calls":[]}}]}"# + "\n\n"
+        let count = ThesysGateway.maxToolCallBytes / ThesysGateway.minToolCallPieceBytes + 1
+        let flood = String(repeating: empty, count: count)
+        let finish = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"# + "\n\n"
+        let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: RecordedTransport(
+            Recording(status: 200, chunks: [flood] + call + [finish, "data: [DONE]\n\n"])))
+        var calls: [ToolCall] = []
+        let error = await #expect(throws: GatewayError.self) {
+            for try await event in gateway.events(ChatRequest(model: "m", messages: [])) {
+                if case let .toolCalls(asked) = event { calls = asked }
+            }
+        }
+        #expect(error?.message == ThesysGateway.toolCallsTooLong)
+        #expect(calls.isEmpty)
+    }
+
+    @Test func textDeltasThatSayNoToolCallsAreLeftToTheAnswersLimit() async throws {
+        // As many text deltas with `tool_calls: []` as would pass the bound
+        // were they charged: the answer's own limit bounds them, not this one.
+        let delta = #"data: {"choices":[{"index":0,"delta":{"content":"x","tool_calls":[]}}]}"# + "\n\n"
+        let count = ThesysGateway.maxToolCallBytes / ThesysGateway.minToolCallPieceBytes + 1
+        let stop = #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"# + "\n\n"
+        let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey), transport: RecordedTransport(
+            Recording(status: 200, chunks: [String(repeating: delta, count: count), stop, "data: [DONE]\n\n"])))
+        var text = 0
+        for try await event in gateway.events(ChatRequest(model: "m", messages: [])) {
+            if case let .text(delta) = event { text += delta.utf8.count }
+        }
+        #expect(text == count)
+    }
 }
 
 @Suite(.serialized) @MainActor struct AlwaysAllowInSettings {

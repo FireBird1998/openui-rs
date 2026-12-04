@@ -284,7 +284,7 @@ public struct ThesysGateway: GatewayClient {
                             guard finishReason == nil || pieces.isEmpty else {
                                 throw GatewayError(ThesysGateway.toolCallsOutOfOrder)
                             }
-                            try calls.add(pieces)
+                            try calls.add(pieces, carriesText: text != nil)
                         }
                         // The first finish reason is the reply's: a later one
                         // cannot turn a reply cut off by its length into one
@@ -487,11 +487,15 @@ struct ToolCallAssembly {
 
     var isEmpty: Bool { calls.isEmpty }
 
-    mutating func add(_ pieces: [JSONValue]) throws(GatewayError) {
+    /// `carriesText` says the event also has text, which the answer's own
+    /// limit charges.
+    mutating func add(_ pieces: [JSONValue], carriesText: Bool) throws(GatewayError) {
         // An event of no pieces, `tool_calls: []`, costs the bytes of the
-        // smallest piece once a call has begun, so a stream of them reaches
-        // the bound too.
-        if pieces.isEmpty && !calls.isEmpty {
+        // smallest piece, before the first call as after it, so a stream of
+        // them reaches the bound too. Before the first call, one that also
+        // carries text is left to the answer's limit, so a long answer whose
+        // every delta says `tool_calls: []` is not cut off.
+        if pieces.isEmpty && (!calls.isEmpty || !carriesText) {
             bytes += ThesysGateway.minToolCallPieceBytes
             guard bytes <= ThesysGateway.maxToolCallBytes else {
                 throw GatewayError(ThesysGateway.toolCallsTooLong)
