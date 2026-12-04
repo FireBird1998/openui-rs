@@ -6,7 +6,8 @@ upstream's Swift OpenUI runtime (`packages/swift-lang`, products `OpenUI` and
 `OpenUILang`) and its Intelligent UI library
 (`packages/libraries/intelligent-ui-swift`, `OpenUIIntelligentUI`). Both come
 from a local checkout of thesysdev/openui at `~/thesys/openui`; set
-`OPENUI_CHECKOUT` to build against another checkout. Each answer is drawn by
+`OPENUI_CHECKOUT` to build against another checkout. swift-lang needs Swift
+6.4 (Xcode 27). Each answer is drawn by
 `OpenUIView(program, isStreaming:, state:)` with the library set by
 `.openUILibrary`; the runtime owns the session, and the answer keeps its
 state so entered values survive a redraw. The app does not link the core's

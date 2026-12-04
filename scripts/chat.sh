@@ -2,7 +2,8 @@
 # Builds the chat app, the sandboxed Mac app in tools/chat/. It draws with
 # upstream's Swift OpenUI runtime and Intelligent UI library from a checkout
 # of thesysdev/openui at ~/thesys/openui (tools/chat/Package.swift), so it
-# needs no Rust: the core's binding is not built. Needs Xcode.
+# needs no Rust: the core's binding is not built. Needs Xcode 27 (Swift 6.4,
+# which swift-lang requires).
 #
 #   scripts/chat.sh [build|run|test] [--release]
 #
