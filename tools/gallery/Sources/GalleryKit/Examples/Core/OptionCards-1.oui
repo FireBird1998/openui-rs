@@ -1,3 +1,0 @@
-// title: Edition options
-// note: Pick one edition. Weekend is disabled.
-root = OptionCards("edition", "single", [OptionCard("morning", "Morning", "Start of day"), OptionCard("evening", "Evening", "End of day"), OptionCard("weekend", "Weekend", "Saturday only", null, true)], null, "morning")

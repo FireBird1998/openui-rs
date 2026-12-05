@@ -169,6 +169,8 @@ existing [compatibility observations](tools/viewer/Checks/README.md) still apply
 
 The [react-ui drawing guide](swift/OpenUINative/README.md) lists native table and pie chart shapes and every component that uses the default placeholder.
 
+For upstream's Intelligent UI library in Swift, use upstream's `swift-lang` and `intelligent-ui-swift` packages in [thesysdev/openui](https://github.com/thesysdev/openui); this repository no longer carries its own.
+
 For a raw response, call `try await live.show(response: textSoFar, streaming: isStreaming)` on the first chunk and each update or edit. The returned step contains the parse result. Read `live.response` for the winning name, context, attributes and bundle error. The drawing and the attached tool provider use the extracted program.
 
 A `LiveProgram` keeps a program live in a runtime session. Show it each parse result (each step of a stream) and draw it with `ElementView(live:)`: expressions draw as their values, state the app sets with `set(_:to:)` redraws what reads it, built-in buttons run their actions, and built-in inputs and selects write to state through their binding markers (or to form fields when unbound). Every host event (a message for the assistant, a URL to open, a custom action, a query or mutation to run) goes to the one `onHostEvent` handler. The app's own components get the evaluated props, with binding markers and action plans as `PropValue.binding` and `.plan`; they write through `write(_:_:)`, run a plan with `run(_:of:message:form:)`, and draw their children with `ElementView(element:)`, since an evaluated element knows its own path. A click or write acts only while what it was drawn from is still what the tree holds: an element (or marker) of the current evaluation, or, for a second click or keystroke that arrived before the redraw, one exactly like the element now at its place, in a form of the same name. So it runs exactly what was on screen or nothing, and says so in `failure`. Bench table action cells are retained as this repository's own behavior (react-ui renders them as text); they run like primary buttons with no action and validate the same enclosing form. A validating click resolves that form from the current evaluated tree, even before SwiftUI redraws. It checks structured `rules` on Input, Select, TextArea, RadioGroup, CheckBoxGroup, Slider, DatePicker, Chips and OptionCards, using `required`, `email`, `url`, `numeric`, `min`, `max`, `minLength`, `maxLength` and `pattern`. A mounted native Tabs records its initial selection and changes; only that tab contributes fields. When an app draws Tabs itself and no native selection is recorded, every tab contributes fields. List-form rules register no checks, matching react-ui 0.18.1. Built-in Input and Select ignore list/record value defaults in both drawing and validation: an empty required control blocks Send until it has a value. A failed check runs no action or store write. All nine field types have plain native controls; apps can replace each through the same `ElementDrawing.component` hook. Chips and OptionCards use upstream's selection-default normalization. Buttons and inputs are disabled while `isBlocked`: while `isStreaming` is set, and while the session reports a response bundle on screen blocked (incomplete or with an invalid scripts section), as upstream passes `isStreaming: blocked` to its components. A bare streaming program refuses `run`, and a blocked response bundle ignores the action. An element, binding marker or plan is recognised only in exactly the shape the runtime writes it; other data, such as an object with a `steps` key, stays data. Only a prop whose evaluation failed (listed in `errors`) still draws as greyed source. Which props are bindings comes from the library's prompt spec or a list. Calls go to the session's worker thread and wait for it on the main actor: a write or click re-evaluates and decodes the tree before it returns. Built for release, that's about 0.2 ms for upstream's dashboard example and 1.5 ms for the largest corpus program (8 times that example), about 22 µs per KB of the evaluated tree, so typing stays well within a frame up to a few hundred KB (see [TESTING.md](TESTING.md#the-runtime-sessions-cost)). Host library functions can be registered through `RuntimeSession.registerFunction` (see the [callback contract](docs/runtime-binding.md#host-library-functions)).
@@ -256,32 +258,6 @@ A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you typ
 scripts/chat.sh run        # build the binding and the app, sign it for this Mac, then open it
 ```
 
-## The component gallery
-
-A Mac app in `tools/gallery/` for trying the components by hand. The library
-picker at the top of the sidebar opens one of two pages.
-
-- **Intelligent UI** shows the components drawn by `OpenUIIntelligentUI`.
-  Its programs are in `tools/gallery/Sources/GalleryKit/Examples/`.
-- **Core** shows the components drawn by `OpenUINative` with the pinned
-  react-ui schema. Its programs are in
-  `tools/gallery/Sources/GalleryKit/Examples/Core/`. Under **Stack**, open
-  **Mixed items in a row** or **2:1 text overflow** and resize the window
-  to see how items share space.
-
-Each page groups its `<Component>-<n>.oui` files by component and draws the
-selected program through the library's public interface. The toolbar switches
-between the system's appearance, light and dark, replays the example as a
-stream, and shows its program text. Pictures and the page a link opens come
-from the gallery's own server on 127.0.0.1, so nothing reaches the network
-unless an example says it does and you agree. Tests fail when a drawn
-component has no example or an example falls back to a labeled box or
-placeholder. The gallery needs macOS 27 and Xcode.
-
-```bash
-scripts/gallery.sh         # build the binding and the app, then open it
-```
-
 ## In the browser
 
 `examples/next-compare/` is a Next.js page that streams one program into two copies of upstream's React renderer and react-ui library: one parses with upstream's lang-core, the other with this core compiled to WebAssembly (`crates/openui-wasm`). Only the parser differs. Under each pane it shows parser time, React commit time and long tasks. `npm run compare` there checks without a browser that both give the same result at every update. See [its README](examples/next-compare/README.md).
@@ -300,7 +276,6 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 | `swift/OpenUINative/` | the Swift package: binding, parse result, live programs and native drawing; `scripts/swift-binding.sh` generates its `Frameworks/` and `Sources/OpenUIFFI/` |
 | `tools/viewer/` | the viewer, a development tool built on that package |
 | `tools/chat/` | the chat app, a sandboxed Mac app on that package that talks to the Thesys Gateway |
-| `tools/gallery/` | the component gallery, a Mac app showing the components drawn by Intelligent UI and the core library |
 | `conformance/` | the corpus (`manifest.json` and friends list every case), the goldens, quirks, and the hand-written and generated edit and prompt cases |
 | `reference/` | the vendored reference (`lang-core/`, untouched) and the Bun scripts that run it: goldens, fuzz server, benchmarks, corpus import |
 | `crates/openui-wasm/` | the WebAssembly binding (`scripts/wasm.sh` builds it into `target/wasm-pkg/`) |

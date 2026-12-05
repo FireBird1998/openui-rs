@@ -88,74 +88,8 @@ Use `.action(copy.name)` for a prop that accepts the declared action. When the
 program runs `@Copy("Day 3")`, its `onHostEvent` handler receives an event with
 type `"Copy"` and `event.params["text"] == .string("Day 3")`.
 
-## The Intelligent UI library in Swift
-
-The `OpenUIIntelligentUI` library product of the same package is upstream's
-Intelligent UI library (`@openuidev/intelligent-ui-library` 0.0.2, at the
-library pin in `reference/UPSTREAM`) declared with `defineComponent` and
-`defineFunction` (ADR 0017): the same 52 components in the same six groups
-with root `Col`, the same props in the same order, the same descriptions and
-named types, the same 59 functions with the same params and return types in
-the same order, and the same prompt options (bindings on, its 19 additional
-rules and 3 examples, no preamble).
-
-```swift
-import OpenUIIntelligentUI
-import OpenUINative
-
-let core = Core()
-let library = try await core.intelligentUILibrary()
-let spec = try JSONValue.parse(try await library.promptSpec() ?? "{}")
-let prompt = try await core.systemPrompt(library: spec, options: IntelligentUI.promptOptions)
-```
-
-`IntelligentUI.components`, `componentGroups`, `root`, `functions`,
-`promptOptions`, `additionalRules` and `examples` are public, for an app that
-builds its own library from them. A live program draws `Col`, `Row`, `Box`,
-`Card`, `Divider` and `Spacer` as native SwiftUI views. A `Box` background
-accepts a theme token or a plain colour. Three- and six-digit hex colours
-and integer RGB colours also set the text colour inside the Box. The
-remaining components draw named placeholders with their children beneath.
-
-If an HtmlView script loops forever, the app and other HtmlView pages stay responsive and dismissing the view releases it.
-The page's WebContent process keeps running at background priority, using about one available CPU core and 29 MiB of resident memory until the app quits, because WebKit exposes no public API to end it sooner.
-
-The library implements `@MixColor`, the 19 list functions, nine number functions,
-12 text functions and eight date functions. The ten data functions still return null. `@Random`, `@Pick` and `@Shuffle`
-draw from the system by default. To supply a source for a library, pass a
-thread-safe closure returning a Double in `0..<1` to
-`core.intelligentUILibrary(random:)` or `IntelligentUI.functions(random:)`.
-
-`@Now()` reads the clock at evaluation and returns UTC with milliseconds.
-`@Today()` returns the calendar day in the viewer's time zone. To replace
-both defaults, use `core.intelligentUILibrary(clock:timeZone:)` or
-`IntelligentUI.functions(clock:timeZone:)` with a thread-safe closure returning
-a `Date` and a `TimeZone`. Both factories also accept `random:`.
-`@FormatDate` uses fixed English names and punctuation. A plain
-`"YYYY-MM-DD"` stays on that calendar day in every zone.
-
-The runtime treats an explicit null for an optional argument as omitted.
-A missing required argument gives null before the callback runs. Validation
-reports type mismatches and prunes invalid items of typed arrays. A union
-argument passes through to the body. The replay compares these behaviors
-with Bun. [Intelligent UI function results](../TESTING.md#intelligent-ui-function-results)
-
-`@Slice` counts UTF-16 code units in text. A split surrogate reaches Swift
-as U+FFFD. Non-finite numbers in lists and objects cross the host boundary
-as null. A top-level non-finite number that reaches the call at runtime
-gives null with a runtime error.
-
-`IntelligentUIAdditions` lists the two model-visible additions.
-
-- `Chart`'s `type` gains `radar` and `radial` after upstream's six types.
-- `Chart`'s description gains, after upstream's: "radar draws each series as
-  a closed shape over one spoke per x category; radial draws each row as a
-  ring whose length is its first series value relative to the largest row."
-
-A test compares the library's JSON Schema, prompt spec and prompt with
-upstream's own (`conformance/real-libraries/intelligent-ui.json`) after
-putting upstream's text in place of each addition; any other difference,
-functions included, fails it.
+Upstream's Intelligent UI library in Swift is upstream's `intelligent-ui-swift`
+package in thesysdev/openui; this repository no longer carries its own.
 
 ## Entry points
 

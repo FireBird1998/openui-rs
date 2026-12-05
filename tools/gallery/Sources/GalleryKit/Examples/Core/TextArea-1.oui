@@ -1,2 +1,0 @@
-// title: Three-line text area
-root = TextArea("notes", "Write an editor’s note", 3)

@@ -1,6 +1,0 @@
-// title: Newsletter signup
-// note: Press Subscribe with the email field empty to see the form's validation.
-root = Form("newsletter", actions, [address, desk])
-actions = Buttons([Button("Subscribe", @ToAssistant("Subscribe to the newsletter")), Button("Skip", @ToAssistant("Skipped"), "secondary")])
-address = FormControl("Email", Input("email", "you@example.com", "email", {required: true, email: true}), "Where should we send the newsletter?")
-desk = FormControl("Desk", Select("desk", [SelectItem("world", "World"), SelectItem("tech", "Tech"), SelectItem("sport", "Sport")], "Pick a desk"))

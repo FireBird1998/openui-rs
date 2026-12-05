@@ -40,16 +40,7 @@ An app can supply its own view through the component drawing hook.
   `TagBlock`, `VisualCardBlock`, `VisualCardItem`.
 - Controls — `EditableTable`, `IconButton`, `SwitchGroup`, `SwitchItem`.
 
-## Intelligent UI icons
+## Intelligent UI
 
-The `OpenUIIntelligentUI` product bundles the Lucide 0.562.0 vector artwork
-and its aliases for `Icon` and `Badge`. The artwork is licensed under ISC
-and includes portions from Feather under MIT. SwiftPM copies the complete
-notice into the product's resource bundle alongside the artwork.
-[Lucide license](Sources/OpenUIIntelligentUI/Lucide/LICENSE.txt)
-
-## Maintainer checklist for Intelligent UI Image
-
-- In a host that uses `OpenUIIntelligentUI`, open an Image with an absolute
-  HTTPS URL for an ordinary public site's PNG or JPEG. Check that the picture
-  loads when it scrolls into view.
+Upstream's Intelligent UI library in Swift is upstream's `intelligent-ui-swift`
+package in thesysdev/openui; this package no longer carries its own.

@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-06: the Swift Intelligent UI library (`OpenUIIntelligentUI`) was removed; upstream's `intelligent-ui-swift` is used instead.
+
 # Library definition lives where upstream puts it, and a library owns its own functions
 
 Decided by the maintainer on 2026-11-21, while reworking the draft spec in

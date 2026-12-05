@@ -1,2 +1,0 @@
-// title: Several desks
-root = CheckBoxGroup("desks", [CheckBoxItem("World", "International news", "world", true), CheckBoxItem("Tech", "Technology news", "tech")])

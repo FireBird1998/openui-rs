@@ -1,2 +1,0 @@
-// title: Donut
-root = PieChart(["Search", "Social", "Direct"], [45, 30, 25], "donut")

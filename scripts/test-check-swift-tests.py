@@ -13,14 +13,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("check-swift-tests.py")
 CHAT_PACKAGE = SCRIPT.resolve().parents[1] / "tools/chat"
-GALLERY_PACKAGE = SCRIPT.resolve().parents[1] / "tools/gallery"
-# The component gallery's window tests, as the gate lists them.
-GALLERY_FRAME_TESTS = (
-    "theGalleryWindowShowsAChartAPictureBothModesAStreamAndTheProgram()",
-    "theGalleryWindowStillDrawsAfterHidingClosingAndReopening()",
-)
-GALLERY_MINIMISE_TESTS = ("theGalleryWindowStillDrawsAfterMinimising()",)
-GALLERY_TESTS = GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS + ("ordinary()",)
 TOKEN_WARNING = "synthetic MCP credentials reached test output"
 REDACTION = "[redacted MCP test token]"
 ONE = "Example.Parent/Child/one()"
@@ -29,7 +21,6 @@ THREE = "Other.Suite/three()"
 TWO_TARGETS = f"{ONE}\n{TWO}\n{THREE}\n"
 NATIVE_PACKAGE = SCRIPT.resolve().parents[1] / "swift/OpenUINative"
 NATIVE = "OpenUINativeTests"
-INTELLIGENT_UI = "OpenUIIntelligentUITests"
 # The suite the gate runs on its own, and the run's name in the gate's output.
 STALL_RUN = f"{NATIVE}.MainThreadStallTests"
 STALL_NAME = "largeToolResultDelivery()"
@@ -42,10 +33,9 @@ WATCHDOG = f"{WATCHDOG_RUN}/{WATCHDOG_NAME}"
 # The test names whose suites run on their own, and their test IDs.
 ALONE = {STALL_NAME: STALL, WATCHDOG_NAME: WATCHDOG}
 # The native invocations in the gate's order.
-NATIVE_ORDER = [NATIVE, STALL_RUN, WATCHDOG_RUN, INTELLIGENT_UI]
+NATIVE_ORDER = [NATIVE, STALL_RUN, WATCHDOG_RUN]
 # A test ID each native invocation selects, by run name.
-PROBES = {NATIVE: f"{NATIVE}.Suite/x()", STALL_RUN: STALL, WATCHDOG_RUN: WATCHDOG,
-          INTELLIGENT_UI: f"{INTELLIGENT_UI}.Suite/x()"}
+PROBES = {NATIVE: f"{NATIVE}.Suite/x()", STALL_RUN: STALL, WATCHDOG_RUN: WATCHDOG}
 
 
 def selected_by(argv, key):
@@ -163,8 +153,7 @@ def finished(*tests):
 def cancelled(test, name, reason):
     """The records of a test cancelled as it starts, naming reason. Swift
     Testing gives a cancelled case of a parameterized test no message, so the
-    trait records a known issue naming the reason first (Swift 6.4, observed
-    on the Carousel suite)."""
+    trait records a known issue naming the reason first (Swift 6.4)."""
     if name.endswith(":)"):
         issue = event("issueRecorded", test)
         issue["payload"]["messages"] = [{"text": "Issue recorded"}, {"text": reason}, {"text": reason}]
@@ -175,40 +164,6 @@ def cancelled(test, name, reason):
             event("testEnded", test, f'Test {name} was cancelled after 0.009 seconds: "{reason}"')]
 
 
-# The records of the three Carousel frame tests from a real Swift 6.4.2 event
-# stream (OPENUI_TEST_DISPLAY_SAMPLES=awake,awake,awake on a sleeping display,
-# 2026-11-28): (kind, testID, message texts, issue.isKnown). The two plain
-# tests post testCancelled and a testEnded naming the reason; the
-# parameterized one a known issue naming it, then testCaseCancelled.
-REAL_CANCELS = [
-    ('testStarted', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', ['Test horizontalSwipeMovesTheCarouselToAnotherItem(attempt:) started.'], None),
-    ('testCaseStarted', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', ['Test case passing 1 argument attempt → 1 to horizontalSwipeMovesTheCarouselToAnotherItem(attempt:) started.'], None),
-    ('issueRecorded', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', ['Issue recorded', 'display asleep, no frames', 'display asleep, no frames'], True),
-    ('testCaseCancelled', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', [], None),
-    ('testCaseEnded', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', [], None),
-    ('testEnded', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)/CarouselDrawingTests.swift:204:6', ['Test horizontalSwipeMovesTheCarouselToAnotherItem(attempt:) with 1 test case passed after 0.001 seconds with 1 known issue.'], None),
-    ('testStarted', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()/CarouselDrawingTests.swift:316:6', ['Test animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach() started.'], None),
-    ('testCancelled', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()/CarouselDrawingTests.swift:316:6', [], None),
-    ('testEnded', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()/CarouselDrawingTests.swift:316:6', ['Test animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach() was cancelled after 0.001 seconds: "display asleep, no frames"'], None),
-    ('testStarted', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()/CarouselDrawingTests.swift:424:6', ['Test arrowClicksDuringAnAnimationWorkFromTheCurrentOffset() started.'], None),
-    ('testCancelled', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()/CarouselDrawingTests.swift:424:6', [], None),
-    ('testEnded', 'OpenUIIntelligentUITests.CollectionDrawingTests/CarouselDrawingTests/arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()/CarouselDrawingTests.swift:424:6', ['Test arrowClicksDuringAnAnimationWorkFromTheCurrentOffset() was cancelled after 0.001 seconds: "display asleep, no frames"'], None),
-]
-
-
-def real_cancel_records(reword=None):
-    records = []
-    for kind, test, texts, is_known in REAL_CANCELS:
-        if reword and kind == "testEnded":
-            texts = [reword(text) for text in texts]
-        record = {"kind": "event", "payload": {"kind": kind, "testID": test,
-                                                "messages": [{"text": text} for text in texts]}}
-        if is_known is not None:
-            record["payload"]["issue"] = {"isKnown": is_known}
-        records.append(record)
-    return records
-
-
 def summary(count, result="passed", target=None):
     record = event("runEnded", text=f"Test run with {count} tests in 1 suite {result} after 0.1 seconds.")
     if target is not None:
@@ -216,16 +171,10 @@ def summary(count, result="passed", target=None):
     return record
 
 
-def native_target(name):
-    # Mirrors the package: the menu tests are in OpenUINativeTests, the frame
-    # and reduced-motion tests in OpenUIIntelligentUITests.
-    return NATIVE if name in SwiftTestGate.MENU_TESTS or name == "ordinary()" or name in ALONE else INTELLIGENT_UI
-
-
 def native_ids(names):
-    """Test IDs for names: each in its own suite, the stall and watchdog tests
-    in theirs."""
-    return [ALONE.get(name, f"{native_target(name)}.Suite{i}/{name}") for i, name in enumerate(names)]
+    """Test IDs for names: each in its own suite of OpenUINativeTests, the
+    stall and watchdog tests in theirs."""
+    return [ALONE.get(name, f"{NATIVE}.Suite{i}/{name}") for i, name in enumerate(names)]
 
 
 def target_summaries(tests, result="passed"):
@@ -294,61 +243,6 @@ sys.exit(gate([root]))
             # would end at least 8.7 s after it (2.7 s soft alarm + 6 s sleep).
             self.assertLess(ended - float((root / "gate-started").read_text()), 4.5)
 
-    def gallery_run(self, skips, reasons=None, names=GALLERY_TESTS, **options):
-        """A gallery run in which skips skip, naming reasons (default: no display)."""
-        reasons = reasons or {}
-        tests = [f"GalleryKitTests.Suite{i}/{name}" for i, name in enumerate(names)]
-        ids = dict(zip(names, tests))
-        records = finished(*(test for name, test in zip(names, tests) if name not in skips))
-        for name in skips:
-            reason = reasons.get(name, "No macOS display is available")
-            records.append(event("testSkipped", ids[name], f'Test {name} skipped: "{reason}"'))
-        return self.run_gate(records + [summary(len(tests))], inventory="\n".join(tests),
-                             package=GALLERY_PACKAGE, **options)
-
-    def test_gallery_window_tests_must_be_declared(self):
-        for missing in GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS:
-            with self.subTest(missing=missing):
-                names = tuple(name for name in GALLERY_TESTS if name != missing)
-                result = self.gallery_run((), names=names)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f"expected {missing} exactly once", result.stderr)
-
-    def test_gallery_headless_requires_its_frame_tests_to_skip(self):
-        refused = {name: self.REFUSED for name in GALLERY_MINIMISE_TESTS}
-        headless = GALLERY_FRAME_TESTS + GALLERY_MINIMISE_TESTS
-        result = self.gallery_run(headless, reasons=refused, screen="absent", minimises=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("macOS display absent", result.stdout)
-        for skips in [(), GALLERY_FRAME_TESTS[:1] + GALLERY_MINIMISE_TESTS, headless + ("ordinary()",)]:
-            with self.subTest(skips=skips):
-                result = self.gallery_run(skips, reasons=refused, screen="absent", minimises=False)
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_gallery_with_a_display_requires_zero_skips(self):
-        for options in [{"screen": "present"}, {"screen": "absent", "github": True}]:
-            with self.subTest(options=options):
-                self.assertEqual(self.gallery_run((), **options).returncode, 0)
-                for skips in [GALLERY_FRAME_TESTS[:1], GALLERY_MINIMISE_TESTS]:
-                    self.assertNotEqual(self.gallery_run(skips, **options).returncode, 0)
-
-    def test_gallery_refused_minimise_requires_only_its_minimise_test_to_skip(self):
-        refused = {name: self.REFUSED for name in GALLERY_MINIMISE_TESTS}
-        result = self.gallery_run(GALLERY_MINIMISE_TESTS, reasons=refused, minimises=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.gallery_run((), reasons=refused, minimises=False)
-        self.assertNotEqual(result.returncode, 0)
-        wrong = {name: "No macOS display is available" for name in GALLERY_MINIMISE_TESTS}
-        result = self.gallery_run(GALLERY_MINIMISE_TESTS, reasons=wrong, minimises=False)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f'{GALLERY_MINIMISE_TESTS[0]} must skip with reason "{self.REFUSED}"', result.stderr)
-
-    def test_gallery_frame_tests_may_skip_when_the_display_sleeps(self):
-        asleep = {name: self.ASLEEP for name in GALLERY_FRAME_TESTS}
-        result = self.gallery_run(GALLERY_FRAME_TESTS, reasons=asleep, screen="asleep")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(self.gallery_run((), reasons=asleep, screen="asleep").returncode, 0)
-
     def run_viewer_gate(self, incomplete, link_status=0):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -364,13 +258,10 @@ sys.exit(gate([root]))
             binding.chmod(0o755)
             swift = root / "swift"
             packages = {}
-            for package in ("swift/OpenUINative", "tools/viewer", "tools/chat", "tools/gallery"):
+            for package in ("swift/OpenUINative", "tools/viewer", "tools/chat"):
                 if package == "swift/OpenUINative":
-                    tests = [f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS] + list(ALONE.values())
+                    tests = [f"{NATIVE}.Suite/{name}" for name in self.NATIVE_TESTS] + list(ALONE.values())
                     summaries = target_summaries(tests)
-                elif package == "tools/gallery":
-                    tests = [f"GalleryKitTests.Suite/{name}" for name in GALLERY_TESTS]
-                    summaries = [summary(len(tests))]
                 else:
                     tests = [f"Example.Suite/{name}" for name in ("one()", "two()")]
                     summaries = [summary(len(tests))]
@@ -384,7 +275,7 @@ sys.exit(gate([root]))
                              "    program.write_text('#!/bin/sh\\nexec ' + repr(str(Path(__file__).resolve())) + ' -e probe\\n')\n"
                              "    program.chmod(0o755)\n"
                              "    sys.exit(0)\n"
-                             "if '-e' in sys.argv: print('present unlocked minimises shows'); sys.exit(0)\n"
+                             "if '-e' in sys.argv: print('present unlocked'); sys.exit(0)\n"
                              f"{FAKE_RUN}\n"
                              f"packages = {packages!r}\n"
                              "inventory, log = packages[sys.argv[sys.argv.index('--package-path') + 1]]\n"
@@ -417,19 +308,12 @@ sys.exit(gate([root]))
         self.assertIn("INCOMPLETE", result.stderr)
         self.assertIn("tools/chat declares 2 tests", result.stdout)
 
-    def test_viewer_gate_rejects_incomplete_gallery_tests(self):
-        result = self.run_viewer_gate("tools/gallery")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("INCOMPLETE", result.stderr)
-        self.assertIn(f"tools/gallery declares {len(GALLERY_TESTS)} tests", result.stdout)
-
     def test_viewer_gate_passes_only_when_every_package_finishes(self):
         result = self.run_viewer_gate("no-package")
         self.assertEqual(result.returncode, 0, result.stderr)
         native_count = len(self.NATIVE_TESTS) + len(ALONE)  # and the stall and watchdog tests
         self.assertIn(f"complete {native_count}/{native_count}", result.stdout)
         self.assertEqual(result.stdout.count("complete 2/2"), 2)
-        self.assertIn(f"complete {len(GALLERY_TESTS)}/{len(GALLERY_TESTS)}", result.stdout)
 
     def test_viewer_gate_rejects_failed_chat_linkage(self):
         result = self.run_viewer_gate("no-package", link_status=1)
@@ -517,9 +401,9 @@ sys.exit(gate([root]))
         self.assertIn("complete 2/2", result.stdout)
 
     def run_gate(self, events, status=0, inventory=f"{ONE}\n{TWO}\n", package="example",
-                 screen="present", locked=False, minimises=True, occluded=False, probe=None, github=False, output="", stderr="",
+                 screen="present", locked=False, probe=None, github=False, output="", stderr="",
                  discovery_stderr="", read_size=None, hang=False, log=None, also=None, options=(), per_target=None,
-                 overrides=None, probe_after=None, probe_build_status=0, probe_sleep=0):
+                 overrides=None, probe_build_status=0, probe_sleep=0):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             swift = directory / "swift"
@@ -527,10 +411,7 @@ sys.exit(gate([root]))
                 log = event_log(events)
             also = {target: event_log(records) for target, records in (also or {}).items()}
             if probe is None:
-                probe = (f"{screen} {'locked' if locked else 'unlocked'} {'minimises' if minimises else 'refuses'} "
-                         f"{'occluded' if occluded else 'shows'}" if screen else "")
-            # probe_after answers every display probe after the first, as a
-            # display that changes during the run does.
+                probe = f"{screen} {'locked' if locked else 'unlocked'}" if screen else ""
             swift.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nimport sys\nimport time\n"
                              "if '--driver-mode=swiftc' in sys.argv:\n"
                              "    builds = Path(__file__).with_name('probe-builds')\n"
@@ -545,7 +426,7 @@ sys.exit(gate([root]))
                              "    seen = int(probes.read_text()) if probes.exists() else 0\n"
                              "    probes.write_text(str(seen + 1))\n"
                              f"    time.sleep({probe_sleep!r})\n"
-                             f"    print({probe!r} if seen == 0 or {probe_after is None!r} else {probe_after!r})\n"
+                             f"    print({probe!r})\n"
                              "    sys.exit(0)\n"
                              f"{FAKE_RUN}\n"
                              "if 'list' in sys.argv:\n"
@@ -586,88 +467,12 @@ sys.exit(gate([root]))
         "aSelectsRulesAreChecked()", "selectingTheAlreadySelectedValueDoesNotApplyItsTransform()",
         "everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()",
     )
-    FRAME_TESTS = (
-        "markdownTableSelectedTextCanBeCopied()",
-        "codeCopyWritesToTheSystemPasteboard()",
-        "codeHorizontalSwipeScrollsOnlyTheBody()",
-        "codeWheelScrollThroughTheWindowScrollsOnlyTheBody()",
-        "horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)",
-        "animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
-        "arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()",
-        "popoverOpensAtItsTriggerAndDismissesOnKeysOutsideClickAndScroll()",
-        "aMouseClickOnSendClosesAnOpenPopoverFirstAndSends()",
-        "inlineScriptRunsAndRequestsOutsidePolicyAreBlocked()",
-        "storageIsUnavailableInTwoViewsAndAFreshSession()",
-        "reportedHeightFollowsContentAndClampsBothEnds()",
-        "fixedHeightClampsAndIgnoresPageReports()",
-        "streamingShowsPlaceholderAtInitialHeightUntilCompletion()",
-        "anOverflowingPageControlOnlyReceivesClicksInsideTheViewport()",
-        "navigationAndNewWindowsStayInTheAdmittedPage()",
-        "onlyFiniteHeightFromThePageReachesSwift()",
-        "httpCacheIsSeparateAcrossViewsAndAppProcesses()",
-        "fixedPageThenFixedEmptyPageReturnsToInitialAutoHeight()",
-        "spinningPageKeepsHostResponsiveReleasesViewAndExitsWhenHostExits()",
-        "allocatingPageLeavesHostResponsiveAndExitsWhenDismissed()",
-        "terminatedPageStaysStoppedUntilExplicitReload()",
-        "largeDocumentPreparationKeepsHostControlResponsive()",
-        "aPhotoLoadedWhileItsWindowIsHiddenDrawsWhenItShows(_:)",
-        "aDrawnPhotoStaysDrawnWithoutARequestWhenItsWindowHidesAndShows(_:)",
-        "loadingAndQueuedPhotosOfAHiddenWindowAllDrawWhenItShows(_:)",
-        "aPhotoLoadedWhileAnotherWindowIsInFrontDrawsWithoutAnotherRequest()",
-    # MathDrawingTests: inline Copy (runs only when opted in; returns otherwise).
-    "mathInlineCopyWritesEverySourceByte()",
-        # PlayDrawingTests: Flashcard, Celebration and Timer in a window (#186).
-        "flashcardFlipsBetweenItsFacesWhenClicked()",
-        "flashcardHintDefaultsToTapToFlip()",
-        "flashcardFacesOfComponentsShareTheLargerSizeAndFlipOnAClickOnTheirText()",
-        "flashcardOverflowCannotBeClickedOutsideTheCard()",
-        "celebrationBurstsSeventyPiecesOverTheWindowWhenItsConditionTurnsTrue()",
-        "withReducedMotionTheCelebrationDoesNotAnimate()",
-        "celebrationNeedsAnActionAChangeToTrueAndASettledAnswer()",
-        "celebrationAlreadyTrueWhenItAppearsDoesNotBurst()",
-        "timerDrawsItsLabelTimeAndButtonsAndCountsDownWhenStarted()",
-        "timerStartIsDisabledAtZeroAndWhileStreaming()",
-        # YouTubePlayerTests: the mounted player against its loopback fixture.
-        "onlyTheBuiltEmbedAddressLoadsWithNoReferrerOrSharedCookie()",
-        "navigationFramesAndPopupsOutsideTheEmbedAreRefusedAndClickedLinksGoToTheBrowser()",
-        "aRedirectedEmbedIsRefusedBeforeItsTargetIsRequested()",
-        "theVideoLoadsOnlyOnceItsBoxComesIntoView()",
-        "aStreamedVideoWaitsForItsFullStatement()",
-        "aPlayingVideoKeepsItsPageWhenItsWindowHidesAndShows(_:)",
-        "closingTheWindowStopsTheVideoAndReopeningLoadsItAfresh()",
-        "removingTheVideoClosesItsPage()",
-        "onlyClicksInsideTheVideoReachIt()",
-        "aCrossOriginRedirectIsRefusedAndTheOtherOriginGetsNoRequest()",
-        "aRedirectPastTheRequestPolicyIsRefusedByTheResponsePolicy()",
-        "aServiceWorkerDoesNotOutliveItsClosedWindow()",
-        "aSourcelessFrameNavigatedByScriptIsRefused()",
-        "newWindowLinksWithOtherSchemesOpenNothing()",
-        "anEmbedServedAsADownloadIsRefusedAndNothingIsWritten()",
-        "aBasicChallengeShowsNoSheetAndIsNotRetriedWithCredentials()",
-        "javaScriptPanelsAndTheFilePickerOpenNothing()",
-        "aScriptClickOnANewWindowLinkIsNotHandedOff()",
-        "closingTheWindowDuringFullscreenReleasesThePlayer()",
-        "oneRealClickHandsOffAtMostOnce()",
-        "anEndedPageIsReopenedOnceWhileItsWindowShows()",
-        "anEndedPageInAHiddenWindowIsNotReopened()",
-    )
-    DISPLAY_TESTS = MENU_TESTS + FRAME_TESTS
-    REDUCED_MOTION_TESTS = (
-        "reducedMotionArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
-        "reducedMotionArrowClicksMoveOneItemFromWhereTheClipRests()",
-    )
-    MINIMISE_TESTS = ("aPhotoLoadedWhileItsWindowIsMinimisedDrawsWhenItShows()",)
-    OCCLUSION_TESTS = ("closingTheWindowDuringFullscreenReleasesThePlayer()",)
-    NATIVE_TESTS = DISPLAY_TESTS + REDUCED_MOTION_TESTS + MINIMISE_TESTS
-    OCCLUDED = "the test window is occluded, so WebKit gives its page no transient activation"
-    HIDDEN = "WebKit reports the page hidden, so it gives it no transient activation"
-    ASLEEP = "display asleep, no frames"
-    REFUSED = "AppKit refused to minimise a window in this process (unbundled test host)"
+    DISPLAY_TESTS = MENU_TESTS
+    NATIVE_TESTS = DISPLAY_TESTS
 
     def menu_run(self, skips, reasons=None, names=None, drop=(), cancels=(), alone=tuple(ALONE), **options):
-        """cancels are tests cancelled as they start, as RequiresDisplayFrames
-        cancels one when the display fell asleep after the run was planned.
-        alone adds the stall and watchdog tests, whose suites the gate runs
+        """cancels are tests cancelled as they start, naming the missing
+        display unless reasons says otherwise. alone adds the stall and watchdog tests, whose suites the gate runs
         on their own."""
         if names is None:
             names = (*self.NATIVE_TESTS, "ordinary()")
@@ -681,7 +486,7 @@ sys.exit(gate([root]))
             reason = reasons.get(name, "No macOS display is available")
             records.append(event("testSkipped", ids[name], f'Test {name} skipped: "{reason}"'))
         for name in cancels:
-            reason = reasons.get(name, self.ASLEEP)
+            reason = reasons.get(name, "No macOS display is available")
             records += cancelled(ids[name], name, reason)
         return self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
                              package=NATIVE_PACKAGE, **options)
@@ -700,18 +505,6 @@ sys.exit(gate([root]))
             runs[selected[0]] = argv
         return runs
 
-    def test_intelligent_ui_target_runs_serially(self):
-        result = self.menu_run(())
-        self.assertEqual(result.returncode, 0, result.stderr)
-        runs = self.native_test_runs(result)
-        self.assertEqual(list(runs), NATIVE_ORDER)
-        self.assertIn("--no-parallel", runs[INTELLIGENT_UI])
-        self.assertIn(f"{INTELLIGENT_UI}: ", result.stdout)
-        # Discovery lists the whole package, unfiltered.
-        listing = [argv for argv in result.invocations if "list" in argv]
-        self.assertEqual(len(listing), 1)
-        self.assertNotIn("--filter", listing[0])
-
     def test_native_target_stays_parallel(self):
         result = self.menu_run(())
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -719,6 +512,11 @@ sys.exit(gate([root]))
         self.assertEqual(list(runs), NATIVE_ORDER)
         self.assertNotIn("--no-parallel", runs[NATIVE])
         self.assertNotIn("--parallel", runs[NATIVE])
+        self.assertIn(f"{NATIVE}: ", result.stdout)
+        # Discovery lists the whole package, unfiltered.
+        listing = [argv for argv in result.invocations if "list" in argv]
+        self.assertEqual(len(listing), 1)
+        self.assertNotIn("--filter", listing[0])
 
     def test_the_main_thread_stall_suite_runs_alone_after_the_parallel_native_run(self):
         # Its exit test holds three Swift concurrency threads in blocking
@@ -738,7 +536,7 @@ sys.exit(gate([root]))
         self.assertIn("--no-parallel", runs[STALL_RUN])
         self.assertNotIn("--skip", runs[STALL_RUN])
         self.assertTrue(selected_by(runs[STALL_RUN], f"{STALL_RUN}/another()"))
-        for test in (f"{NATIVE}.Suite0/ordinary()", f"{STALL_RUN}Too/ordinary()", PROBES[INTELLIGENT_UI]):
+        for test in (f"{NATIVE}.Suite0/ordinary()", f"{STALL_RUN}Too/ordinary()", WATCHDOG):
             self.assertFalse(selected_by(runs[STALL_RUN], test), test)
         self.assertIn(f"{NATIVE_PACKAGE} {STALL_RUN}: 1 tests, --filter ", result.stdout)
         count = len(self.NATIVE_TESTS) + 1 + len(ALONE)
@@ -771,7 +569,7 @@ sys.exit(gate([root]))
         self.assertIn("--no-parallel", runs[WATCHDOG_RUN])
         self.assertNotIn("--skip", runs[WATCHDOG_RUN])
         self.assertTrue(selected_by(runs[WATCHDOG_RUN], f"{WATCHDOG_RUN}/another()"))
-        for test in (f"{NATIVE}.Suite0/ordinary()", f"{WATCHDOG_RUN}Too/ordinary()", STALL, PROBES[INTELLIGENT_UI]):
+        for test in (f"{NATIVE}.Suite0/ordinary()", f"{WATCHDOG_RUN}Too/ordinary()", STALL):
             self.assertFalse(selected_by(runs[WATCHDOG_RUN], test), test)
         self.assertIn(f"{NATIVE_PACKAGE} {WATCHDOG_RUN}: 1 tests, --filter ", result.stdout)
         # The stall suite's own run does not select the watchdog suite either.
@@ -784,7 +582,7 @@ sys.exit(gate([root]))
         self.assertEqual([argv for argv in result.invocations if "--event-stream-output-path" in argv], [])
 
     def test_a_watchdog_test_another_run_also_runs_fails(self):
-        for invocation in (NATIVE, STALL_RUN, INTELLIGENT_UI):
+        for invocation in (NATIVE, STALL_RUN):
             with self.subTest(also_in=invocation):
                 result = self.menu_run((), also={PROBES[invocation]: finished(WATCHDOG)})
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -796,8 +594,7 @@ sys.exit(gate([root]))
         # suites that run alone, and those run serially.
         gate = runpy.run_path(str(SCRIPT))
         self.assertEqual([(target, suite) for target, suite, _ in gate["NATIVE_RUNS"]],
-                         [(NATIVE, None), (NATIVE, "MainThreadStallTests"), (NATIVE, "NativeTestWatchdogTests"),
-                          (INTELLIGENT_UI, None)])
+                         [(NATIVE, None), (NATIVE, "MainThreadStallTests"), (NATIVE, "NativeTestWatchdogTests")])
         for target, suite, options in gate["NATIVE_RUNS"]:
             if suite is not None:
                 self.assertEqual(options, ("--no-parallel",), suite)
@@ -833,38 +630,32 @@ sys.exit(gate([root]))
                             self.assertNotIn(f"({other}: summary", line)
                             self.assertNotIn(f"; {other}: summary", line)
 
-    def test_filtered_runs_set_aside_one_zero_test_summary_per_other_target(self):
-        # The real shape: each filtered invocation's event stream has its own
-        # target's summary plus a passing zero-test summary from the other.
-        # The stall suite's run reports its target's summary with its one test.
+    def test_each_filtered_run_reports_its_own_tests_in_one_summary(self):
+        # OpenUINative has one test target, so each filtered invocation's event
+        # stream has only that target's summary, counting the tests it ran.
         result = self.menu_run(())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("summary passed; runner exit 0\n", result.stdout)
         for target in NATIVE_ORDER:
-            count = (1 if target in (STALL_RUN, WATCHDOG_RUN) else
-                     sum(native_target(name) == target for name in (*self.NATIVE_TESTS, "ordinary()")))
-            for mode, message in [
-                ({"empty": 0}, "expected 1 passing zero-test summaries from filtered-out test targets, found 0"),
-                ({"empty": 2}, "expected 1 passing zero-test summaries from filtered-out test targets, found 2"),
-                ({"empty_result": "failed"}, "found 0"),
-                ({"count": count - 1}, f"summary reports {count - 1}/{count} declared tests" if count > 1
-                 else "found 2"),
-                ({"count": count + 1}, f"summary reports {count + 1}/{count} declared tests"),
-                ({"count": 0}, "found 2"),
-            ]:
+            count = 1 if target in (STALL_RUN, WATCHDOG_RUN) else len(self.NATIVE_TESTS) + 1
+            for mode in [{"count": count - 1}, {"count": count + 1}, {"count": 0}]:
                 with self.subTest(target=target, mode=mode):
                     result = self.menu_run((), per_target={PROBES[target]: mode})
                     self.assertEqual(result.returncode, 1, result.stdout)
                     self.assertIn(f"INCOMPLETE: {target}: ", result.stderr)
-                    self.assertIn(message, result.stderr)
+                    self.assertIn(f"summary reports {mode['count']}/{count} declared tests", result.stderr)
+            with self.subTest(target=target, mode="a second summary"):
+                result = self.menu_run((), also={PROBES[target]: [summary(0)]})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"INCOMPLETE: {target}: expected one final test summary, found 2", result.stderr)
 
     def test_each_invocation_logs_its_time_and_share_of_the_package_budget(self):
-        result = self.menu_run((), per_target={INTELLIGENT_UI: {"sleep": 1}})
+        result = self.menu_run((), per_target={NATIVE: {"sleep": 1}})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for target in (NATIVE, STALL_RUN, INTELLIGENT_UI):
+        for target in NATIVE_ORDER:
             self.assertRegex(result.stdout, rf"Swift test gate: \S+ {target} took [0-9]+s, [0-9]+% of the "
                                             rf"900s package budget \([0-9]+s, [0-9]+%, used so far\)\n")
-        ui = re.search(rf"{INTELLIGENT_UI} took ([0-9]+)s", result.stdout)
+        ui = re.search(rf"{NATIVE} took ([0-9]+)s", result.stdout)
         self.assertGreaterEqual(int(ui.group(1)), 1)
         self.assertNotIn("WARNING", result.stdout + result.stderr)
         self.assertTrue(result.stdout.strip().splitlines()[-1].startswith("Swift test gate: complete "))
@@ -891,11 +682,13 @@ sys.exit(gate([root]))
         self.assertTrue(result.stdout.strip().splitlines()[-1].startswith("Swift test gate: complete "))
 
     def test_gate_deadline_names_the_running_invocation(self):
-        result = self.menu_run((), per_target={INTELLIGENT_UI: {"sleep": 5}},
-                               overrides={"GATE_TIMEOUT": 2.5})
+        # 4 s, not less: on the worker Mac discovery alone took 2 s, and the
+        # deadline must fire while the native run sleeps, not before it.
+        result = self.menu_run((), per_target={NATIVE: {"sleep": 5}},
+                               overrides={"GATE_TIMEOUT": 4})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertRegex(result.stderr, rf"INCOMPLETE: total gate deadline reached while running "
-                                        rf"\S+ {INTELLIGENT_UI} for [0-9]+s \(2.5s shared by the whole package\)")
+                                        rf"\S+ {NATIVE} for [0-9]+s \(4s shared by the whole package\)")
 
     def test_gate_deadline_in_select_stops_the_runner_and_its_helper(self):
         # The gate deadline fires while run_swift waits in selector.select for
@@ -952,8 +745,8 @@ time.sleep(12)
             self.assertFalse((directory / "helper-survived").exists())
 
     def test_a_test_missing_from_either_invocation_fails(self):
-        for name in ("ordinary()", STALL_NAME, WATCHDOG_NAME, self.REDUCED_MOTION_TESTS[0]):
-            target = ALONE[name].rsplit("/", 1)[0] if name in ALONE else native_target(name)
+        for name in ("ordinary()", STALL_NAME, WATCHDOG_NAME, self.MENU_TESTS[0]):
+            target = ALONE[name].rsplit("/", 1)[0] if name in ALONE else NATIVE
             with self.subTest(target=target):
                 result = self.menu_run((), drop=(name,))
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -962,9 +755,9 @@ time.sleep(12)
 
     def test_a_test_in_both_invocations_fails(self):
         names = (*self.NATIVE_TESTS, "ordinary()")
-        for name, invocation in (("ordinary()", INTELLIGENT_UI), ("ordinary()", STALL_RUN), ("ordinary()", WATCHDOG_RUN),
-                                 (self.REDUCED_MOTION_TESTS[0], NATIVE)):
-            test = f"{native_target(name)}.Suite{names.index(name)}/{name}"
+        for name, invocation in (("ordinary()", STALL_RUN), ("ordinary()", WATCHDOG_RUN),
+                                 (self.MENU_TESTS[0], STALL_RUN)):
+            test = f"{NATIVE}.Suite{names.index(name)}/{name}"
             with self.subTest(test=test, also_in=invocation):
                 result = self.menu_run((), also={PROBES[invocation]: finished(test)})
                 self.assertEqual(result.returncode, 1, result.stdout)
@@ -974,7 +767,7 @@ time.sleep(12)
     def test_every_native_test_target_needs_an_invocation(self):
         result = self.menu_run((), names=(*self.NATIVE_TESTS, "ordinary()"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        inventory = "\n".join([f"{native_target(name)}.Suite/{name}" for name in self.NATIVE_TESTS]
+        inventory = "\n".join([f"{NATIVE}.Suite/{name}" for name in self.NATIVE_TESTS]
                               + [STALL, WATCHDOG, "OpenUINewTests.Suite/added()"])
         result = self.run_gate([], inventory=inventory, package=NATIVE_PACKAGE)
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -982,13 +775,12 @@ time.sleep(12)
         self.assertEqual([argv for argv in result.invocations if "list" not in argv], [])
 
     def test_a_target_listed_twice_in_native_runs_fails(self):
-        tests = [f"{NATIVE}.Suite/one()", STALL, WATCHDOG, f"{INTELLIGENT_UI}.Suite/two()"]
+        tests = [f"{NATIVE}.Suite/one()", STALL, WATCHDOG]
         gate = runpy.run_path(str(SCRIPT))
         runs = gate["test_runs"](NATIVE_PACKAGE, tests)
         self.assertEqual([(name, subset) for name, _, subset in runs],
-                         [(NATIVE, tests[:1]), (STALL_RUN, tests[1:2]), (WATCHDOG_RUN, tests[2:3]),
-                          (INTELLIGENT_UI, tests[3:])])
-        for extra in [(INTELLIGENT_UI, None, ()), (NATIVE, "MainThreadStallTests", ()),
+                         [(NATIVE, tests[:1]), (STALL_RUN, tests[1:2]), (WATCHDOG_RUN, tests[2:3])])
+        for extra in [(NATIVE, None, ()), (NATIVE, "MainThreadStallTests", ()),
                       (NATIVE, "NativeTestWatchdogTests", ())]:
             with self.subTest(extra=extra):
                 gate = runpy.run_path(str(SCRIPT))
@@ -1018,381 +810,69 @@ time.sleep(12)
 
     def test_display_and_github_require_zero_skips(self):
         for options in [{"screen": "present"}, {"screen": "absent", "github": True},
-                        {"screen": "asleep", "github": True},
-                        {"screen": "present", "minimises": False, "github": True},
-                        {"screen": "present", "locked": True}]:
+                        {"screen": "present", "github": True}, {"screen": "present", "locked": True}]:
             with self.subTest(options=options):
                 self.assertEqual(self.menu_run((), **options).returncode, 0)
-                for skips in [self.DISPLAY_TESTS[:1], self.DISPLAY_TESTS, self.MINIMISE_TESTS]:
+                for skips in [self.DISPLAY_TESTS[:1], self.DISPLAY_TESTS]:
                     self.assertNotEqual(self.menu_run(skips, **options).returncode, 0)
-
-    def test_a_refused_minimise_requires_only_the_minimise_tests_to_skip_naming_it(self):
-        refused = {name: self.REFUSED for name in self.MINIMISE_TESTS}
-        for locked in [False, True]:
-            with self.subTest(locked=locked):
-                result = self.menu_run(self.MINIMISE_TESTS, minimises=False, locked=locked, reasons=refused)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("AppKit refuses a probe window", result.stdout)
-                # Every other test still runs.
-                for skips in [(), self.MINIMISE_TESTS + self.DISPLAY_TESTS[:1], self.MINIMISE_TESTS + ("ordinary()",),
-                              self.MINIMISE_TESTS + self.DISPLAY_TESTS]:
-                    with self.subTest(skips=skips):
-                        result = self.menu_run(skips, minimises=False, locked=locked, reasons=refused)
-                        self.assertNotEqual(result.returncode, 0)
-
-    def test_a_refused_minimise_skip_belongs_to_the_intelligent_ui_invocation(self):
-        refused = {name: self.REFUSED for name in self.MINIMISE_TESTS}
-        result = self.menu_run(self.MINIMISE_TESTS, minimises=False, reasons=refused)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        runs = self.native_test_runs(result)
-        self.assertEqual(set(runs), set(NATIVE_ORDER))
-        self.assertIn("--no-parallel", runs[INTELLIGENT_UI])
-        # The skip's event comes only through that target's filtered stream, so
-        # an Intelligent UI invocation that ran the test instead fails the gate.
-        result = self.menu_run((), minimises=False, reasons=refused)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"INCOMPLETE: {INTELLIGENT_UI}: ", result.stderr)
-        self.assertIn(f"missing=['{self.MINIMISE_TESTS[0]}']", result.stderr)
-
-    def test_refused_minimise_skips_must_name_the_measured_cause(self):
-        for reason in ["No macOS display is available", self.ASLEEP, "session locked: AppKit will not minimise",
-                       self.REFUSED + "."]:
-            reasons = {name: reason for name in self.MINIMISE_TESTS}
-            with self.subTest(reason=reason):
-                result = self.menu_run(self.MINIMISE_TESTS, minimises=False, reasons=reasons)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f'{self.MINIMISE_TESTS[0]} must skip with reason "{self.REFUSED}"', result.stderr)
-
-    def test_a_minimising_host_runs_the_minimise_tests_even_when_locked(self):
-        refused = {name: self.REFUSED for name in self.MINIMISE_TESTS}
-        for options in [{"screen": "present"}, {"screen": "present", "locked": True},
-                        {"screen": "asleep", "locked": True}]:
-            with self.subTest(options=options):
-                asleep = options["screen"] == "asleep"
-                skips = self.MINIMISE_TESTS + (self.FRAME_TESTS if asleep else ())
-                reasons = {**refused, **{name: self.ASLEEP for name in self.FRAME_TESTS}}
-                result = self.menu_run(skips, reasons=reasons, **options)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f"unexpected=['{self.MINIMISE_TESTS[0]}']", result.stderr)
-
-    def test_asleep_and_refused_require_both_kinds_of_skip(self):
-        reasons = {**{name: self.REFUSED for name in self.MINIMISE_TESTS},
-                   **{name: self.ASLEEP for name in self.FRAME_TESTS}}
-        result = self.menu_run(self.FRAME_TESTS + self.MINIMISE_TESTS, screen="asleep", minimises=False,
-                               reasons=reasons)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("macOS display asleep; session unlocked; AppKit refuses a probe window", result.stdout)
-        for skips in [self.FRAME_TESTS, self.MINIMISE_TESTS, self.FRAME_TESTS + self.MINIMISE_TESTS + self.MENU_TESTS[:1]]:
-            with self.subTest(skips=skips):
-                result = self.menu_run(skips, screen="asleep", minimises=False, reasons=reasons)
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_headless_and_refused_require_both_kinds_of_skip(self):
-        reasons = {name: self.REFUSED for name in self.MINIMISE_TESTS}
-        both = self.DISPLAY_TESTS + self.MINIMISE_TESTS
-        result = self.menu_run(both, screen="absent", minimises=False, reasons=reasons)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for skips in [self.DISPLAY_TESTS, self.MINIMISE_TESTS]:
-            with self.subTest(skips=skips):
-                result = self.menu_run(skips, screen="absent", minimises=False, reasons=reasons)
-                self.assertNotEqual(result.returncode, 0)
-
-    def test_an_occluded_probe_window_requires_the_fullscreen_test_to_cancel_naming_what_it_measured(self):
-        name = self.OCCLUSION_TESTS[0]
-        self.assertIn(name, self.FRAME_TESTS)
-        for reason in [self.OCCLUDED, self.HIDDEN]:
-            with self.subTest(reason=reason):
-                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("the window server keeps occluded a probe window", result.stdout)
-        # It must not run instead, and every other test still runs.
-        result = self.menu_run((), occluded=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"missing=['{name}']", result.stderr)
-        result = self.menu_run((), cancels=(name, self.FRAME_TESTS[0]), occluded=True,
-                               reasons={name: self.OCCLUDED, self.FRAME_TESTS[0]: self.OCCLUDED})
-        self.assertNotEqual(result.returncode, 0)
-
-    def test_the_fullscreen_cancel_must_name_an_occlusion_fact(self):
-        name = self.OCCLUSION_TESTS[0]
-        for reason in [self.ASLEEP, "No macOS display is available", self.REFUSED, self.OCCLUDED + "."]:
-            with self.subTest(reason=reason):
-                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True)
-                self.assertEqual(result.returncode, 1, result.stdout)
-        result = self.menu_run((name,), reasons={name: self.OCCLUDED}, occluded=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.menu_run((name,), reasons={name: "the window is in the way"}, occluded=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f'{name} must skip with reason "{self.HIDDEN}" or "{self.OCCLUDED}"', result.stderr)
-
-    def test_a_shown_probe_window_runs_the_fullscreen_test_locally_and_on_github(self):
-        name = self.OCCLUSION_TESTS[0]
-        for options in [{"occluded": False}, {"occluded": False, "github": True}]:
-            with self.subTest(options=options):
-                self.assertEqual(self.menu_run((), **options).returncode, 0)
-                for reason in [self.OCCLUDED, self.HIDDEN]:
-                    result = self.menu_run((), cancels=(name,), reasons={name: reason}, **options)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-
-    def test_github_with_an_occluded_probe_window_accepts_only_the_listed_occlusion_cancel(self):
-        name = self.OCCLUSION_TESTS[0]
-        result = self.menu_run((), cancels=(name,), reasons={name: self.OCCLUDED}, occluded=True, github=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("(GitHub Actions: only the occlusion fact is used)", result.stdout)
-        self.assertIn("the window server keeps occluded a probe window", result.stdout)
-        # Only the occlusion reason, not the hidden-page one or another.
-        for reason in [self.HIDDEN, self.ASLEEP, self.OCCLUDED + "."]:
-            with self.subTest(reason=reason):
-                result = self.menu_run((), cancels=(name,), reasons={name: reason}, occluded=True, github=True)
-                self.assertEqual(result.returncode, 1, result.stdout)
-        # The allowance is required by the probe's verdict: running instead fails.
-        result = self.menu_run((), occluded=True, github=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"missing=['{name}']", result.stderr)
-
-    def test_github_occlusion_excuses_no_other_skip_or_cancel(self):
-        name = self.OCCLUSION_TESTS[0]
-        other = self.FRAME_TESTS[0]
-        self.assertNotEqual(other, name)
-        reasons = {name: self.OCCLUDED, other: self.OCCLUDED}
-        result = self.menu_run((), cancels=(name, other), reasons=reasons, occluded=True, github=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"unexpected=['{other}']", result.stderr)
-        for skips, skip_reasons in [(self.MINIMISE_TESTS, {n: self.REFUSED for n in self.MINIMISE_TESTS}),
-                                    (self.DISPLAY_TESTS[:1], {})]:
-            with self.subTest(skips=skips):
-                result = self.menu_run(skips, cancels=(name,), reasons={name: self.OCCLUDED, **skip_reasons},
-                                       occluded=True, minimises=False, github=True)
-                self.assertEqual(result.returncode, 1, result.stdout)
-
-    def test_an_occlusion_cancel_named_only_by_its_known_issue_is_read(self):
-        name = self.OCCLUSION_TESTS[0]
-        names = (*self.NATIVE_TESTS, "ordinary()", *ALONE)
-        tests = native_ids(names)
-        test = next(t for t in tests if t.endswith("/" + name))
-        issue = event("issueRecorded", test)
-        issue["payload"]["messages"] = [{"text": "Issue recorded"}, {"text": self.OCCLUDED}]
-        issue["payload"]["issue"] = {"isKnown": True}
-        records = finished(*(t for t in tests if t != test)) + [
-            issue, event("testCancelled", test), event("testEnded", test, f"Test {name} was cancelled after 3.764 seconds.")]
-        for options in [{"github": True}, {}]:
-            with self.subTest(options=options):
-                result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
-                                       package=NATIVE_PACKAGE, occluded=True, **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
-                               package=NATIVE_PACKAGE, occluded=False, github=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-
-    def test_an_asleep_display_with_an_occluded_window_names_the_sleep(self):
-        asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
-        result = self.menu_run(self.FRAME_TESTS, screen="asleep", occluded=True, reasons=asleep)
-        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_the_probe_is_built_once_and_its_build_and_answers_are_timed_in_the_log(self):
         result = self.menu_run((), screen="present")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("display probe built in"), 1)
-        self.assertEqual(result.stdout.count("display probe answered in"), 2)
+        self.assertEqual(result.stdout.count("display probe answered in"), 1)
+        self.assertIn("macOS display present; session unlocked", result.stdout)
         self.assertFalse(any("-e" in argv for argv in result.invocations), result.invocations)
+        # GitHub's runner has a display, so no test may skip there and the
+        # display is not probed at all.
         result = self.menu_run((), screen="present", github=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("display probe built in"), 1)
-        self.assertEqual(result.stdout.count("display probe answered in"), 1)
+        self.assertNotIn("display probe", result.stdout)
+        self.assertNotIn("macOS display", result.stdout)
 
-    def test_a_probe_that_cannot_answer_on_github_fails_the_gate_and_allows_no_cancel(self):
-        name = self.OCCLUSION_TESTS[0]
-        cancel = {"cancels": (name,), "reasons": {name: self.OCCLUDED}, "occluded": True, "github": True}
-        result = self.menu_run((), probe_build_status=1, **cancel)
+    def test_a_probe_that_cannot_answer_fails_the_gate_before_any_test_runs(self):
+        result = self.menu_run((), probe_build_status=1)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("could not build the macOS display probe (exit 1)", result.stderr)
         self.assertFalse(any("--event-stream-output-path" in argv for argv in result.invocations))
-        result = self.menu_run((), probe_sleep=3, overrides={"DISPLAY_PROBE_TIMEOUT": 1}, **cancel)
+        result = self.menu_run((), probe_sleep=3, overrides={"DISPLAY_PROBE_TIMEOUT": 1})
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("timed out after 1s waiting for the macOS display probe", result.stderr)
         self.assertFalse(any("--event-stream-output-path" in argv for argv in result.invocations))
-        result = self.menu_run((), probe="present unlocked minimises", **cancel)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("could not determine whether a macOS display is available", result.stderr)
-
-    def test_the_minimise_tests_must_be_distinguishable_in_discovery(self):
-        for names in [self.DISPLAY_TESTS, self.DISPLAY_TESTS + self.MINIMISE_TESTS * 2]:
-            with self.subTest(count=len(names)):
-                result = self.menu_run((), names=names)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("exactly once", result.stderr)
 
     def test_a_display_probe_without_every_fact_fails_the_gate(self):
-        for probe in ["present", "present locked", "asleep unlocked", "present maybe minimises",
-                      "present locked maybe", "locked present minimises", "present locked minimises",
-                      "present locked minimises maybe", "present locked shows minimises",
-                      "present locked minimises shows extra"]:
+        for probe in ["present", "unlocked", "asleep unlocked", "present maybe", "locked present",
+                      "present locked extra", "present unlocked minimises shows"]:
             with self.subTest(probe=probe):
                 result = self.menu_run((), probe=probe)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("determine whether a macOS display is available", result.stderr)
 
-    def test_asleep_display_requires_frame_tests_to_skip_naming_the_sleep(self):
-        asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
-        result = self.menu_run(self.FRAME_TESTS, screen="asleep", reasons=asleep)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("macOS display asleep", result.stdout)
-        for name in self.FRAME_TESTS:
-            with self.subTest(missing=name):
-                skips = tuple(test for test in self.FRAME_TESTS if test != name)
-                self.assertNotEqual(self.menu_run(skips, screen="asleep", reasons=asleep).returncode, 0)
-        # Menu tests need no frames, so they still run beside a sleeping display.
-        for skips in [(), self.DISPLAY_TESTS, self.FRAME_TESTS + self.MENU_TESTS[:1],
-                      self.FRAME_TESTS + ("ordinary()",)]:
-            with self.subTest(skips=skips):
-                self.assertNotEqual(self.menu_run(skips, screen="asleep", reasons=asleep).returncode, 0)
-
-    # The frame tests sample the display as each starts, so one that falls
-    # asleep during the run cancels the frame tests after it, naming the
-    # sleep. The gate probes again after the run and accepts those.
-    def test_a_display_that_sleeps_during_the_run_allows_named_frame_cancels(self):
-        later = self.FRAME_TESTS[3:]
-        self.assertIn("horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)", later)
-        for cancels in [later, self.FRAME_TESTS, ()]:
-            with self.subTest(cancelled=len(cancels)):
-                result = self.menu_run((), cancels=cancels, screen="present", probe_after="asleep unlocked minimises shows")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("macOS display present; session unlocked", result.stdout)
-                self.assertIn("macOS display asleep after the run", result.stdout)
-
-    def test_a_display_that_wakes_during_the_run_allows_frame_tests_to_run(self):
-        asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
-        for skips in [self.FRAME_TESTS, self.FRAME_TESTS[:5], ()]:
-            with self.subTest(skipped=len(skips)):
-                result = self.menu_run(skips, reasons=asleep, screen="asleep",
-                                       probe_after="present unlocked minimises shows")
-                self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_frame_cancels_during_the_run_must_name_the_sleep(self):
-        for name in [self.FRAME_TESTS[0], "horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)"]:
-            with self.subTest(name=name):
-                result = self.menu_run((), cancels=(name,), reasons={name: "No macOS display is available"},
-                                       screen="present", probe_after="asleep unlocked minimises shows")
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f'{name} must skip with reason "{self.ASLEEP}"', result.stderr)
-
-    def test_only_frame_tests_may_skip_when_the_display_sleeps_during_the_run(self):
-        for name in [self.MENU_TESTS[0], self.REDUCED_MOTION_TESTS[0], "ordinary()"]:
-            with self.subTest(name=name):
-                result = self.menu_run((), cancels=self.FRAME_TESTS[3:] + (name,), screen="present",
-                                       probe_after="asleep unlocked minimises shows")
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f"unexpected=['{name}']", result.stderr)
-
-    def test_frame_cancels_with_the_display_awake_before_and_after_fail_naming_the_sleep(self):
-        result = self.menu_run((), cancels=self.FRAME_TESTS[3:], screen="present")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("display slept during run", result.stderr)
-        self.assertIn("display was present before and after the run", result.stderr)
-
-    def test_a_display_that_disappears_during_the_run_is_incomplete(self):
-        result = self.menu_run((), screen="present", probe_after="absent unlocked minimises shows")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("display was present before the run and absent after it", result.stderr)
-
-    def test_the_display_is_probed_again_only_after_the_frame_tests_invocation(self):
-        result = self.menu_run((), screen="present")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("after the run"), 1)
-        # On GitHub the probe runs once, for the occlusion fact only.
-        result = self.menu_run((), screen="present", github=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.count("macOS display"), 1)
-        self.assertIn("(GitHub Actions: only the occlusion fact is used)", result.stdout)
-        self.assertNotIn("after the run", result.stdout)
-
-    def real_cancel_run(self, reword=None, extra=(), **options):
-        """The real cancel records for the three Carousel frame tests, with
-        every other native test finishing."""
-        real = {test.rsplit("/", 1)[0] for _, test, _, _ in REAL_CANCELS}
-        real_names = {test.rsplit("/", 1)[-1]: test for test in real}
-        names = [name for name in (*self.NATIVE_TESTS, "ordinary()", *ALONE) if name not in real_names]
-        tests = native_ids(names) + sorted(real)
-        records = finished(*tests[:len(names)]) + real_cancel_records(reword) + list(extra)
-        return self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
-                             package=NATIVE_PACKAGE, **options)
-
-    def test_a_real_cancel_stream_counts_each_cancel_as_a_named_skip(self):
-        result = self.real_cancel_run(screen="present", probe_after="asleep unlocked minimises shows")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        # The same stream with the display awake before and after: all three,
-        # the parameterized case included, count as sleep skips.
-        result = self.real_cancel_run(screen="present")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("display slept during run", result.stderr)
-        for name in ["horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)",
-                     "animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
-                     "arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()"]:
-            self.assertIn(name, result.stderr)
-
-    def test_a_real_cancel_stream_fails_on_github(self):
-        result = self.real_cancel_run(github=True)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("display slept during run", result.stderr)
-        self.assertIn("does not probe the display (GitHub Actions)", result.stderr)
-        self.assertNotIn("before and after", result.stderr)
-
-    # The review's case: only the cancel message's wording changes. The
-    # testCancelled events still mark both plain tests as cancelled, and with
-    # no readable reason they fail the gate, on GitHub and locally.
-    def test_a_cancel_whose_message_lost_its_reason_fails(self):
-        def reword(text):
-            return text.split(": \"", 1)[0] if " was cancelled after " in text else text
-        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises shows"}]:
-            with self.subTest(options=options):
-                result = self.real_cancel_run(reword, **options)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                for name in ["animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach()",
-                             "arrowClicksDuringAnAnimationWorkFromTheCurrentOffset()"]:
-                    self.assertIn(f"{name} was cancelled without a recognised reason", result.stderr)
-
     def test_a_cancel_with_no_reason_fails(self):
-        name = "codeCopyWritesToTheSystemPasteboard()"
+        name = self.MENU_TESTS[0]
         names = (*self.NATIVE_TESTS, "ordinary()", *ALONE)
         tests = native_ids(names)
         test = next(t for t in tests if t.endswith("/" + name))
         # Test.cancel() with no comment.
         bare = [event("testCancelled", test), event("testEnded", test, f"Test {name} was cancelled after 0.001 seconds.")]
         records = finished(*(t for t in tests if t != test)) + bare
-        for options in [{"github": True}, {"screen": "present", "probe_after": "asleep unlocked minimises shows"},
-                        {"screen": "asleep"}]:
+        for options in [{"github": True}, {"screen": "present"}, {"screen": "absent"}]:
             with self.subTest(options=options):
                 result = self.run_gate(records + target_summaries(tests), inventory="\n".join(tests),
                                        package=NATIVE_PACKAGE, **options)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"{name} was cancelled without a recognised reason", result.stderr)
 
-    def test_a_parameterized_case_cancel_counts_as_a_skip(self):
-        name = "horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)"
+    def test_a_cancel_naming_the_missing_display_counts_as_that_skip(self):
+        # Without a display a display test may cancel instead of skipping,
+        # naming the same reason; with one, the cancel is an unexpected skip.
+        name = self.MENU_TESTS[0]
+        others = tuple(test for test in self.DISPLAY_TESTS if test != name)
+        result = self.menu_run(others, cancels=(name,), screen="absent")
+        self.assertEqual(result.returncode, 0, result.stderr)
         result = self.menu_run((), cancels=(name,), screen="present")
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"display slept during run: ['{name}']", result.stderr)
-        result = self.menu_run((), cancels=(name,), screen="present", probe_after="asleep unlocked minimises shows")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_the_gate_refuses_to_run_with_the_display_seam_set(self):
-        os.environ["OPENUI_TEST_DISPLAY_SAMPLES"] = "awake"
-        try:
-            result = self.menu_run(())
-        finally:
-            del os.environ["OPENUI_TEST_DISPLAY_SAMPLES"]
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("OPENUI_TEST_DISPLAY_SAMPLES is set", result.stderr)
-        self.assertEqual(result.invocations, [])
-
-    def test_asleep_skips_must_name_the_sleeping_display(self):
-        for name in self.FRAME_TESTS:
-            reasons = {test: self.ASLEEP for test in self.FRAME_TESTS}
-            reasons[name] = "No macOS display is available"
-            with self.subTest(name=name):
-                result = self.menu_run(self.FRAME_TESTS, screen="asleep", reasons=reasons)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f'{name} must skip with reason "{self.ASLEEP}"', result.stderr)
+        self.assertIn(f"unexpected=['{name}']", result.stderr)
 
     def test_all_display_tests_must_be_distinguishable_in_discovery(self):
         for names in [self.DISPLAY_TESTS[:-1], self.DISPLAY_TESTS + self.DISPLAY_TESTS[:1]]:
@@ -1400,29 +880,6 @@ time.sleep(12)
                 result = self.menu_run((), names=names)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("exactly once", result.stderr)
-
-    def test_reduced_motion_variants_must_each_be_discovered_once(self):
-        for name in self.REDUCED_MOTION_TESTS:
-            others = tuple(test for test in self.NATIVE_TESTS if test != name)
-            for names in [others, self.NATIVE_TESTS + (name,)]:
-                with self.subTest(name=name, count=names.count(name)):
-                    result = self.menu_run((), names=names)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"expected {name} exactly once", result.stderr)
-
-    def test_reduced_motion_variants_run_without_frames_or_a_display(self):
-        asleep = {name: self.ASLEEP for name in self.FRAME_TESTS}
-        for screen, skips, reasons in [("present", (), {}), ("asleep", self.FRAME_TESTS, asleep),
-                                       ("absent", self.DISPLAY_TESTS, {}),
-                                       ("absent", (), {}), ("asleep", (), {})]:
-            github = not skips and screen != "present"
-            with self.subTest(screen=screen, github=github):
-                self.assertEqual(self.menu_run(skips, screen=screen, reasons=reasons, github=github).returncode, 0)
-                for name in self.REDUCED_MOTION_TESTS:
-                    reason = {**reasons, name: self.ASLEEP if screen == "asleep" else "No macOS display is available"}
-                    result = self.menu_run(skips + (name,), screen=screen, reasons=reason, github=github)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"unexpected=['{name}']", result.stderr)
 
     def test_headless_skips_must_name_the_missing_display(self):
         for name in self.DISPLAY_TESTS:

@@ -1,2 +1,0 @@
-// title: Desk menu
-root = Select("desk", [SelectItem("world", "World"), SelectItem("tech", "Tech"), SelectItem("sport", "Sport")], "Pick a desk")

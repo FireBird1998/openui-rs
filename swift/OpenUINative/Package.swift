@@ -10,10 +10,9 @@ let package = Package(
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "OpenUINative", targets: ["OpenUINative"]),
-        .library(name: "OpenUIIntelligentUI", targets: ["OpenUIIntelligentUI"]),
     ],
     dependencies: [
-        // Test support only, for the two test targets below.
+        // Test support only, for the test target below.
         .package(path: "../SwiftTestSupport"),
     ],
     targets: [
@@ -28,12 +27,6 @@ let package = Package(
         .target(name: "OpenUINative", dependencies: ["OpenUIFFI"]),
         .testTarget(name: "OpenUINativeTests", dependencies: [
             "OpenUINative", "OpenUIFFI", .product(name: "SwiftTestSupport", package: "SwiftTestSupport"),
-        ]),
-        // Upstream's Intelligent UI library declared in Swift (ADR 0017).
-        .target(name: "OpenUIIntelligentUI", dependencies: ["OpenUINative"], resources: [.copy("Lucide")]),
-        .testTarget(name: "OpenUIIntelligentUITests", dependencies: [
-            "OpenUIIntelligentUI", "OpenUINative", "OpenUIFFI",
-            .product(name: "SwiftTestSupport", package: "SwiftTestSupport"),
         ]),
     ]
 )

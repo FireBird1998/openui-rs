@@ -13,7 +13,7 @@ scripts/check.sh
 The check runs formatting, the Python worker-supervisor tests, clippy, the docs and every Rust test, including the doc examples and this repository's README example. It then builds both WebAssembly packages and loads them through their guard (`scripts/wasm.sh`). Bun runs the package tests and `reference/tool-provider.test.ts`, which compares the pinned upstream observations. Last, the check builds the workspace on Rust 1.88.0, the oldest version the crates claim. The WebAssembly step needs the `wasm32-unknown-unknown` target, the wasm-bindgen CLI at the version `Cargo.lock` names (`scripts/wasm-bindgen-version.sh` prints it) and Bun; the old-Rust build needs that toolchain. Each is skipped, with one line saying what is missing, when its tools aren't installed; the check never installs one. With `OPENUI_REQUIRE_WASM=1`, as CI sets it, a missing WebAssembly tool fails the check instead. It takes a few minutes.
 
 ```bash
-scripts/check-viewer.sh                                   # OpenUINative's, the viewer's, the chat app's and the gallery's Swift tests (needs Xcode)
+scripts/check-viewer.sh                                   # OpenUINative's, the viewer's and the chat app's Swift tests (needs Xcode)
 cargo test -p openui-lang --test conformance              # one test file
 cargo test -p openui-lang --test conformance streaming_   # tests whose names match
 ```
@@ -299,7 +299,6 @@ a stream staying cut until `set`. Finished-tree walks remain uncapped.
 | OpenUINative's Swift tests | The package through its public interface: drawing with an app's own components, an evaluated element drawn at its own path, and live programs drawn in an off-screen window, clicked and typed in the way AppKit delivers a person's (state redraws in the mounted view, host events, bound inputs and their transforms, form fields written with no component type, an app's component given evaluated props, markers and plans; a click or write whose element or marker has changed, or comes from another program, doing nothing, while two clicks or keystrokes before a redraw on something unchanged both act; a button in a renamed form and a field drawn for another name refusing; forged plans running nothing, only the exact marker shape being a marker; mutations resumed, refused steps; events delivered when the redraw after an action fails, with the session disposed underneath; upstream's form validation, rule by rule; buttons ignored and inputs disabled while a response streams; table action cells and elements in cells; a select picked from the menu its pop-up opens); the typed prompt calls against every recorded prompt case their options can say, in full and cloud mode; each refusal the binding can produce, and each of the package's own, reaching Swift as an `OpenUIError` of its own kind; the generated binding directly | Package bugs (`scripts/check-viewer.sh`) |
 | the viewer's Swift tests | Decoding (lossless for every corpus parse result and evaluated tree, and for odd objects), playback with every step evaluated or, without a runtime session, its parse result, the store panel (its draft text when the value changes underneath), the inspector's tree being the drawn one under `@Each` and a ternary, the program streaming until the shown step has every chunk, host events kept to the newest with their continuations let go, the step cache counting more than JSON, goldens through the viewer, native drawing of every corpus case evaluated, live streaming against a stub server, recordings, edit mode | Viewer bugs (`scripts/check-viewer.sh`) |
 | the chat app's Swift tests | The Gateway client against recorded exchanges (a streamed answer split mid-line, an HTTP error, an error mid-stream, a lost connection, upstream's other error shapes), checking the exact request sent: endpoint, bearer key and body; no key means nothing is sent, and a shown message never holds the key; an overlong line and an error body past its limit are refused or cut, and an answer is read only as fast as the app takes it, with the request cancelled once it is let go. An endless answer ends when the session's response reader refuses it at the core's program-size limit: the app keeps only the text the session accepted, shows the session's refusal under the answer, and cancels the request. One thread end to end through that client: the answer drawn natively as it streams, the whole thread sent again with each answer's raw text, stop ending the request and keeping the partial answer drawn, an error shown in the callout with the person's message kept. The system message is the template's cloud config block, the bundled react-ui files are the corpus's, and Settings saves and removes the key through a store in memory. The recordings are shaped in OpenAI's format until a real run supplies real ones; no test touches the Keychain or the network | Chat app bugs (`scripts/check-viewer.sh`) |
-| the gallery's Swift tests | The component gallery (`tools/gallery`) against the Intelligent UI library through its public interface, all headless: every component the library draws natively (read from a bare element of each of `IntelligentUI.components` drawn off-screen, the placeholder told apart by the drawn view's type) has an example in `tools/gallery/Sources/GalleryKit/Examples/`; every example parses with no error, has its component in its tree, and draws off-screen in light and dark without the fallback box or the placeholder and without touching the clipboard; every example replays as a stream; no example names an address other than the gallery's own server unless it says it reaches the network; the server's listening socket is bound to 127.0.0.1 alone (read from the kernel through libproc); the window's model shows the first example and replays it. With a display, the real `GalleryView` in an `NSWindow`, captured from its own content view (`cacheDisplay`, never the screen): a bar chart drawn in several colours, the loopback picture once loaded, the canvas light then dark through the switch, a stream replay showing less part way than at the end, the Program view's text; then hidden and shown, minimised and restored (skipped where AppKit refuses to minimise, as for the library's test) and closed and reopened, still drawing, with the closed window's server no longer answering. These are listed in the gate's `FRAME_TESTS` and `MINIMISE_TESTS` | Gallery bugs, and a newly drawn component with no example (`scripts/check-viewer.sh`) |
 | the WebAssembly packages | `scripts/wasm.sh` builds the web and Node packages and loads each through the package guard ([ADR 0007](docs/adr/0007-share-session-policy-between-native-and-wasm.md)); `bun --no-install test crates/openui-wasm/js` drives the built package. Skipped, with a note, without the wasm tools or Bun. | A generated member the guard doesn't cover (the package then fails to load), a declaration that drifts from the API, a JavaScript driver bug |
 | compile time | The streaming parser, parse results and libraries can be shared between threads (`src/lib.rs`) | A change that stops embedders parsing off the UI thread |
 
@@ -683,188 +682,6 @@ names its first differing entry. `react_ui_parses_the_whole_corpus_as_json`
 compares all 976 programs one-shot, after each five-character push and at
 finish. Both tests run from the checked-in data with
 `cargo test -p openui-lang --test library_definition react_ui_`.
-
-## Intelligent UI function results
-
-`FunctionReplayTests` (in `swift/OpenUINative`, `OpenUIIntelligentUITests`)
-proves each of the Intelligent UI library's Swift functions against
-upstream's own. `reference/intelligent-ui-functions.ts`, which
-`scripts/regen-golden.sh` runs, loads upstream's function source (vendored
-verbatim from the library commit in `reference/intelligent-ui-functions/`)
-and runs every call in `reference/intelligent-ui-function-cases.ts` through
-the vendored parser and evaluator. It writes the pairs to
-`conformance/golden/intelligent-ui-functions.json`, with the Bun and ICU
-versions that made them in its header.
-
-- **A pair** is a program and its result. Most programs hold their arguments
-  in state variables so validation happens at runtime, as in
-  `root = Probe(@MixColor($a0, $a1, $a2))`. The optional-literal cases write
-  their arguments inline so the parser checks them. The result is the probe's
-  evaluated value, the evaluation's errors and any parse errors (a missing
-  required argument, an extra one).
-- **Time zones, clock and draws.** Every call runs in four zones (`UTC`,
-  `America/New_York`, `Asia/Kolkata`, `Australia/Lord_Howe`), each in its own
-  Bun process, with the clock fixed and `Math.random` drawing a sequence
-  seeded afresh for each call unless the case specifies a draw. A call with
-  the same result in every zone is written once unless the case requests
-  a separate replay in each zone. Zone-specific records include their `zone`. A call that drew
-  numbers lists them in `draws`.
-- **Values JSON can't carry** are tagged: `{"$num": "-0"}`, `"Infinity"`,
-  `"-Infinity"` or `"NaN"`; `{"$utf16": [code units]}` for a string with a
-  lone surrogate; `{"$undefined": true}`.
-- **Replay.** The test shows each program in a `LiveProgram` whose library
-  has the probe and `IntelligentUI.functions`, and compares the value, the
-  errors and the parse errors byte for byte. It compares at the binding,
-  where a recorded -0 is 0, non-finite results and container entries are null and
-  unpaired UTF-16 surrogates become U+FFFD, including in diagnostics.
-  `Includes`, `Join`, `Split`, `Replace` and `GroupBy` use Bun controls recorded with
-  the arguments the callback actually receives when input repair can change
-  a computed result.
-  A top-level non-finite number that reaches the call at runtime gives null
-  with a runtime error (#160). MixColor's body also replays its three non-finite `t` inputs
-  directly. The test pins the counts for both boundary rules per function.
-  [Model examples and outcomes](CONFORMANCE.md#intelligent-ui-function-values-at-the-json-boundary)
-- **Argument rules.** A pair recorded for a rule names it in `rule`. The test
-  holds exact counts of pending pairs per rule and separately reports
-  the rules still waiting for their first successful replay.
-- **Pending.** Every recorded function must be implemented, or listed in
-  the test's `pending` set until its ticket lands; that set must be exactly
-  the declared functions with no implementation. A pending function's pairs
-  check only that its call gives null with no error.
-
-**Adding a group.** Add its calls to `intelligent-ui-function-cases.ts`
-under the function's name, run `scripts/regen-golden.sh` (or
-`bun --no-install intelligent-ui-functions.ts` from `reference/`), give the
-declarations implementations, and take the names out of `pending`. A group
-that draws random numbers uses the source the replay sets from `draws`.
-Groups using the clock or a time zone need to supply those from the recording.
-
-### List functions (#161)
-
-`FunctionReplayTests.everyRecordedPairReplaysThroughTheRuntime` reads
-`conformance/golden/intelligent-ui-functions.json`. For each implemented
-function it compares the evaluated value, parse errors and runtime errors
-and checks that the callback consumed the recorded draws in order. A runtime
-refusal must consume zero draws. The inputs include the 10,000-item boundaries, deep number/string
-equality, object key order, literal Unicode comparisons, negative indices
-and fractional ranges. `hostDrawsSelectBothEndsAndShuffleInDrawOrder` also
-exercises the host's draw source at zero and the largest Double below one.
-
-`rangeUsesTheSameStepForExplicitNullAndOmission` proves the optional
-argument rule. The replay counts pending examples separately from rules
-with no successful replay. The list parameters accept arrays of any item,
-so `Reverse` retains all four mixed items. `Allocate` (#162) replays the
-pruned-array rule on its typed weights. `Stats` replays the other example on its numeric array (#166).
-
-`upstreamItemCapAccepts10000AndRejects10001` checks output sizes of 10,000
-and 10,001 for Append, Prepend, Concat, Flatten and Range. The golden also
-exercises Toggle growing to 10,001, Range refusing a zero step and Chunk
-refusing a truncated size below one. Other loops are bounded by admitted
-inputs and outputs under the existing host-function contract.
-
-The comparison sorts in `ListFunctions.key` (object fields), `Top` (rows), `Stats` (median) and `Pivot` (column names) take O(n log n) comparisons over data bounded by host input admission.
-
-### Data functions (#166)
-
-`everyRecordedPairReplaysThroughTheRuntime` checks 287 recorded pairs for all ten data functions,
-including numeric and string group keys, property order, missing fields,
-mixed rows, stable ties, exact bin labels and local days in the recording’s
-four time zones. The replay counts each projected or refused pair by function.
-`statsPrunesInvalidItemsAndReportsTheirPath` pins the result and diagnostic
-of `@Stats([1,"a",null,2])`. No argument-rule pairs await implementation.
-`histogramAndBucketPinUpstreamCaps` covers 1–500 bins and the limit of
-10,000 returned periods, including a sparse aggregation beyond 10,000 days.
-The recording keeps the legacy date programs in each of UTC, America/New_York,
-Asia/Kolkata and Australia/Lord_Howe even when their calendar days agree.
-`betweenPreparesEachBoundFormOnce` counts numeric, ISO-prefix, day and UTF-16
-conversions, including failed parses and short-circuited bounds.
-`movingAverageSlidesWithLinearWork` counts additions for growing windows.
-`movingAverageAdmitsOrderedReductionsBeforeAdding` checks the adjacent widths
-at both the row-scaled and per-call ceilings and counts zero additions on refusal.
-`movingAverageWorkLimitThroughLiveProgram` checks the model call on both sides
-of the row-scaled ceiling, including its single diagnostic.
-`recordedMovingAveragePairsAreFarBelowTheWorkLimit` checks every recorded
-MovingAvg pair against one percent of the allowance even if the ordered fold runs.
-
-`callbacksWriteNullForOverflowedSummaryAndAggregateFields` checks what the
-Swift callback writes before the runtime validates the result.
-`statsProjectsOnlyOverflowedFields` and the replay verify the summary and aggregate
-rows retain null numeric fields and produce no diagnostic. All data
-function tests run headless.
-
-### Date functions (#165)
-
-The replay builds one library per recorded time zone and injects the clock from
-the golden header. A zone-specific record runs in that zone. For each date
-record Bun stored once, all four native sessions must produce identical values
-and diagnostics. Counts are per stored record. The nested non-finite input to
-`FormatDate` uses the recorded `[null]` control for its error text.
-
-`hostClockAndZoneDetermineNowAndToday` advances the clock on an existing library
-across leap day and New Year. `formatDateUsesFixedEnglishNamesAndPunctuation`
-pins all eight styles. `dateArithmeticClipsAtOneHundredMillionDays` checks both
-ends of TimeClip and the neighboring refusals.
-`localParsingUsesTheEarlierOffsetAtGapsAndOverlaps` checks the actual instant
-for one-hour and half-hour transitions where the displayed time is ambiguous.
-`localParsingAtTimeClipUsesTheOffsetForTheWallDate` checks the millisecond
-before, at and after each wall-time limit, including explicit-offset controls.
-`formatDateAtTimeClipMatchesBunInNewYorkAndApia` checks the displayed value
-and both diagnostic lists for local inputs just outside those limits.
-
-### Number formatting (#164)
-
-`everyRecordedPairReplaysThroughTheRuntime` checks 467 Format and 40 Plural
-pairs, including decimal ties, promotion at compact thresholds, grouping
-above a trillion, currency prefixes and plural selection before rounding.
-When the JSON argument loses the sign of zero, it replays against a recorded
-positive-zero control and counts these pairs separately (4 Format, 1 Plural).
-`formatAndPluralKeepTheSignWhenTheCallbackReceivesNegativeZero` checks the
-callbacks with a signed input. `formatTruncatesAndClampsDecimalPlacesToZeroThroughTen`
-pins both ends of upstream’s decimal-place clamp through the runtime.
-`formatAndPluralUseUSSeparatorsUnderAFrenchNumericLocale` calls the registered
-functions on a thread using the French numeric locale and verifies its decimal
-separator is a comma. These tests run without a display.
-
-### Text functions (#163)
-
-`FunctionReplayTests.everyRecordedPairReplaysThroughTheRuntime` replays
-305 text pairs. They cover dotted field reads and JSON spelling in Join,
-literal separators and replacements, case expansions and contextual final
-sigma, JavaScript whitespace, non-BMP letters, lone surrogates, duration
-rounding and Default's argument rules. Of 46 runtime refusals for top-level
-non-finite numbers, 15 have an optional argument that Bun prunes at runtime
-and 18 also have a required null. The replay pins both groups by function
-and projects the result of each repaired-input control. Another 15 pairs
-pin upstream's values and diagnostics when the parser prunes an inline
-literal for Pad's char, Split's sep, Join's sep or field, or Duration's style.
-
-`literalSearchHasALinearComparisonBound` counts UTF-16 comparisons while
-building the separator table and scanning near matches at three sizes.
-`inheritedMethodResolutionIsIndependentOfRowCount` counts the object and
-array method resolutions for a dotted field across 1, 2 and 1,024 rows.
-
-`padCapsTheRequestedLengthAt1000CodeUnits` checks lengths 999, 1,000 and
-1,001 on an emoji. `splitCapsTheNumberOfRetainedPartsAt10000` checks
-10,000 and 10,001 parts after whitespace is discarded.
-`expandedTextUsesTheExistingHostResultLimit` exercises oversized Join and
-Replace results. All text tests run without a display.
-
-### Number functions (#162)
-
-The same runtime replay compares the recorded Bun Double's bits with Swift's result
-for `Pow` and `Payment`, including square roots, reciprocal roots and the
-integer-power cutoff at 1,000. There is no ULP tolerance. It also covers
-every unit in `Convert`, all nine temperature directions, allocation ties,
-overflow and diagnostics, and the exact draw count for `Random`. Four
-`Random` pairs replay against null with empty diagnostics for draws of 0 and 0.5
-with overflowing finite bounds in both modes. The replay checks all three
-non-finite spellings in the optional integer slot and beside required nulls,
-alongside finite controls. A refused call consumes zero native draws, including
-when Bun prunes the integer flag and draws once.
-`allocateClampsRoundedDecimalPlacesToZeroThroughSix` pins both precision
-limits. `allocateAwardsBonusesInLinearVisits` counts remainder visits at four
-sizes through 10,001. The runtime replay pins input order for a tie at the
-cutoff and compares every part of an unsorted 10,001-weight allocation with Bun.
 
 ## Adding a case
 
@@ -1456,46 +1273,15 @@ A job on GitHub's machines may run 6 hours, so each workflow splits its run:
 
 Some things no automated run here can see. These are pending:
 
-- **Chart hover and colour (from #250, #179 and #180).** Chart hover is
-  tested through its hover handler only: GitHub's runner can't make a test
-  process the active app, so a real pointer never reaches it. In the
-  gallery (`scripts/gallery.sh`, which builds the app and opens it):
-  1. Under **Chart** in the sidebar, pick each example in turn: grouped
-     and stacked bar, line, stacked area, scatter, pie, donut, radar and
-     radial.
-  2. Hover each chart with a real pointer and confirm the tooltip, the
-     pop-out or highlight, and the dimming of the rest.
-  3. Switch the toolbar's appearance control to **Light**, then **Dark**,
-     and hover again in each.
-  4. Press **Replay as Stream** on one chart and confirm it draws as it
-     arrives and ends as the whole chart.
-  5. With Digital Color Meter set to sRGB, spot-check one theme colour
-     (a Badge colour under **Badge**) and one hex colour (the `#1d3557`
-     box under **Box**) against their declared values. This is a spot
-     check: since 56d244e the display tests read pixels in their real
-     colour space and compare with the declared sRGB colour
-     (`PixelColourSpaceTests`).
-
-  Every other component the library draws has examples under its own
-  name in the sidebar, to check the same way. The examples load only
-  from the gallery's own server on 127.0.0.1, and nothing writes to the
-  clipboard unless you press Copy (under **Code**) or copy a selection
-  yourself. Also click once into an Input in a background
-  Chat window and confirm the cursor appears on that first click (#175).
-  The maintainer does this check.
-- **Wide-gamut displays.** The display tests must pass on a wide-gamut
-  (Display P3) display. GitHub's runner and the worker Mac are not
-  wide-gamut-tested, so only a run on a wide-gamut Mac covers that.
-- **Frame rates.** GitHub's runner display is 60 Hz, while ProMotion Macs
-  run at 120 Hz. The frame-dependent tests' bounds are written for both;
-  only a run on each covers both.
+- **The first click in a background window (#175).** Click once into an
+  Input in a background Chat window and confirm the cursor appears on that
+  first click. The maintainer does this check.
 
 ## Switches
 
 | Variable | Effect |
 |---|---|
 | `OPENUI_CONFORMANCE_DIR=<path>` | Read the corpus and goldens from that folder instead of the repository's `conformance/`, for a copy or a phone. The `report` test also reads `CONFORMANCE.md` and `reference/UPSTREAM` from the source tree. |
-| `OPENUI_GALLERY_SHOTS=<folder>` | The gallery's window tests also write each window capture there as a PNG. Nothing sets it in CI. |
 | `OPENUI_NO_LIVE_DIFFS=1` | A failure shows the core's side and the command to see the reference's, and never starts Bun. Use it for mutation testing, where every caught mutant would start Bun, and on phones. |
 | `OPENUI_REQUIRE_WASM=1` | `scripts/check.sh` fails, instead of skipping with a note, when it can't build and test the WebAssembly packages (wasm-bindgen at the locked version, the `wasm32-unknown-unknown` target or Bun missing). CI sets it. |
 | `UPDATE_PENDING=1` | Rewrite each test's list in `conformance/pending/` to the cases failing now. Run the whole suite with it (`cargo test -p openui-lang --no-fail-fast`) to rewrite them all. |
@@ -2604,22 +2390,9 @@ scripts/check-viewer.sh
 The Python command is the guarded `swift test` command for each package: it
 runs `swift test list` to discover the expected tests, then requires a completion
 or a named headless skip in Swift Testing's event stream for every declared test.
-Off GitHub Actions it probes for a screen and its display frames, and asks
-AppKit to minimise a small probe window. Without a screen the display tests
-must skip, naming the missing display. With the main display asleep the frame
-tests must skip, naming the sleep. Where AppKit refuses to minimise the probe
-window the minimise tests (in `OpenUIIntelligentUITests`, so in that
-invocation's share of the skips) must skip, naming that. Where the window
-server keeps a probe window occluded, YouTube's fullscreen test must cancel
-itself, naming whether it measured its window occluded or its page hidden;
-WebKit gives a hidden page no transient activation, which fullscreen needs.
-On GitHub Actions the probe runs too, and its line in the job log is the
-evidence, but only its occlusion fact is used: when it says "occluded", the
-gate requires exactly that test to cancel with exactly "the test window is
-occluded, so WebKit gives its page no transient activation"
-(`GITHUB_OCCLUSION_ALLOWANCE`); when it says the window shows, the test must
-run and pass. Apart from that one allowance, on GitHub Actions no
-test may skip, and elsewhere no other test may. The probe also prints whether
+Off GitHub Actions it probes for a screen. Without a screen the display tests
+must skip, naming the missing display; with one, none may. On GitHub Actions
+the display is not probed and no test may skip. The probe also prints whether
 the session's screen is locked, for the log only. The probe is a small Swift
 program the gate builds once per run (`swift --driver-mode=swiftc`, with its
 own 180 s budget) and then runs with a 30 s budget; the log gives the build
@@ -2629,14 +2402,13 @@ For OpenUINative the gate runs one `swift test` per test target, each filtered
 to its target, plus one per suite that runs on its own, in this order (`NATIVE_RUNS`
 in the script): `OpenUINativeTests` in parallel with `--skip` for
 `MainThreadStallTests`, then `MainThreadStallTests` alone, filtered to that
-suite, with `--no-parallel`, then `OpenUIIntelligentUITests` with
-`--no-parallel`. Each invocation has its own event stream, and the gate audits
+suite, with `--no-parallel`, then `NativeTestWatchdogTests` alone, the same
+way. Each invocation has its own event stream, and the gate audits
 it against its own slice of the inventory, so a declared test that one
 invocation misses, or that runs in two, fails the gate. A test target the
 package declares without an entry in `NATIVE_RUNS` fails it too, and so does a
 suite named there that declares no tests. Each invocation must print one
-passing summary with its slice's declared count, plus one passing zero-test
-summary for each test target its filter excludes, and every runner must exit
+passing summary with its slice's declared count, and every runner must exit
 zero. A bare
 `swift test` exit status alone is insufficient: an early runner exit can be
 zero. Counts are discovered each run, including top-level and parameterized
@@ -2657,10 +2429,10 @@ display probe, about 590 s, or 98% of the old budget. The red run ran the same
 tests 1.2 to 1.65 times slower on another runner. 1.5 × 590 s ≈ 885 s, so 900 s.
 The other green runs measured were 46215583386 (491 s), 46219488218 (470 s) and
 46252058544 (485 s). Each invocation's own limit (`RUN_TIMEOUT`) stays at
-10 minutes: none has come near it (OpenUIIntelligentUITests' worst is 308 s).
-Redo this sum from the gate's per-invocation lines when the package grows. If
-OpenUIIntelligentUITests alone passes 80% of the budget again, it gets a budget
-of its own instead of a larger shared one.
+10 minutes: none has come near it. These runs still included the Swift
+Intelligent UI library's tests, removed on 2026-12-06, so the budget is now
+generous. Redo this sum from the gate's per-invocation lines when the package
+grows.
 
 The viewer job's step that runs `scripts/check-viewer.sh` has a 50-minute
 timeout, by the same rule. The whole viewer job took 20.0, 21.5, 24.9 and
@@ -2669,20 +2441,18 @@ timeout, by the same rule. The whole viewer job took 20.0, 21.5, 24.9 and
 - about 10 minutes of Rust and binding build (24.9 minutes less the four
   packages' 18.2 minutes, times 1.5);
 - OpenUINative's full 15 minutes;
-- 12.6 minutes for the viewer, chat and gallery packages (331 + 104 + 67 s,
-  times 1.5).
+- 12.6 minutes for the viewer, chat and (since removed) gallery packages
+  (331 + 104 + 67 s, times 1.5).
 
 50 minutes adds about 30% over that for each package's build and discovery,
 which the log doesn't yet time separately.
-`scripts/check-viewer.sh` applies it to OpenUINative, the viewer, the chat app
-and the component gallery, and checks the other packages even if the native tests fail.
+`scripts/check-viewer.sh` applies it to OpenUINative, the viewer and the chat
+app, and checks the other packages even if the native tests fail.
 
-`NativeTestWatchdogTests` (OpenUINativeTests) also runs on its own (#254),
-so OpenUINative has four invocations, not three: the parallel
-`OpenUINativeTests` run skips both `MainThreadStallTests` and
+`NativeTestWatchdogTests` (OpenUINativeTests) runs on its own (#254): the
+parallel `OpenUINativeTests` run skips both `MainThreadStallTests` and
 `NativeTestWatchdogTests`, and `NativeTestWatchdogTests` runs alone with
-`--no-parallel` after `MainThreadStallTests` and before
-`OpenUIIntelligentUITests`. Eight of its nine tests are exit tests. Each one's
+`--no-parallel` after `MainThreadStallTests`. Eight of its nine tests are exit tests. Each one's
 parent holds one or two Swift concurrency threads in blocking reads of its
 child's output and back channel for 3-18 s. On GitHub's 3-core runner, two
 that overlapped could block the parallel run's whole pool, as the stall test
@@ -2691,16 +2461,6 @@ comes from this Mac, not the runner, and the 15-minute budget the package
 shares now includes it. The same audit applies: each test of the suite must
 finish in its own invocation and in no other.
 
-`OpenUIIntelligentUITests` runs serially because its suites share one main
-actor. In parallel, most of a test's reported time was queueing behind other
-tests for that actor, not its own work. On GitHub's runner (runs 46073653498
-and 46073658039) the parallel run took 111.8 s, with test times up to
-52.8 s and 80 over 30 s. Serially it took 128.7 s, with no test over
-11.2 s. Parallel saved only about 15%, and its queueing was charged to
-innocent tests and tripped the 60 s watchdog. The target's serial budget is
-about 2 minutes today, and about 3.5 minutes once the pending Image ticket's
-tests land. `OpenUINativeTests`, the viewer, the chat app and the gallery still
-run in parallel.
 `python3 scripts/test-check-swift-tests.py` exercises the guard through its
 CLI with incomplete, failing and passing runners.
 
@@ -2711,17 +2471,12 @@ actor. A `@MainActor` case waits for the main actor behind other tests, and
 `.timeLimit` counts that wait too, so the Swift suites use
 `NativeTestWatchdog` instead.
 
-Condition waits are not covered by that rule. `waitForLayout`,
-`restingOffset`, `waitForScroll` and the like still use wall-clock deadlines
-(2 s to 5 s) as outer limits, measured across main-actor re-entries, so a
-single re-entry delayed past the budget fails them. Two checks also judge
-"at rest" by wall time: `restingOffset`'s "unchanged for 20 ms" and the
-Carousel swipe test's "stable for 100 ms". A main-thread stall stops frames
-too, so either can see a moving clip as resting. Both are known remaining
-items for a follow-up.
+Condition waits are not covered by that rule. They still use wall-clock
+deadlines (2 s to 5 s) as outer limits, measured across main-actor
+re-entries, so a single re-entry delayed past the budget fails them.
 
 `SwiftTestSupport` (with the C target `TestThreadBacktraces` it uses) is its
-own local package, `swift/SwiftTestSupport`. OpenUINative's two test targets,
+own local package, `swift/SwiftTestSupport`. OpenUINative's test target,
 the viewer's and the chat app's test targets depend on it through path
 dependencies; no shipping package lists it as a product and no app or library
 target links it. Path packages are not pinned in `Package.resolved`. Attach
@@ -2747,21 +2502,7 @@ runs after it lands.
 
 Cases that need longer than 60 s use a named limit,
 `NativeTestWatchdog(.name)`, declared in `NativeTestWatchdog.Limit` with
-the reason. The set is closed; nothing can change a limit at run time. The
-three HtmlView display cases (`httpCacheIsSeparateAcrossViewsAndAppProcesses`,
-`spinningPage…`, `allocatingPage…`) use 120 s, the allowance they already
-had; on GitHub's runner they passed after 9.1 s, 5.0 s and 2.9 s in run
-46036129851. `FunctionReplayTests.everyRecordedPairReplaysThroughTheRuntime`
-uses 180 s (outer limit 360 s): its body re-enters the main actor for each
-of about 3,125 recorded pairs, and on GitHub's runner it ran over 60 s of
-body in the ci/mainrisk-backstop-a run and passed 96.8 s from case start
-in run 46036129851. The value is provisional, from those two samples; the
-test prints `Function replay body: N s` on every run to settle it.
-`ChartScaleTests.drawsSparseScatterFromAdmittedToolResult` and
-`PolarChartScaleTests.drawsChartFromAdmittedToolResult` use 120 s
-(`chartScaleToolResult`): their prepare took 30.6 s and 29.9 s, then
-47.7 s and 46.3 s, on GitHub's runner. That is provisional too, and why
-the prepare takes that long is being measured separately.
+the reason. The set is closed; nothing can change a limit at run time.
 `AppendedRawResponses.appendedPiecesDrawWhatWholeReadsDraw` uses 180 s
 (`appendedRawResponses`), the 3-minute `.timeLimit` it had since #246: it
 re-enters the main actor for each of about a hundred pieces. There is no
@@ -2864,20 +2605,9 @@ display is available”.
 - `selectingTheAlreadySelectedValueDoesNotApplyItsTransform()`
 - `everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()`
 
-Two Intelligent UI tests use the same display condition. AppKit needs a
-numbered window for the trackpad event sequence and a screen to present
-the anchored popover.
-
-- `horizontalSwipeMovesTheCarouselToAnotherItem(attempt:)`
-- `popoverOpensAtItsTriggerAndDismissesOnKeysOutsideClickAndScroll()`
-
 The gate probes AppKit independently and requires exactly one skip for each
-name on a headless Mac, including the two Intelligent UI tests. All seven
-run on a Mac with a display and in GitHub
+name on a headless Mac. All five run on a Mac with a display and in GitHub
 Actions' `viewer` job (`scripts/check-viewer.sh`). Both require zero skips.
-
-The 14 mounted [HtmlView tests](#htmlview-drawing-183) use the same display
-condition and are also counted by the gate.
 
 On a Mac with an available display, run the commands above, then repeat both
 complete suites ten times (from the repository root):
@@ -3419,803 +3149,6 @@ values and diagnostics, exact collision refusals, and custom action events.
 It replaces a registered callback to detect re-registration across shows,
 exercises separate preview and complete sessions, and checks both sides of
 the 256-implementation limit.
-
-## The Intelligent UI library in Swift (#158)
-
-`OpenUIIntelligentUITests` (in `swift/OpenUINative`, run by the same `swift
-test`) holds the library to upstream's recording in
-`conformance/real-libraries/intelligent-ui.json`. `WhatTheModelSeesTests`
-first ties the recording to its bytes (the core's JSON Schema and prompt spec
-for upstream's definition, and its prompt with upstream's prompt options,
-equal the recorded text), then compares the Swift library's JSON Schema,
-prompt spec and prompt with upstream's, byte for byte, after putting
-upstream's text in place of each entry of `IntelligentUIAdditions.changes`
-(each found exactly where it belongs) and leaving upstream's functions out
-until #160 declares them; any other difference fails. It
-also checks the prompt options field by field, the 52 components in
-upstream's order with a view each, and the documented example.
-`PlaceholderTests` parses one program using all 52 components (and both added
-chart types) with no error, shows it in a live program and draws it with
-SwiftUI’s offscreen `ImageRenderer`. Every component draws its children
-through its library view and nothing reaches the fallback. In Rust,
-`intelligent_ui_matches_upstream_byte_for_byte` also checks the core's prompt
-for the definition and upstream's prompt options against the recorded prompt.
-
-### Basic layout drawing (#167)
-
-`LayoutDrawingTests` draws a `LiveProgram` through `ElementView`. Its
-`LayoutPicture` helper uses `ElementDrawing.chrome` to observe child frames
-by their evaluated paths without affecting measurement. It samples rendered
-colours against a swatch rendered on the same host. A test can supply a leaf
-through `ElementDrawing.component` to measure the layout around an Image or
-text component independently of that component’s implementation.
-
-**Pixel capture.** `LayoutPicture` replays `ImageRenderer`'s drawing through
-CoreGraphics into an explicit 8-bit sRGB bitmap instead of reading
-`ImageRenderer.cgImage`, whose first renders in a process can draw
-anti-aliased edges 1/255 differently, which broke the exact comparisons of
-two charts (8 of 18 fresh two-suite runs on the main Mac before, 10 of 10
-after; `LayoutPicture.capture` says why the worker failed too). Its edge
-pixels are up to 103/255 away from `cgImage`'s, so an assertion that reads
-an edge derives its expectation from the drawing's geometry, never from a
-`cgImage` capture. Solid fills match, except that the replay has drawn a
-whole picture blank where `cgImage` drew it (seen only when every picture
-was also rendered through `cgImage`; cause not found), so a blank replay is
-checked against `cgImage` and fails by name if `cgImage` paints that view.
-
-The mixed program exercises all six native views together. Further cases
-cover flow spacing, alignment, wrapping, flex, lengths, media rows, Card
-typography, padding, backgrounds and clipping. One mounts a resizable scroll
-view in `NSHostingView` to exercise viewport units and the Card breakpoint.
-The URL-background test registers a URL protocol for its sentinel host and
-checks that a file URL backed by a preloaded pipe retains all its bytes. All of these
-tests run without a display.
-
-Use `clipContainer(to:)` on a drawing container after its inner frame has
-been sized. It clips both paint and pointer hits to the same shape. Apply it
-before drawing the border. For a scrollable container, clip at the viewport
-and place paging controls against the outer frame. `ContainerClippingTests`
-sends native clicks just outside each boundary and checks the control inside
-still responds.
-
-### Grid, Carousel and Popover drawing (#168)
-
-`GridDrawingTests` measures equal tracks, the last partial row, responsive
-breakpoints, row heights and typography through the same `LayoutPicture`.
-`CollectionDrawingTests` serializes the mounted windows used by Carousel and
-Popover. The arrow tests click at the ends of the track and read both the
-item frames and the buttons AppKit exposes to accessibility. The swipe test
-delivers a horizontal sequence of pixel-scroll events and checks the next
-item's leading edge. The Popover tests inspect the rewritten trigger, the
-panel's measured content and the presented window as it opens and dismisses.
-The headless regressions cover Grid's intrinsic column count and stretched
-rows, six arrow clicks at a fractional Carousel stride, the centered strip,
-the Popover hit area and the gaps between inline Markdown items. A single
-Carousel item contains a responsive Grid whose tiles wrap at the track's
-85% cap. Carousel extent tests read the native scroll document, including
-overflow nested inside a Col and Grid, and check that a nested scrollport
-or an explicitly clipped Box contains its own overflow. Popover panel measurements cover relative and HTTPS links, emphasis
-inside a link label, ordinary source whitespace and nonbreaking spaces.
-
-### Reduce Motion in the motion tests
-
-SwiftUI's `accessibilityReduceMotion` is read-only, and GitHub's macOS
-runner images turn Reduce Motion on: the upstream image script,
-`actions/runner-images` `images/macos/scripts/build/configure-system.sh`,
-runs `defaults write com.apple.universalaccess reduceMotion -bool true`.
-The viewer job runs on the custom `xcode-27` image, not a stock label, so
-the first CI run's `[display-facts]` line (`reduce motion: true|false`)
-confirms the setting there. A test that followed the system took only
-the reduced path where the setting is on and only the animated path on
-a Mac with it off.
-
-**The seam.** `OpenUIIntelligentUI/ReduceMotion.swift` owns the one
-value every Reduce Motion branch reads: `EnvironmentValues.reducesMotion`.
-It is `reduceMotionOverride ?? accessibilityReduceMotion`. Both are
-internal, not public API, so only the module and a `@testable` import can
-set the override, and users always get the system's setting. Tests pin it
-with `CollectionWindow(..., reduceMotion: true | false)`; nil follows the
-system. Today the only branch is Carousel's arrow scroll
-(`LayoutCarousel.swift:138`, `withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22))`).
-
-`ReduceMotionTests` checks the seam:
-
-- `withoutAnOverrideTheSeamIsTheSystemValueInBothStates` checks the rule
-  for both system values and both pins, and that a default
-  `EnvironmentValues` reads through to `accessibilityReduceMotion`. A bare
-  `EnvironmentValues()` has `accessibilityReduceMotion` false on every
-  machine, so that last check holds by construction: it checks the
-  computed property's wiring, not the live system value.
-- `aMountedViewReadsTheSystemSettingUnlessATestPinsIt` mounts a probe and
-  checks that, unpinned, the seam equals the environment's
-  `accessibilityReduceMotion` and `NSWorkspace`'s setting, and that a pin
-  wins either way. A test can't flip the system, so this checks whichever
-  state the machine is in. Local runs (setting off) and CI runs (setting
-  on) together cover both states; a regression that hard-coded the system
-  value to false would be caught only where the setting is on.
-- `onlyTheSeamReadsTheSystemReduceMotionSetting` scans
-  `swift/OpenUINative/Sources` and `tools/chat/Sources` and fails if any
-  file but `ReduceMotion.swift` mentions `accessibilityReduceMotion`,
-  `accessibilityDisplayShouldReduceMotion` or `isReduceMotionEnabled`.
-
-**Both paths on every machine.** Each Carousel motion test runs twice,
-pinned:
-
-| Animated (needs frames, in `FRAME_TESTS`) | Reduced (runs everywhere) |
-|---|---|
-| `animatedArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach` | `reducedMotionArrowClicksLandOnItemStartsAndQuickClicksAdvanceOneItemEach` |
-| `arrowClicksDuringAnAnimationWorkFromTheCurrentOffset` | `reducedMotionArrowClicksMoveOneItemFromWhereTheClipRests` |
-
-The animated half runs only where display frames tick
-(`.requiresDisplay`). Otherwise it skips with "display asleep, no frames"
-when a display exists but gives no frames, and with "No macOS display is
-available" when there is none. The check is made as each display test
-starts, not once per run: Swift Testing runs a trait's `prepare` when it
-plans the run, so `RequiresDisplayFrames` samples again in its scope and
-cancels the test, naming the same reason, if the display fell asleep after
-planning. A test running when the display falls asleep fails once with
-"display slept during run": its other failures, recorded while the display
-is asleep, become known issues. The gate probes the display again after
-the Intelligent UI invocation and, when it changed, lets each frame test
-either run or skip naming the sleep; awake both times, a sleep skip fails
-the gate with "display slept during run". To see it without putting the
-display to sleep, `OPENUI_TEST_DISPLAY_SAMPLES` scripts the samples
-(`awake`, `asleep` or `real`, one per sample, then real; each sample is
-printed); the gate refuses to run while it is set. Sampling per window
-costs up to 150 ms each time the display is present but gives no frames.
-A display that sleeps and wakes within one invocation looks unchanged to
-the gate's before-and-after probe, so the sleep skips fail the gate: a safe
-false failure. The reduced half needs no frames and never skips; the Swift
-test gate lists both in `REDUCED_MOTION_TESTS` and requires each exactly
-once in discovery. Each half also checks which path it took: animated,
-every arrow click that moves the clip shows it between its start and its
-target; reduced, none does. Where there are no frames, CollectionWindow
-makes every scroll instant, so there the reduced half can't tell an
-ignored pin from a working one; the animated half and the source scan
-catch a broken seam. `carouselArrowClicksAdvanceOneItemAndStopAtTheEnds`
-and `fractionalCarouselStrideReturnsToTheFirstItemAfterThreeNextClicks`
-still follow the machine. Their checks hold on either path, and the
-pinned tests above cover the same clicks both ways.
-
-The `[display-facts]` line still prints the system's
-`reduce motion: true|false`, and now says whether the animated Carousel
-variants run (`run (ticking)` or `skipped (asleep)`).
-
-**Correction.** The Carousel round's CI log measured 61 display-link
-ticks in 1 s on GitHub's runner, and the round took that to mean the
-animated Carousel path ran there. It did not: with Reduce Motion on, every
-arrow click scrolled without animation, and the animated tests passed on
-instant scrolls. The pinned variants above
-fix that, and the facts line prints the setting.
-
-### Text inputs (#175)
-
-`TextInputTests` drives both controls through a real session. It covers
-defaults, field keys and form scope, number drafts and null, external state
-writes, rule messages and timing, stale edits, and both a streaming response
-and an invalid settled bundle.
-
-`TextInputDrawingTests` mounts the actual AppKit editors through
-`ElementView(live:)`. Headless cases check placeholders, row heights,
-viewport hit testing, refused edits, undo and redo, outside writes during
-IME composition or a numeric draft, blur validation, draw-time state,
-and editing under both streaming and a disabled ancestor. Focus, typing,
-composition and first-click cases also run headless, so none of these tests
-needs a display.
-
-### Buttons (#174)
-
-`ButtonActionTests` drives Button, IconButton and Pressable through
-`ActionControl`, their shared seam, against a real session. A plan whose
-second step reads the first's write proves the steps run in order, and the
-send's store snapshot shows it ran after both. Other cases cover a Button
-with no action sending its label, the other two doing nothing, the messages
-(label, label or icon, and a tile's text cut at 120), the `disabled` prop,
-stale elements, a streaming response and an invalid settled bundle. Form
-cases check that a send validates the form's fields first, that a
-@Set-only plan does not, and that a nested Form's fields stay out.
-
-`ButtonDrawingTests` mounts the controls with `CollectionWindow` and clicks
-measured frames. It covers clicks on all three, a blocked response,
-a control inside a Pressable keeping its own clicks, an overflowing child
-outside its tile, a Form whose submit shows a field error instead of
-sending, the minimum heights, column alignment and `block`. Pixel cases in
-both colour spaces check the solid, toned, soft, ghost and disabled fills,
-the selected tile's badge and wash, and the checklist line without them.
-Hover goes through `controlHoverOverride`, an internal environment seam
-pinned through the window's `component` hook, so the pointer over a test
-window decides nothing. All #174 tests run headlessly.
-
-### Text drawing (#169)
-
-`TextDrawingTests` renders programs through the same layout probe. It checks
-type sizes at the 640-point breakpoint, line clamping, badge colours in both
-modes, inline component wrapping, marker lanes, nested element paths and the
-timeline connector. The Card opening-title test uses the real text components.
-
-`TextInteractionTests.swift` mounts programs in a window. A double-click exposes
-the selected word through AppKit accessibility. The accessible attributed text
-supplies font sizes, variable weights, decorations and colours. Link clicks
-record the URL passed to SwiftUI’s browser action. Overflow tests click the
-visible part of a wide child and then its clipped part in the same window.
-The Quote probe gives a linked glyph its intrinsic width inside an eight-point
-text region. A linked ListItem title overflows into an empty Grid cell, and an
-uppercased inline link overflows its assigned run inside a wider paragraph.
-The Badge probe double-clicks its selectable label on either side of the
-capsule’s curved edge. Other cases check which Hebrew word a double-click selects beside
-a Badge, URLs delivered for escaped Unicode paths, rich ListItem inheritance,
-inline child wrapping, and links below a mixed paragraph’s visual-line limit.
-All text drawing and interaction tests run headlessly.
-
-### Markdown drawing (#170)
-
-`MarkdownReplayTests` compares the block sequence and inline token nesting,
-text and accepted link targets against
-`conformance/golden/intelligent-ui-markdown.json`. The same recording covers
-the inline-parsed slots of the #169 text components, with a separate span for
-each string in mixed text. To regenerate from the byte-for-byte upstream copy,
-run `bun --no-install intelligent-ui-markdown.ts` from `reference/`.
-
-`MarkdownDrawingTests` checks the flat block sequence and mounts real
-`LiveProgram` views. The mixed document exercises every block, measured
-type and inline formatting. The renderer retains malformed syntax and
-HTML as text. Deep quote and list inputs stay flat and later blocks
-still draw. The rule is sampled inside its measured frame.
-
-AppKit events check that absolute web links open, and that overflowing
-links and selectable code only respond inside the document, quote,
-list and scroll boundaries. The mounted table tests check shared
-leading-aligned tracks, body wrapping and access to links after
-horizontal scrolling. These tests run without a display.
-
-### Icon drawing (#172)
-
-`IconDrawingTests` renders the full 1,912-name Lucide catalog through
-`LiveProgram` and `ElementView`. The pinned name-list checksum covers
-aliases. Each name must paint its own glyph, and the name-matching table
-checks normalization, exact-name priority, word order, prefixes, fallback
-and blank names, including long suffixes and hyphens followed by combining
-marks. Measured frames and paint samples check the four sizes,
-stroke width, fixed row slots and explicit or inherited colours.
-`theLucideArtworkLicenseShipsInTheSwiftPackage` checks the notice bundled
-alongside the artwork against the pinned release.
-
-`clickingAnIconOnlyTriggerOpensItsOwnPanel` mounts two Popovers and clicks
-the measured centre of the second trigger's glyph. All #172 tests run
-headlessly, including that window test.
-
-### Markdown table layout (#252)
-
-`TableGeometryTests` exercises shared column constraints and the visible
-slice of a variable-height row index. `MarkdownDrawingTests` mounts the
-table, scrolls through its outer viewport, and checks that row links enter
-and leave the view tree. It also checks that long body words can wrap
-before horizontal overflow and that visible table text can be selected.
-`MarkdownTableParityTests` mounts the original SwiftUI Grid alongside the
-table and compares tracks, wrapped text, row offsets, host text sizing,
-and selection through a scroll round trip.
-`markdownTableSelectedTextCanBeCopied` needs a macOS display session for the
-AppKit pasteboard. It uses a private pasteboard and joins the display skips
-audited by the Swift test gate.
-
-### Code drawing (#171)
-
-`CodeDrawingTests` mounts real library elements in light mode and sends
-AppKit mouse events. It checks the language fallback, literal monospaced
-text, all copy states and their reset interval, including a second click
-before the first reset. The reset sleeps on a `ManualClock` injected through
-the environment, so the tests check its exact 1.5-second deadlines without
-waiting in real time. Measured scroll documents check the 20.8-point line
-height, padding around empty code and the same height for short and long
-lines. The clipping tests take click points from measured frames. Code
-outside the scroll viewport cannot be selected, and a copy button that
-extends past a narrow Grid cell responds only inside the block. Double-clicks
-send a single click first, as a user's do, because AppKit drops a lone second
-click in a window that isn't key; CI's test windows never become key.
-
-`codeCopyWritesToTheSystemPasteboard` uses the system pasteboard, so it
-runs only on GitHub Actions or with `OPENUI_PASTEBOARD_TEST=1` and returns
-elsewhere: a local run must never touch a developer's clipboard.
-`codeHorizontalSwipeScrollsOnlyTheBody` applies the swipe's horizontal
-deltas to the body scroll view's clip and checks that the header stays in
-place. This exercises the viewport movement without starting AppKit's native
-gesture tracking loop. `codeWheelScrollThroughTheWindowScrollsOnlyTheBody`
-sends a mouse wheel's horizontal line scroll (no precise deltas, phase or
-momentum) through `NSWindow.sendEvent`, which AppKit scrolls discretely. The
-three tests require a display, skip on a headless Mac, and run under the
-suite's native test watchdog with a named operation for each wait.
-
-The pasteboard test isolates its writes by saving and restoring the general
-pasteboard's contents. A fired watchdog ends the process without restoring
-them, since that would call NSPasteboard off the stuck main thread. It uses
-the default copy route. Headless tests inject
-a refused write at the AppKit storage boundary and check restoration of every
-previous item and type. Bitmap assertions check visible code and both the
-title and icon for each copy result. Large-document tests sample both
-horizontal and vertical ends, and the streaming test draws every byte prefix
-of a representative program.
-### Image drawing (#173)
-
-`ImageDrawingTests` measures the default and custom ratio, both excluded
-ratio endpoints, a start-aligned column, and direct and boxed media rows
-through `LayoutPicture`.
-It compares the empty surface, glyph and rounded corners in light and dark.
-`ImageWindowTests` mounts a live program and samples AppKit's backing
-bitmap relative to the measured image frames. It checks cover, contain,
-rounded clipping, failure paint, accessible alt text, viewport admission
-and replacement of an in-flight source. A live state write that returns
-to the most recently failed URL keeps the empty state without a second request.
-
-`PhotoLoaderTests` uses only generated images, a temporary file and a
-loopback HTTP server. It checks successful decode, URL admission, redirects,
-referrer and cookie isolation, a stalled request, response size limits and
-both decoded dimension limits. The window tests use the same loopback server.
-All Image tests run headlessly. Image is a leaf with no interactive children.
-
-The review regressions hold open IPv6 URL prefixes, scroll SwiftUI and
-AppKit viewports, and observe the loopback socket after cancellation.
-They check the decoded raster charge after scrolling a mounted image away,
-the active load count, and resident memory over 24 visits and a 4,096-square
-16-bit PNG. Other fixtures exercise animation and its first-frame cap,
-decorative accessibility, the 20-hop redirect boundary and decodable HTTP
-error bodies. Authentication tests exercise the session and task challenge
-callbacks with synthetic credential and client-certificate challenges,
-and the loopback server checks the actual headers on initial and redirected
-requests. The body overflow fixture offers 64 MiB and checks that the server
-observes the disconnect near the 8 MiB limit.
-
-SVG fixtures sample the themed empty state and alt label for unsupported
-features. A covered SVG checks two pixels that differ if AppKit draws the
-original XML instead of the rebuilt document. `PhotoSVGTests` checks the
-byte, element, depth, ID, viewBox and inline declaration boundaries and
-the bounded DOCTYPE handling.
-`SessionPushTests` checks line-boundary tracking against the pre-Image push
-dispatch and verifies that non-Image previews still render.
-
-Download accounting has its own window tests. `aPageLimitsConcurrentDownloads`
-expects a literal peak of four. `closingOrRemovingPhotosCancelsDownloadsAndDropsWaiters`
-checks that closing the window returns every slot and byte in the close
-callback. `retainingRasterCannotAuthorizeAFifthDownload` reuses spent
-reservations, and `idleReservationCannotKeepSlotAfterWindowLifetimeEnds`
-closes the window over an acquired reservation that never loaded. While a
-load is stalled, `replacingAnImageSourceLoadsTheNewPhoto` fails if the photo
-reproduces a real empty glyph pixel for pixel, and it requires the shimmer to
-move: twelve captures 120 ms apart must show more than one colour.
-
-`PhotoBudgetStateTests` checks the budget's state machine with injected
-rasters and no network. Every Image window test installs the budget's
-invariant hook, so an audit that fails at the end of any transition records an
-issue. A checker test feeds `audit` one inconsistent snapshot per invariant.
-Loading again on a holding reservation is refused without calling the
-loader, and a raster over the 8 MiB reservation (64 MiB, and 8 MiB + 1) is
-refused and released. Releasing a hold clears the raster it draws, and closing
-a window ends its budget. The default loader is checked against a direct
-`PhotoLoader.load`. A seeded random sequence runs 8 seeds × 400 steps of
-legal and illegal reserves, loads, finishes, drops, scope cancels and
-closes, auditing after every step. Set `PHOTO_BUDGET_SEED` and
-`PHOTO_BUDGET_STEPS` to replay one seed for longer.
-
-The hidden-window tests order the window out, hide the app or minimise the
-window while photos load. The minimise case requires the window to report
-itself minimised before it goes on. Some test hosts, such as an unbundled
-`swift test` process on a desktop Mac, leave every minimise pending; GitHub's
-macOS runner minimises. `WindowMinimise` asks AppKit to minimise a small probe
-window once the window server shows it, and where it refuses,
-`aPhotoLoadedWhileItsWindowIsMinimisedDrawsWhenItShows` alone skips with
-"AppKit refused to minimise a window in this process (unbundled test host)".
-`runnerDisplayFactsArePrinted` adds the probe's answer and whether the session
-is locked (information only) to its display facts line.
-
-`imageBodyReaderClosesTheConnectionBeforeReadingTheExcess` reads its facts
-from the fixture's own thread. The fixture offers 64 MiB and records whether
-the client closed the connection before the whole body was sent, how many
-bytes it sent and how long the transfer took from the first byte to the close.
-The test requires the close, more than the 8 MiB limit and less than the full
-64 MiB sent, and a transfer under 5 s (about 1.07 s in serial runs; a reader
-that holds the connection open ends only at the 15 s resource timeout). How
-far past 8 MiB the fixture got is socket buffering, so it is not bounded. The
-bytes the loader itself consumes are not observable from a test.
-
-The #288 URL re-check. `photoSourcesRemoveDotSegmentsAsABrowserDoes` (no
-network) checks the browser's dot-segment removal, including `%2e`
-spellings, a trailing segment, an empty segment, backslashes, a query and
-fragment left alone, `%252e` left as text, and combining marks after a
-slash, which a Character-based split joined to the slash.
-`photoLoaderRequestsTheDotSegmentFreePath` checks the path the fixture
-receives.
-
-### Math drawing (#185)
-
-The Math tests in `TextInteractionTests.swift` and `MathDrawingTests.swift`
-mount the registered library through `LiveProgram` and `ElementView`. They
-read the exact source and font from accessible text, measure inline flow and
-block padding, and check wrapping, empty formulas, malformed streaming
-updates and a deeply nested formula past 16 KiB kept whole. The scroll test
-takes click points from the native viewport and verifies that text can be
-selected only inside it, including at the far end after scrolling.
-
-`MathDrawingTests.swift` sends Select All to a 16 KiB + 4-byte formula in
-each form's own view and requires every byte back, and sends the block Copy,
-which writes to a recording pasteboard. Inline Copy needs a screen
-(`.requiresDisplay`): the test points `NSPasteboard.general` at a private,
-uniquely named pasteboard, sends the real Copy for "xéy" with a composed
-"é" and then with "e" and a combining accent, each with a 16 KiB tail, requires the exact bytes there and requires
-the general pasteboard unchanged. Because that redirect is unproven and a
-miss would overwrite a developer's clipboard, the test runs only with
-`OPENUI_PASTEBOARD_TEST=1` and returns elsewhere. It is unfinished: its one
-run on GitHub's display runner could not find the inline view by its bytes,
-so inline Copy is not claimed (#250). A 1 MiB block, set through a state variable so the
-program stays small, must paint glyph pixels at both ends of its viewport
-and give all 1,048,576 bytes to Select All and Copy. Other tests check that
-evaluated numbers and booleans show as text, that `inline` follows
-JavaScript truthiness in a paragraph and a ListItem, and that a block that
-fits is centred by its glyph pixels. Two tests replace a composed "é" with
-"e" and a combining accent in a mounted program and compare the accessible,
-drawn and selected UTF-8 bytes: one for both Math forms, and one for Text,
-Caption, Title, Markdown, a Markdown table cell, a ListItem string and Code.
-Without a screen, clicks on the AppKit block go to its hit target, as in
-Code's tests. The other twelve Math tests and the text respelling test run
-headlessly and on the macOS CI runner.
-
-### Respelled text in the remaining places (#287)
-
-`RespellingTests.swift` replaces a composed "é" with "e" and a combining
-accent and compares UTF-8 bytes, never Swift `String`s, which would match
-either spelling. Each test mounts the registered library in an offscreen
-`TextWindow` with accessibility on, shows the program again with the other
-spelling and requires the accessible strings to hold the new bytes and none to
-hold the old: a bare layout string in a Col and a Row, two list markers, Code's
-language label, the Cartesian and pie legend buttons, and both Popover
-trigger forms. The photo test instead uses a `CollectionWindow` and the
-`PhotoLoopback` fixture, which listens only on 127.0.0.1, so no test request
-leaves the machine. It waits for the photo's one request and for its raster to
-be charged to the window's budget, which happens only while the photo view
-holds it, then respells and requires the empty photo's and the loaded photo's
-labels to hold the new bytes, with the same raster still held and no second
-request. A failed load falls back to the empty photo, whose label is the same,
-so this proves the label observed is the loaded view's. SwiftUI builds no
-accessible text for non-selectable `Text` unless accessibility is on, so the
-bare-string test also turns on text selection around the library, as a host
-may. It selects the old bytes first and requires that no selection survives
-the change, which is #185's behaviour (the native text is replaced). The
-Cartesian tooltip and the Popover panel are mounted directly, as they draw
-on hover and on a click. Before the fix every one of these tests failed.
-`aPopoverSlotCarriesEachByteForComparisonOnce` builds a Popover slot whose one
-item has 1,024 italic spans inside a bold span, over two thousand formatting
-runs, and requires the bytes each run carries for SwiftUI's comparison to add
-up to the item's bytes exactly. Carrying the whole item on every run made that
-comparison quadratic: the test then counted 14,678,016 carried bytes and took
-11 seconds instead of a tenth of one.
-
-Nothing here observes Swift Charts' axis category labels, the polar chart
-tooltips or radar's Canvas labels. The axis and Canvas labels have no
-accessible text, the polar tooltips are private views shown only on hover,
-and the system font draws both spellings of "é" with one glyph, so
-the screen cannot tell them apart. The axis labels and polar tooltips take
-the same byte identity anyway; radar's Canvas labels are unchanged. All of
-these tests run without a screen except the photo test, which shows its
-window as the other loopback photo tests do and needs local port binding.
-
-### HtmlView drawing (#183)
-
-`HtmlViewDocumentTests` checks the policy and base styles against the
-pinned upstream document and checks that model HTML stays inside the
-iframe's escaped `srcdoc` attribute. A windowless drawing test measures
-the full width and clamped fixed height in a start-aligned column.
-
-`HtmlViewTests` uses the same live-program and native-window seams as
-`CollectionDrawingTests`. The 14 mounted cases are named in the Swift test
-gate. They require a display and run without skips in the macOS viewer CI
-job.
-
-- `inlineScriptRunsAndRequestsOutsidePolicyAreBlocked` uses a loopback server
-  and a local file stub to check that allowed inline code runs and disallowed
-  requests, file scripts, relative host access and `eval` fail.
-- `navigationAndNewWindowsStayInTheAdmittedPage` exercises scripted and clicked
-  navigation, forms, nested frames, popups, and a native main-frame request.
-  The loopback server must receive zero requests.
-- `onlyFiniteHeightFromThePageReachesSwift` checks the page world for a callable
-  handler, exercises rejected height values and message sources, and confirms
-  that an admitted finite height is used.
-- `storageIsUnavailableInTwoViewsAndAFreshSession` probes cookies, local and
-  session storage, IndexedDB and CacheStorage using separate ephemeral stores.
-- `httpCacheIsSeparateAcrossViewsAndAppProcesses` checks reuse of an HTTPS
-  image within one page and a new request per view, including a fresh process
-  launched by Swift Testing. The test delegate trusts only the loopback
-  fixture's leaf certificate.
-- `allocatingPageLeavesHostResponsiveAndExitsWhenDismissed` checks the page
-  process for resident memory growth, clicks a native host control, checks a
-  second page, and waits for the dismissed process to exit. A test-only
-  watchdog bounds the fixture independently of the main actor.
-- `spinningPageKeepsHostResponsiveReleasesViewAndExitsWhenHostExits` checks that
-  a page looping forever leaves the host and a second page responsive, that
-  dismissal releases its web view, and that its WebContent process exits when
-  its host process exits. WebKit has no public means to end a looping page's
-  process sooner; the maintainer accepted and documented this (#183). The host
-  exit was measured at 0.003 to 0.111 s; the test allows 10 s.
-- `terminatedPageStaysStoppedUntilExplicitReload` terminates the test page's
-  WebContent process and exercises the host's stopped state and Reload.
-- `reportedHeightFollowsContentAndClampsBothEnds` clicks the page's resize
-  button and measures the frame as the content grows and shrinks.
-- `fixedHeightClampsAndIgnoresPageReports` exercises both clamps, then clears
-  fixed height and waits for the page height without a reload.
-- `fixedPageThenFixedEmptyPageReturnsToInitialAutoHeight` checks
-  150 → 150 → 360 after replacing a 212-point fixed document with an empty
-  one and switching it to auto.
-- `streamingShowsPlaceholderAtInitialHeightUntilCompletion` checks the
-  360-point initial height and placeholder, then finds the completed page.
-- `anOverflowingPageControlOnlyReceivesClicksInsideTheViewport` clicks both
-  outside and inside the clipped viewport.
-- `largeDocumentPreparationKeepsHostControlResponsive` draws a 900 KiB
-  model document and verifies that native input and page rendering complete.
-
-### Cartesian chart drawing (#179)
-
-`ChartDataTests` checks ordered row fields, explicit and inferred series, numeric
-conversion, both scatter axis fallbacks, missing values, signed stacks, and
-monotone-X control points captured from the pinned upstream builders. It counts
-scatter candidates for long absent keys. With 65,536 rows and 65,536 distinct
-series it checks the bytes each chart kind's data, visibility and geometry use
-(count × stride over every stored buffer, which is exactly reproducible for this
-input) within 3% of the measured value per kind, and the bytes they reserve
-(capacity × stride, which follows malloc) under 80 MiB. It also checks peak
-memory growth while drawing all four kinds in sequence against the unchanged
-384 MiB bound, in one exit-test child process where other tests' allocations
-can't reach it. The child has a 45 s watchdog, inside the suite's 60 s
-NativeTestWatchdog, and the parent a 2-minute limit.
-`ChartDrawingTests` runs live programs through `LayoutPicture`. It measures the
-drawing, legend and following element for auto and fixed heights. It checks the
-four mark shapes, axes and grid, binds series colours to the recorded values,
-checks the six-colour repeat and compares the effect of `format` and `stacked`.
-
-`ChartInteractionTests` mounts AppKit windows. It exercises clipped legend and
-plot clicks, checks hidden keys after live series updates, and observes the
-SwiftUI transaction reaching the chart layout during an animated update. These
-tests and the chart image tests run headlessly. `ChartScaleTests` draws a
-100,000-point line and a sparse scatter through a tool result. Set
-`OPENUI_CHART_ABSOLUTE_MAX=1` and filter to
-`drawsSparseScatterFromAdmittedToolResult` to rerun the 8 MiB input and report
-wall time and peak RSS. The full run stays under the 60 s watchdog (36.5 s on
-a development Mac).
-`MainThreadStallTests.largeToolResultDelivery` (OpenUINativeTests) runs in
-its own process: an exit-test child delivers the same 8 MiB scatter on every
-run to a live program with no view, under a 2 ms main-queue heartbeat, then
-makes one edit that re-evaluates the root. The child's main thread stops for
-about 26 s twice, so the shared test process's main thread, which queued
-`@MainActor` tests wait for, is never the one blocked. The parent prints the
-child's `Main-thread stall child: delivery <ms> ms (n ticks), interaction
-<ms> ms (n ticks), body <duration>`, the longest gap between heartbeat ticks
-in each window. That is a tracked number for #256, not a bound: the child
-asserts with `#require`, so its exit status carries it, only that the result
-arrived whole and unlimited and that each window holds at least 10 ticks.
-The parent runs its own 2 ms main-queue heartbeat while it waits and prints
-`Main-thread stall parent: longest main-queue gap <ms> ms (n ticks) while the
-child ran, body <duration>`; that is printed, not asserted.
-The Swift gate runs the suite on its own, in its own `swift test` invocation
-after the parallel `OpenUINativeTests` one, which skips it. While the child
-runs, Swift Testing's exit test reads the child's back channel, standard
-output and standard error with blocking reads on three Swift concurrency
-threads. GitHub's macOS runner has 3 cores, so that is its whole pool: in the
-parallel run no other test could start. The viewer job of #256 failed that
-way: the watchdog stopped
-`AToolProviderDriver.aMutationInFlightWhenQueriesPauseIsReportedOnceAsTheActionsFailure`
-at 60 s, still waiting for the test body. Its backtraces of all 127 threads
-showed the main thread idle, every core and runtime worker thread idle, and
-no pool thread other than those three reads.
-
-### Pie and donut drawing (#180)
-
-`PolarChartDataTests` checks category and first-series selection, descending
-order, theme palette order, numeric strings, missing and signed values,
-percentage rounding and the stacked legend's shared-category toggles.
-`PolarChartGeometryTests` checks clockwise sectors, hit-testing the band and
-track, and excluding the centre hole and gaps. `PolarChartDrawingTests` draws
-live programs through `LayoutPicture` and samples the marks and legend on both
-sides of the 400-point breakpoint. It also covers empty and single-slice
-charts and checks that fixed height and stacking leave these charts unchanged.
-`PolarChartInteractionTests` uses AppKit events to click beside, below and
-inside the legend, including a partially visible row in the side scroll area.
-The #180 tests run headlessly.
-
-`PolarChartScaleTests` draws 100,000 pie slices and runs a live donut from a
-tool result. Run the scale tests individually for independent peak RSS
-measurements. Set `OPENUI_POLAR_CHART_ABSOLUTE_MAX=1` when filtering to
-`drawsChartFromAdmittedToolResult` for the 8,388,606-byte pie with
-65,536 slices. That run stays under the 60 s watchdog (7.2 s on a
-development Mac).
-
-### Radar and radial drawing (#181)
-
-`RadarRadialDrawingTests` samples the assigned colours at individual spokes,
-polygon edges, radial bands and legend rows. It checks signed and zero marks,
-categorical numeric strings, the 150–500 point plot bounds and the radial
-legend breakpoint. Comparisons of resting charts first require real plot paint.
-
-`RadarRadialInteractionTests` sends AppKit mouse events and observes the
-rendered marks, accessibility labels and hover content. It covers visible
-maximum and total changes, repeated categories, legend overflow, radar label
-truncation and tooltip value formatting. The drawing and interaction tests run
-headlessly.
-
-`RadarRadialScaleTests` draws every streamed byte prefix through the live
-Swift entry point and compares the painted completion with a whole program.
-Run its scale tests individually with `OPENUI_POLAR_CHART_ABSOLUTE_MAX=1` to
-measure 65,536 radar rows and keys with one cell, or 100,000 radial bars from
-an 8,388,606-byte tool result.
-
-### Table drawing (#178)
-
-`TableDataTests` holds Table's model to upstream's lib/Table rule. Its
-expected values are what upstream's own lines (the NUMERIC pattern, the
-column filter, `toLocaleString("en-US", {maximumFractionDigits: 2})` and
-`String()`) gave in Bun for the same inputs. It covers 57 amount strings,
-including JavaScript's `\s` and ASCII-only `\d`. It checks 14 column cases
-for alignment, among them the ignored empty markers in any case and with
-spaces, a space-only cell, booleans, components and lists. It also covers
-number printing (rounding ties, `-0`, 1e21, the infinities), dropped
-non-list rows, extra and missing cells, and `String()` of the other values.
-A table of 2,000 columns and 2,000 empty rows holds only the cells its
-input has.
-
-`TableDrawingTests` mounts real tables in an off-screen window. It reads
-each cell's drawn text (Markdown in a text cell, a formatted number) and
-finds each component at its own path inside its row. It compares header and
-cell edges in right- and left-aligned columns and checks that dropped rows
-leave no gap and extra cells draw nothing. It clicks beside an overflowing
-component cell outside the table, which must not reach it. The suite also
-scrolls a wide table sideways and scrolls a 200-row table's outer viewport,
-so only rows in view are mounted. Once mounted, component rows take their
-component's size. A header in Markdown shows its text as it is. Counting
-tests check that a host component's onAppear runs once per cell and that a
-2,000-row table of components mounts only the dozen in view, before and
-after scrolling. An HtmlView cell must mount one web view and an Image cell
-make one photo request, through `PhotoLoopback`. The clipping test clicks
-empty space beside the table that only the overflowing button covers. None
-of these tests needs a display.
-
-### Flashcard, Celebration and Timer drawing (#186)
-
-`TimerTests` drives `TimerField` and `TimerCountdown` with a live program
-and no window. Ticks sleep on a `ManualClock`, so each check names the
-exact deadline (1000, 2000, … ms after a start) and moves the clock to it.
-They cover counting a binding and an unbound field down to 0, pause,
-resume from a value changed by another statement, reset to the first
-start, the refused start at 0 and while streaming, the clock text and
-`Number` coercion, including a value beyond any integer type.
-
-`PlayRuleTests` holds Celebration's trigger rule and the 70 pieces to
-upstream's inline-style formulas, and Flashcard's flip animation and hover
-border. `PlayLayoutTests` lays out without a window: Celebration takes no
-space or gap in a Col or Row, a Flashcard is 168 points high and sized by
-its larger face with only the front painted, and a Timer wraps its buttons
-when narrow. `PlaceholderTests.flashcardCelebrationAndTimerNoLongerDrawAPlaceholder`
-reads the view type each declaration draws and lists the components still
-drawing a placeholder.
-
-`PlayDrawingTests` mounts real programs in a window and clicks through
-AppKit. Each is `.requiresDisplay` and in `FRAME_TESTS`, so it runs where a
-display gives frames (GitHub's runner) and skips, naming why, elsewhere.
-Flashcard checks are on its accessible toggle control, which AppKit
-reports as a checkbox with the AXToggle subrole and a 0 or 1 value: its
-label (only the shown face
-and its hint), on a click on a face's text, and on a click beside an
-overflowing child outside the card, which must not flip it. Celebration
-checks the child window over the content, its 70 pieces and chart colours,
-the 2.2-second removal on a `ManualClock`, and no window at all with
-Reduce Motion pinned on through `reduceMotionOverride`. They also check
-that a change needs a click since the Celebration appeared, is ignored
-while streaming and shows once settled, and that one already true does not
-burst. Timer checks its buttons' labels and enabled states and a counted
-second through the drawn Start, Pause and Reset.
-
-### YouTube drawing (#184)
-
-`YouTubeTests` runs without a window. It checks a table of 35 ids and URLs
-against the embed addresses upstream's pattern gives, worked out under Bun
-from the pinned `YouTube.tsx`, and an input with no id draws nothing and
-leaves no gap. It also checks the player's navigation rules, its WebKit
-configuration and its load request. The drawn box is full width at 16:9 in
-a start-aligned column and in a row, black, with the large radius.
-
-It also checks the browser hand-off's host rule (youtube.com, its
-subdomains and youtu.be over https, matched label by label, with look-alike,
-userinfo, trailing-dot, port and scheme cases refused), the one-second
-real-click window, the challenge dispositions, the emptied context menu and
-the refusal of downloads.
-
-`YouTubePlayerTests` mounts the player in a native window against
-`YouTubeLoopback`, a loopback stand-in for youtube-nocookie.com. No test
-loads the real YouTube. Its 22 cases need a display and are named in the
-Swift test gate's frame tests.
-
-- `onlyTheBuiltEmbedAddressLoadsWithNoReferrerOrSharedCookie` gives a model
-  URL that points elsewhere on the fixture. Only `/embed/<id>` is requested,
-  with no Referer, and a second player's request carries no cookie from the
-  first player's store.
-- `navigationFramesAndPopupsOutsideTheEmbedAreRefusedAndClickedLinksGoToTheBrowser`
-  covers scripted and clicked navigation, a form, a nested frame, an
-  unclicked popup and a host load. Only the embed reaches the server. The
-  clicked `target="_blank"` https link and a clicked `window.open` reach the
-  browser hand-off; an http one does not.
-- `aRedirectedEmbedIsRefusedBeforeItsTargetIsRequested` makes the embed
-  redirect; the target is never requested.
-- `theVideoLoadsOnlyOnceItsBoxComesIntoView` and
-  `aStreamedVideoWaitsForItsFullStatement` check upstream's lazy loading
-  and the wait for a finished statement.
-- `aPlayingVideoKeepsItsPageWhenItsWindowHidesAndShows`,
-  `closingTheWindowStopsTheVideoAndReopeningLoadsItAfresh` and
-  `removingTheVideoClosesItsPage` use a ticking stand-in page for a
-  playing video. Hiding by `orderOut` or by hiding the app keeps the same
-  page; closing or removing releases it; reopening loads a new page.
-- `onlyClicksInsideTheVideoReachIt` clicks a page button where it
-  overflows below the player, then inside it.
-- Each of these is refused or inert on the fixture:
-  - a redirect to a second fixture origin (`aCrossOriginRedirectIsRefusedAndTheOtherOriginGetsNoRequest`);
-  - a redirect let past the request policy by a test-only seam, which the
-    response policy refuses (`aRedirectPastTheRequestPolicyIsRefusedByTheResponsePolicy`);
-  - a service worker after the window closes and reopens (`aServiceWorkerDoesNotOutliveItsClosedWindow`);
-  - a script navigating a frame with no `src` (`aSourcelessFrameNavigatedByScriptIsRefused`);
-  - `mailto:`, `itms-apps:` and custom-scheme new-window links (`newWindowLinksWithOtherSchemesOpenNothing`);
-  - an embed served as an attachment (`anEmbedServedAsADownloadIsRefusedAndNothingIsWritten`);
-  - a 401 Basic challenge (`aBasicChallengeShowsNoSheetAndIsNotRetriedWithCredentials`);
-    client certificates are a manual check;
-  - `alert`, `confirm`, `prompt` and a file input (`javaScriptPanelsAndTheFilePickerOpenNothing`);
-  - a script's `a.click()` on a new-window link (`aScriptClickOnANewWindowLinkIsNotHandedOff`).
-- `oneRealClickHandsOffAtMostOnce` loops `a.click()` five times inside a real
-  click's handler; one hand-off results. `anEndedPageIsReopenedOnceWhileItsWindowShows`
-  and `anEndedPageInAHiddenWindowIsNotReopened` call the process-ended
-  delegate directly.
-- `closingTheWindowDuringFullscreenReleasesThePlayer` enters element
-  fullscreen on a click, closes the window, and checks the player is
-  released and no fullscreen window is left. Where the test window stays
-  occluded, or WebKit reports its page hidden, it cancels itself naming
-  which, and records the reason as a known issue first, so the gate can read
-  it. The gate requires that only where its own probe window stays occluded;
-  on GitHub only the occluded-window reason is accepted. Any other refusal of
-  fullscreen fails it.
-
-Manual check on the real YouTube player: play a video, enter fullscreen from
-the player's fullscreen button, close the window, and confirm the audio
-stops. No automated run proves this step: no test loads the real YouTube,
-and where the test window is occluded (GitHub's macOS runner, and this
-project's main Mac) the fullscreen test cancels instead of running.
-
-### Theme and value rules (#159)
-
-`ThemeTests` holds the light and dark themes to
-`conformance/real-libraries/intelligent-ui-theme.json`, which
-`reference/intelligent-ui-theme.ts` writes from upstream's own source at the
-library pin: every token of `shared/tokens.ts`, resolved in each mode as a
-page with no overrides resolves it (the library's `defaultThemes.ts` and
-react-components' `defaultTheme.ts` written as CSS variables, every `var()`
-replaced by its value or fallback). Each of the 66 tokens must equal the
-Swift theme's: colours read with the library's own CSS colour reader
-(`color-mix()` included) and compared in sRGB to 1e-9, shadows layer by
-layer, spacing and radii in points. The font is the one recorded
-difference: upstream's Inter (OFL, not approved) is the system font here,
-and the test pins upstream's text so a change shows. `ThemeModeTests`
-renders a probe with `ImageRenderer`: without a host mode the theme follows
-the colour scheme the system sets, and `intelligentUIMode(.light)` or
-`(.dark)` wins over either system setting. `ValueRulesTests` runs upstream's
-`fg`, `bg`, `size`, `radius` and `space` results from the same fixture (about
-250 inputs: every token, each word and character the CSS guard refuses,
-JavaScript's whitespace, each unit and its near misses, object-prototype
-names) through `ColorValue`, `Length`, `Radius` and `Spacing.points`, which must
-agree on every one. `CSSColorTests` checks the colour reader against
-conversions known apart from this code (sRGB red in every space, CSS's
-keyword table) and that no text, however deep, fails it.
-
-To reproduce the theme fixture, export the two upstream folders at the
-library commit and run from `reference/`:
-
-```sh
-git -C "$upstream" archive 7b7a51985814d37201e16ece44d28a996bdfa528 \
-  packages/libraries/intelligent-ui packages/react-components/src/components/ThemeProvider |
-  tar -x -C "$scratch/checkout"
-BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun --no-install intelligent-ui-theme.ts "$scratch/checkout" \
-  > "$scratch/intelligent-ui-theme.json"
-cmp "$scratch/intelligent-ui-theme.json" ../conformance/real-libraries/intelligent-ui-theme.json
-```
 
 ## React-ui table and pie chart drawing (#149)
 

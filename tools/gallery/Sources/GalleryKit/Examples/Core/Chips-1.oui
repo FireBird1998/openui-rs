@@ -1,3 +1,0 @@
-// title: Topic chips
-// note: Pick more than one topic. Sport is disabled.
-root = Chips("topics", "multiple", [ChipItem("world", "World"), ChipItem("tech", "Tech"), ChipItem("sport", "Sport", null, true)], null, ["world"])

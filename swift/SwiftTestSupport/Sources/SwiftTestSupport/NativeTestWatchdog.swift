@@ -27,60 +27,11 @@ public struct NativeTestWatchdog: SuiteTrait, TestTrait, TestScoping {
         /// The limit for every case unless one of the names below applies.
         public static let standard = Limit(seconds: 60)
 
-        // The three HtmlView limits below are for display-only cases, which
-        // the headless gate skips. Each keeps the 2-minute allowance its
-        // test already had, a deliberately loose match to its runner time.
-
-        /// `HtmlViewTests.httpCacheIsSeparateAcrossViewsAndAppProcesses`
-        /// mounts three views, then probes the cache from a fresh app process
-        /// that has its own 60 s deadline. It had a 2-minute `.timeLimit`
-        /// from #254 part A for that reason (this limit replaced it, as
-        /// `.timeLimit` counts the wait for the main actor). On GitHub's runner it passed
-        /// after 9.1 s from case start in run 46036129851.
-        public static let htmlViewCacheAcrossAppProcesses = Limit(seconds: 120)
-
-        /// `HtmlViewTests.spinningPageKeepsHostResponsiveReleasesViewAndExitsWhenHostExits`
-        /// runs the shared runaway check, then a helper host with its own
-        /// 60 s deadline, then waits up to 10 s for WebContent to exit. It
-        /// had a 2-minute `.timeLimit`, which this limit replaced. On GitHub's runner it passed after
-        /// 5.0 s from case start in run 46036129851.
-        public static let htmlViewSpinningPage = Limit(seconds: 120)
-
-        /// `HtmlViewTests.allocatingPageLeavesHostResponsiveAndExitsWhenDismissed`
-        /// runs the same runaway check as the spinning case without the
-        /// helper host, plus up to 10 s for WebContent to exit on dismissal.
-        /// It had no limit; the spinning case passing in 2 minutes bounds it.
-        /// On GitHub's runner it passed after 2.9 s from case start in run
-        /// 46036129851.
-        public static let htmlViewAllocatingPage = Limit(seconds: 120)
-
-        /// `FunctionReplayTests.everyRecordedPairReplaysThroughTheRuntime`
-        /// replays about 3,125 recorded pairs through `LiveProgram.show`, and
-        /// each `show` comes back to the main actor, so every re-entry wait
-        /// behind other tests counts against its body clock. On GitHub's
-        /// runner its body ran over 60 s and timed out in the
-        /// ci/mainrisk-backstop-a run, and it passed 96.8 s from case start
-        /// in run 46036129851. 180 s is provisional, from those two samples:
-        /// the test prints "Function replay body: N s" on every run, so set
-        /// it from runner logs of the next runs.
-        public static let functionReplay = Limit(seconds: 180)
-
-        /// `ChartScaleTests.drawsSparseScatterFromAdmittedToolResult` and
-        /// `PolarChartScaleTests.drawsChartFromAdmittedToolResult` each admit
-        /// one large tool result and prepare the chart, which is most of the
-        /// body. On GitHub's runner the scatter (4,096 rows × 4,097 series)
-        /// printed 30.6 s then 47.7 s of prepare, and the polar chart (512
-        /// slices) 29.9 s then 46.3 s (runs ci/mainrisk-backstop-a and -b).
-        /// 120 s is provisional, about 2.5× the larger sample; each test prints
-        /// its body time on every run, so set it from the next runner runs.
-        /// Why the prepare takes this long is being measured separately.
-        public static let chartScaleToolResult = Limit(seconds: 120)
-
         /// `AppendedRawResponses.appendedPiecesDrawWhatWholeReadsDraw` hands
         /// the session about a hundred pieces and draws after most of them,
         /// and each append and draw comes back to the main actor, so every
-        /// re-entry wait behind other tests counts against its body clock,
-        /// as with `functionReplay`. It had a 3-minute `.timeLimit` from #246
+        /// re-entry wait behind other tests counts against its body clock.
+        /// It had a 3-minute `.timeLimit` from #246
         /// for that reason (worst loaded local run 0.34 s), which this limit
         /// replaced; 180 s keeps that allowance. There is no runner sample of its body time
         /// yet, so this is a deliberately loose match, to be set from runner

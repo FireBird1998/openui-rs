@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Removed the Swift Intelligent UI library (the `OpenUIIntelligentUI`
+  target, its tests, its Lucide artwork and the script that made it) and the
+  component gallery in `tools/gallery/`, its only app. Upstream's
+  `swift-lang` and `intelligent-ui-swift` packages in thesysdev/openui
+  replace them.
+
 - Removed the Kotlin library (OpenUICompose in `kotlin/`), the Android demo
   app, their scripts and the Kotlin and Android CI jobs. Upstream
   (thesysdev/openui) owns the Kotlin library now; its package replaces ours.

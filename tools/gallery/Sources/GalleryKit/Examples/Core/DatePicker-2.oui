@@ -1,2 +1,0 @@
-// title: Date range
-root = DatePicker("coverage", "range", null, {from: "2026-11-23", to: "2026-11-27"})
