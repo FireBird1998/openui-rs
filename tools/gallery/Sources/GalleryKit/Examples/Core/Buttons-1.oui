@@ -1,2 +1,0 @@
-// title: Buttons in a row
-root = Buttons([Button("Publish", @ToAssistant("Published")), Button("Save draft", @ToAssistant("Saved the draft"), "secondary")], "row")

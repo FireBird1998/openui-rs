@@ -6,9 +6,9 @@
 // vendored parser and evaluator, so the runtime's argument rules (null for an
 // optional argument, a missing required one, pruned array items, checked
 // returns, reported throws) are in every result. Writes
-// ../conformance/golden/intelligent-ui-functions.json, which
-// swift/OpenUINative/Tests/OpenUIIntelligentUITests/FunctionReplayTests.swift
-// replays through the Rust runtime with the library's Swift functions.
+// ../conformance/golden/intelligent-ui-functions.json. The Swift Intelligent UI
+// library's tests replayed it until that library was removed (2026-12-06); no
+// test in this repository reads it now.
 //
 // Each call is the prop of a probe component. Most hold arguments in state
 // variables so the runtime validates them. The optional-literal cases put

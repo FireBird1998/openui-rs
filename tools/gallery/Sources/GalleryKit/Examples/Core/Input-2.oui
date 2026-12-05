@@ -1,2 +1,0 @@
-// title: Password input
-root = Input("password", "Enter a password", "password", null, "example")

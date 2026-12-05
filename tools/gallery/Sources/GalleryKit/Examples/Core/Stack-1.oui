@@ -1,7 +1,0 @@
-// title: Mixed items in a row
-// note: Compare how a Card, Tag, Callout and nested column share the row.
-root = Stack([card, tag, notice, column], "row")
-card = Card([CardHeader("Subscribers"), TextContent("12,480", "large-heavy")], "sunk")
-tag = Tag("Daily", null, "md", "success")
-notice = Callout("info", "Next edition", "The evening edition goes out at six.")
-column = Stack([TextContent("Today", "small-heavy"), TextContent("Friday")])

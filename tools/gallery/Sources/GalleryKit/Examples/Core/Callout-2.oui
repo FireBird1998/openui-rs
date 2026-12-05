@@ -1,2 +1,0 @@
-// title: Warning callout
-root = Callout("warning", "Edition status", "Review the latest changes before sending the edition.")

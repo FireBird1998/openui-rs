@@ -1,2 +1,0 @@
-// title: Info tag
-root = Tag("In review", null, "md", "info")

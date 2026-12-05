@@ -1,7 +1,7 @@
 import Synchronization
 
-// Shared so OpenUIIntelligentUITests can drive time-bounded waits on a clock
-// the test moves, as OpenUINativeTests' tool-provider tests do.
+// Shared so test targets can drive time-bounded waits on a clock the test
+// moves, as OpenUINativeTests' tool-provider tests do.
 
 /// A monotonic clock that only moves when the test advances it.
 public final class ManualClock: Clock, Sendable {

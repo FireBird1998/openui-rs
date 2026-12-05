@@ -1,2 +1,0 @@
-// title: Field with a label and hint
-root = FormControl("Byline", Input("byline", "Your name", "text", {required: true}), "This will appear above the story.")

@@ -8,7 +8,7 @@
 Prints two lines, `rust=` and `swift=`, each true or false:
 
   rust    scripts/check.sh: the Rust workspace, conformance and WebAssembly
-  swift   scripts/check-viewer.sh: the Swift packages, the viewer, the chat app and the gallery
+  swift   scripts/check-viewer.sh: the Swift packages, the viewer and the chat app
 
 The core is under everything, so a change to it runs both. A path this
 script doesn't know also runs both: a new folder is tested in full until
@@ -25,7 +25,7 @@ SWIFT = (
     "swift/", "tools/",
     "scripts/check-viewer.sh", "scripts/check-swift-tests.py", "scripts/test-check-swift-tests.py",
     "scripts/viewer.sh", "scripts/viewer-timing.sh", "scripts/swift-binding.sh",
-    "scripts/check-chat-linkage.py", "scripts/chat.sh", "scripts/gallery.sh", "scripts/lucide-artwork.mjs",
+    "scripts/check-chat-linkage.py", "scripts/chat.sh",
 )
 
 # Rust tests assert that these two say what the code does, so a change to
@@ -67,7 +67,7 @@ def self_test():
         (["CHANGELOG.md", "TESTING.md", "docs/adr/0001.md"], set()),
         (["swift/OpenUINative/Sources/OpenUINative/Live.swift", "CHANGELOG.md"], {"swift"}),
         (["tools/chat/Package.swift"], {"swift"}),
-        (["scripts/gallery.sh", "TESTING.md"], {"swift"}),
+        (["scripts/chat.sh", "TESTING.md"], {"swift"}),
         (["swift/x.swift", "CONFORMANCE.md"], {"swift", "rust"}),
         (["README.md"], {"rust"}),
         (["crates/openui-lang/src/lib.rs"], set(ALL)),

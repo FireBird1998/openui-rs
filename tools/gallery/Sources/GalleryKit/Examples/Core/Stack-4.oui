@@ -1,3 +1,0 @@
-// title: Wrapping tags
-// note: Narrow the window to move tags onto another line.
-root = Stack([Tag("World"), Tag("Technology and business"), Tag("Science and medicine"), Tag("Sports and culture"), Tag("Local news"), Tag("Markets")], "row", "s", "start", "start", true)

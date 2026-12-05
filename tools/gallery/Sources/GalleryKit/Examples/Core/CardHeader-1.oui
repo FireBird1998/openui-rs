@@ -1,2 +1,0 @@
-// title: Title and subtitle
-root = CardHeader("Latest stories", "Friday, 27 November")

@@ -1,5 +1,0 @@
-// title: 2:1 text overflow
-// note: Narrow the window to see how a row shares its width between two text items. The first repeats the second.
-root = Stack([long, short], "row")
-long = TextContent("The quick brown fox jumps over the lazy dog again and trots down the long garden path. The quick brown fox jumps over the lazy dog again and trots down the long garden path.")
-short = TextContent("The quick brown fox jumps over the lazy dog again and trots down the long garden path.")

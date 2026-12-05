@@ -1,2 +1,0 @@
-// title: Danger text callout
-root = TextCallout("danger", "Edition status", "Review the latest changes before sending the edition.")

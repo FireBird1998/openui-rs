@@ -1,2 +1,0 @@
-// title: One delivery time
-root = RadioGroup("delivery", [RadioItem("Morning", "Before work", "morning"), RadioItem("Evening", "After work", "evening")], "morning")

@@ -67,9 +67,7 @@ import Testing
               "while the child ran, body \(body.duration(to: .now))")
     }
 
-    /// The 8,388,606-byte scatter from
-    /// `ChartScaleTests.drawsSparseScatterFromAdmittedToolResult` (its
-    /// `OPENUI_CHART_ABSOLUTE_MAX` shape), returned by a tool provider to a
+    /// An 8,388,606-byte scatter, returned by a tool provider to a
     /// live program with no view attached. Window one runs from the
     /// provider's return until two ticks after the chart is the live root.
     /// Window two opens ten ticks before an edit that re-evaluates the root
@@ -150,10 +148,9 @@ import Testing
     }
 }
 
-/// The same behaviour as OpenUIIntelligentUITests' `withExitDeadline`, which
-/// this target can't reach: a detached watchdog in the exit-test child names
-/// the helper on standard error and exits with failure at `deadline` (a
-/// `systemUptime`), so a stuck child also ends the exit test.
+/// A detached watchdog in the exit-test child names the helper on standard
+/// error and exits with failure at `deadline` (a `systemUptime`), so a stuck
+/// child also ends the exit test.
 private func withStallExitDeadline(_ helper: String, _ activity: String, by deadline: TimeInterval,
                                    _ probe: @MainActor @Sendable () async throws -> Void) async throws {
     let watchdog = Task.detached {
