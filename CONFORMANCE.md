@@ -65,7 +65,7 @@ repeated numbers, empty arrays, or objects in an ignored field.
 [Measurement](https://github.com/FireBird1998/openui-rs/issues/102)
 
 The MCP fixture now has 73 cases, including a raw U+D800 in a response
-text part that upstream and OpenUICompose keep, the Rust helper stores
+text part that upstream keeps, the Rust helper stores
 as U+10F800, the native export writes as `\ud800`, and the WebAssembly
 helper replaces with U+FFFD at its UTF-8 boundary. Swift has no raw case,
 because a Swift `String` can't hold a lone UTF-16 unit.
@@ -692,7 +692,7 @@ JSON escape `\ud800` for a lone high surrogate U+D800. The chat test
 character's UTF-8 bytes in the outgoing request.
 
 OpenUINative writes a NaN or infinite number as `null` in every JSON it
-hands the core (#281), as `JSON.stringify` and the Kotlin library do. A
+hands the core (#281), as `JSON.stringify` does. A
 message context that is a bare non-finite number gives the context line
 `null`, as upstream's writer does, not the omitted context JSON null gives.
 `NumberTextTests.swift` pins upstream's message text and each Swift entry
@@ -2537,8 +2537,8 @@ The argument cache is released before an action run suspends. None of these
 caches earns input allowance; ADR 0003's state/extra-only rule is unchanged.
 
 A live session may call a library function fewer times than upstream when a value changes, because a call whose inputs are unchanged is reused. The result drawn is the same; a function with side effects sees fewer calls.
-Evidence: the pinned case `runtime/function-binding-query` (Kotlin's
-`RecordedConformanceTest`): upstream makes 3 calls per binding write; a live
+Evidence: the pinned case `runtime/function-binding-query`
+(`conformance/runtime.json`): upstream makes 3 calls per binding write; a live
 session makes 3 on the first write and 2 on each later one; the tree, store
 and errors are equal. See ADR 0009 (argument caching).
 

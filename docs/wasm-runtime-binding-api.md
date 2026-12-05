@@ -261,8 +261,8 @@ mechanism for arbitrary implementation bugs.
 wasm-bindgen converts JavaScript UTF-16 strings lossily to UTF-8. A lone
 surrogate arrives at the session as U+FFFD, including in state names and JSON
 text. To preserve a lone code unit, pass ASCII JSON escapes, for example
-`session.set('$text', '"\\ud800"')`. This differs from Kotlin's rejecting encoder;
-a split surrogate pair in source chunks must be buffered by the caller.
+`session.set('$text', '"\\ud800"')`. A split surrogate pair
+in source chunks must be buffered by the caller.
 
 See [session semantics](runtime-binding.md) for authority, marker trust,
 streaming/pristine rules, host events, the session’s gate on clicks and Retry, and state

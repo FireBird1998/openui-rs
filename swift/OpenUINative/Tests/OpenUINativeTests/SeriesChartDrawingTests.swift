@@ -6,7 +6,6 @@ import SwiftUI
 import Testing
 
 @Suite @MainActor struct SeriesChartDrawingTests {
-    // Keep these programs usable as OpenUICompose fixtures when it draws charts.
     private static let line = #"""
         root = LineChart(["A", "B", "C"], [Series("Trend", [2, 8, 2]), Series("Target", [-3, -3, -3])])
         """#

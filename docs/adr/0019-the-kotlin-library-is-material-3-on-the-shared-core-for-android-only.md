@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-06: the Kotlin library was removed; upstream's is used instead.
+
 # The Kotlin library is Material 3 on the shared core, for Android only
 
 Decided by the maintainer in spec #257 (2026-11-28), built from #258. This

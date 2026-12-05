@@ -1,4 +1,4 @@
-# Swift and Kotlin runtime sessions
+# Swift runtime sessions
 
 The [generated application signatures](runtime-binding-api.md) list constructors,
 methods, records and typed errors. Create RuntimeSession for a ComponentLibrary;
@@ -10,35 +10,9 @@ decides them as before. undecidedBindings reports ambiguous
 pairs; markBinding resolves them. registerFunction supplies declared library
 functions; unregistered functions still return null. See the callback contract below.
 
-**Kotlin streaming must preserve UTF-16 pairs.** Generated UniFFI
-FfiConverterString.toUtf8 uses Charsets.UTF_8.newEncoder(),
-onMalformedInput(CodingErrorAction.REPORT), and encode(CharBuffer). A Kotlin
-String containing a lone surrogate throws **java.nio.charset.MalformedInputException**
-(a CharacterCodingException), before Rust receives the call. This is not an
-OpenUiException. It applies to every string argument, including StreamSession.push;
-a chunk boundary splitting a valid surrogate pair will therefore throw.
-
-Buffer a trailing high surrogate until the next chunk. Join it to that chunk
-before calling push; retain another trailing high surrogate if necessary.
-Reject an unmatched high surrogate at end of stream. Other malformed UTF-16
-should still throw rather than silently change the text. The demo provides the
-small [Utf16StreamBuffer caller adapter](../android-demo/app/src/main/java/dev/openui/demo/Utf16StreamBuffer.kt):
-
-```kotlin
-val buffered = Utf16StreamBuffer(StreamSession(library, null))
-buffered.push(chunk) // ParseOutput; current result when holding the entire chunk
-buffered.finish()    // throws MalformedInputException for an unmatched final unit
-buffered.discardPending() // explicitly discard a held unit after that refusal
-```
-
-Its Android test checks direct push rejection, a split emoji pair, an empty
-intervening chunk, a leading lone low surrogate, end-of-stream rejection, explicit
-pending-unit recovery and unchanged state after failed
-lowering. The demo's chunksOf already divides complete source by code points.
-For intentionally preserved lone units, send ASCII JSON escapes, for example
-`session.set("\$text", "\"\\ud800\"")`; the core's JSON reader preserves them.
-Swift strings repair malformed native UTF-16, while the same JSON-escape route
-preserves lone units there. Native tests require their platform toolchains.
+Swift strings repair malformed native UTF-16. For intentionally preserved lone
+units, send ASCII JSON escapes, for example `session.set("$text", "\"\\ud800\"")`;
+the core's JSON reader preserves them. Native tests require Xcode.
 
 Every parse/parseWithLimits and StreamSession output carries an opaque
 ParsedProgram containing the actual Arc<ParseResult>. setProgram shares it;
@@ -102,7 +76,7 @@ Its destructor upgrades a Weak transport and sends a fire-and-forget release;
 it never waits, and only the worker removes/drops thread-affine state. It is safe
 from any thread and after the session has gone away. pendingContinuations reports
 the current slot count; after a handle drop on the same caller thread it also
-provides a dispatch barrier for cleanup. Kotlin GC may delay destruction.
+provides a dispatch barrier for cleanup.
 
 maxContinuations defaults to 64 and must be at least 1. At capacity, a **new
 embedder-managed suspension evicts the oldest pending outcome**, releasing its program/run on the
@@ -171,10 +145,8 @@ a retained-state cap, not a proof of bounded peak heap for all intermediate work
 Run cargo test --offline -p openui-ffi in debug and release. session_overhead
 measures dispatch without timing assertions. Binding generation in its own target
 dir works with CARGO_NET_OFFLINE=true and --metadata-no-deps. swift-binding.sh
-now checks the generated Swift application signatures; the checker optionally
-accepts Kotlin too. On Xcode rebuild with scripts/swift-binding.sh and run swift
-test in swift/OpenUINative. On Android rebuild with scripts/android-demo.sh and
-run connectedDebugAndroidTest on API 34+. See [ADR 0006](adr/0006-native-runtime-sessions-own-a-worker-and-opaque-capabilities.md) for lifecycle decisions.
+now checks the generated Swift application signatures. On Xcode rebuild with
+scripts/swift-binding.sh and run swift test in swift/OpenUINative. See [ADR 0006](adr/0006-native-runtime-sessions-own-a-worker-and-opaque-capabilities.md) for lifecycle decisions.
 
 ## Prompt depth
 
@@ -194,7 +166,7 @@ See the [WebAssembly application interface](wasm-runtime-binding-api.md) for
 camelCase methods, bigint limits, one-thread ownership, output/handle free,
 reentry, typed errors and UTF-16 differences. Native interface signatures and
 worker behavior above are unchanged. The source checker runs without arguments
-and checks both bindings; generated Swift/Kotlin checks remain supported.
+and checks both bindings; generated Swift checks remain supported.
 
 JSON export retains the runtime's fallible signatures but uses its default
 compatibility serializers. No second size, work or depth quota applies to data
@@ -263,7 +235,7 @@ completes before registration returns; refused names/limits create no callback
 thread. If acknowledgement is lost after ownership transfers, the callback
 thread releases that implementation during teardown; disposal/final drop waits
 for teardown to finish. The core may grow the worker's stack, so
-entering foreign runtimes directly there would be unsafe (Android ART aborts).
+entering foreign runtimes directly there would be unsafe (ADR 0009).
 Disposal and final drop join the callback thread after worker teardown; sessions
 without functions need no callback thread.
 
@@ -385,11 +357,11 @@ admitted once using the actual session's prompt bindings and immutable limits.
 
 ## Driving queries
 
-Attach the capability with `attachToolProvider()`. In Swift and Kotlin use
+Attach the capability with `attachToolProvider()`. In Swift use
 `evaluateWithResponse(responseState)` or
 `replaceProgramWithResponse(…, responseState)` for a response in progress.
 The original settled signatures remain callable through the generated Swift
-protocol and Kotlin interface. Swift protocol requirements cannot declare
+protocol. Swift protocol requirements cannot declare
 default arguments. JavaScript accepts an optional response state on its
 existing `evaluate()` and `replaceProgram(…)` methods.
 
@@ -407,7 +379,7 @@ Settling registers the current statements, including an empty list.
 change and the next successful draw, clicks and Retry obey the last draw's
 bundle gate.
 
-For a Swift or Kotlin `ResponseState`, UniFFI lifts the whole `scripts` list
+For a Swift `ResponseState`, UniFFI lifts the whole `scripts` list
 into Rust memory before the session can refuse it. The lift used about 200 MB
 for 8 Mi names (#201). The session charges each name's UTF-8 length plus
 four bytes against `maxJsonBytes`, so even empty names exhaust the default
@@ -615,7 +587,7 @@ diagnostic also settles the call. [JavaScript tool provider](wasm-runtime-bindin
 Attach or reattach with `attachToolProviderAt(nowMs, minimumMs)` to set the
 monotonic integer millisecond clock before the first registration. Use
 `resumeQueriesAt(nowMs)` on returning from the background. The unit is `UInt64`
-in Swift, `ULong` in Kotlin and `bigint` in JavaScript. Read `nextRefreshDueMs` from every
+in Swift and `bigint` in JavaScript. Read `nextRefreshDueMs` from every
 `takeQueryUpdate()`, even when `changed` is false. It gives an absolute
 deadline on that same clock. Arm one platform timer for the remaining delay,
 or cancel it when the deadline is absent. On wake, call `advanceQueryClock(nowMs)` with the actual

@@ -6,9 +6,7 @@
 # conformance tests diff against the reference too; the wasm target and
 # wasm-bindgen CLI installed, so the WebAssembly packages are built, loaded
 # and tested, and must be), the Swift suite (the viewer's check on macOS 27
-# with Xcode 27.1), and the Kotlin suite (scripts/kotlin-check.sh on the JVM,
-# and again with the instrumented tests on an emulator). A change to the core
-# runs all of them.
+# with Xcode 27.1). A change to the core runs both.
 #
 # A push to main, a push to a ci/** branch and a run started by hand run
 # everything: main is tested in full every time, and a ci/** branch is how to
@@ -47,10 +45,6 @@ env:
   # The maintainer's stable, so clippy's lints here are the ones check.sh
   # passed locally. Move it when the Mac's stable moves.
   RUST: 1.97.1
-  # The Gradle android-demo and kotlin/ are built with, and its published
-  # checksum (services.gradle.org/distributions/gradle-9.4.1-bin.zip.sha256).
-  GRADLE_VERSION: 9.4.1
-  GRADLE_SHA256: 2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb
 
 jobs:
   # Which suites this run needs. A pull request is checked out as its merge
@@ -62,7 +56,6 @@ jobs:
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       swift: ${{ steps.areas.outputs.swift }}
-      kotlin: ${{ steps.areas.outputs.kotlin }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -160,95 +153,12 @@ jobs:
           path: ${{ runner.temp }}/swift-test-stacks
           if-no-files-found: ignore
 
-  # The Kotlin library, OpenUICompose (TESTING.md, "The Kotlin library"): JVM
-  # tests, generated-binding checks, licence checks and the release build.
-  # GitHub's Linux machines run an x86_64 emulator (with KVM), so both Kotlin
-  # jobs build the core for x86_64. Their timeouts are generous guesses, not
-  # measurements: set them from the runners' logs once there are some.
-  jvm:
-    needs: changes
-    if: needs.changes.outputs.kotlin == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - name: Rust and cargo-ndk
-        run: |
-          rustup toolchain install "$RUST" --profile minimal -t x86_64-linux-android
-          rustup default "$RUST"
-          cargo install cargo-ndk --locked --version 4.1.2
-      - uses: Swatinem/rust-cache@v2
-      - name: Java 21 and Gradle
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          "$JAVA_HOME_21_X64/bin/java" -version
-          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
-          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "GRADLE=$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" >> "$GITHUB_ENV"
-      - run: scripts/kotlin-check.sh --abi x86_64
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: kotlin-jvm-reports
-          path: |
-            kotlin/OpenUICompose/build/reports
-            kotlin/OpenUICompose/build/test-results
-          if-no-files-found: ignore
-
-  # The same check with the instrumented tests on an emulator.
-  emulator:
-    needs: changes
-    if: needs.changes.outputs.kotlin == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - name: KVM for the emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Rust and cargo-ndk
-        run: |
-          rustup toolchain install "$RUST" --profile minimal -t x86_64-linux-android
-          rustup default "$RUST"
-          cargo install cargo-ndk --locked --version 4.1.2
-      - uses: Swatinem/rust-cache@v2
-      - name: Java 21 and Gradle
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          "$JAVA_HOME_21_X64/bin/java" -version
-          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
-          echo "$GRADLE_SHA256  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "GRADLE=$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin/gradle" >> "$GITHUB_ENV"
-      # Animations stay on: the tests drive the frame clock themselves and
-      # must not depend on the device's animation setting.
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          arch: x86_64
-          target: google_apis
-          disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: scripts/kotlin-check.sh --abi x86_64 --device
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: kotlin-emulator-reports
-          path: |
-            kotlin/OpenUICompose/build/reports
-            kotlin/OpenUICompose/build/test-results
-            kotlin/OpenUICompose/build/outputs/androidTest-results
-          if-no-files-found: ignore
-
   # The one required check. `always()` so it reports even when a suite failed
   # or was skipped; it passes only if `changes` passed and each suite either
   # ran and passed, or was not needed and was skipped.
   gate:
     if: always()
-    needs: [changes, check, viewer, jvm, emulator]
+    needs: [changes, check, viewer]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -261,7 +171,7 @@ jobs:
           changes = needs["changes"]
           if changes["result"] != "success":
               sys.exit(f"gate: the changes job ended {changes['result']}, so nothing can be trusted")
-          suite = {"check": "rust", "viewer": "swift", "jvm": "kotlin", "emulator": "kotlin"}
+          suite = {"check": "rust", "viewer": "swift"}
           bad = []
           for job, area in suite.items():
               wanted = changes["outputs"].get(area) == "true"
