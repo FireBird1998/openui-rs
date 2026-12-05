@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-06: the Kotlin library was removed; upstream's is used instead.
+
 # A Kotlin live program works off the main thread and publishes on it
 
 Decided in #260, the first live-program ticket of spec #257, which left the

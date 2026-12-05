@@ -45,95 +45,6 @@ declaration without a view uses the existing fallback, including when it
 shares a built-in component's name. Use `ElementView(element: child)` in
 a defined view to draw children in the same live program.
 
-## Define and draw a component in Kotlin
-
-`OpenUICompose` offers the same declarations (`PropType.object` is
-`PropType.objectOf`, since `object` is a Kotlin keyword), each component with
-an optional composable that receives the evaluated element. A component
-declared without a composable is drawn by the base component of the same
-name if the library has one, and otherwise as a labelled box. Beyond
-OpenUINative's declarations, Kotlin says four more of upstream's:
-`PropType.unknown`, `PropType.array(items, minItems)`, a `default` on a
-`PropDefinition` or `FieldDefinition` (null is none, `JsonNull` a default
-of `null`), and `createLibrary(id = ...)`, so every recorded upstream
-definition can be written with the typed API.
-
-```kotlin
-val badge = defineComponent("Badge", "A short label.", listOf(PropDefinition("label", PropType.string))) { element ->
-    (element.prop("label") as? PropValue.Scalar)?.json?.content?.let { Text(it) }
-}
-val library = createLibrary(listOf(badge), root = badge.name)
-val prompt = systemPrompt(library, PromptOptions(bindings = true))
-val live = LiveProgram(library)
-live.show("root = Badge(\"Ready\")")
-// In a composable: ElementView(live)
-```
-
-`library.promptSpec` and `library.jsonSchema` are the core's texts, and
-`cloudConfigBlock(library, options, instructions)` is the Cloud config block.
-
-## Define functions and actions in Kotlin
-
-`defineFunction` and `defineAction` have OpenUINative's shape: a name, a
-description and an ordered list of `FieldDefinition` parameters; a function
-may name the type it `returns` and give an implementation. `createLibrary`
-takes them as `functions` and `actions`, after `root`. In the example above,
-this displays “Day 3”.
-
-```kotlin
-val label = defineFunction("Label", "Number a label.", listOf(
-    FieldDefinition("prefix", PropType.string), FieldDefinition("n", PropType.number),
-), returns = PropType.string) { args ->
-    JsonPrimitive("${args["prefix"]?.jsonPrimitive?.content} ${args["n"]?.jsonPrimitive?.content}")
-}
-val copy = defineAction("Copy", "Copy text.", listOf(FieldDefinition("text", PropType.string)))
-val library = createLibrary(listOf(badge), functions = listOf(label), actions = listOf(copy))
-val live = LiveProgram(library)
-live.show("root = Badge(@Label(\"Day\", 3))")
-```
-
-The implementation is Kotlin code and never enters the core: a live program
-registers it with its runtime session, and the core calls it while it
-evaluates, with the checked arguments in one `JsonObject` under their
-declared names. It returns a `JsonElement`, or Kotlin null for JavaScript's
-`undefined`. It runs synchronously on the session's callback thread, never
-the main thread or the caller's, while the live program's call waits on the
-worker dispatcher (ADR 0020); there is no time limit, so one that never
-returns keeps that call and the ones after it waiting (ADR 0009). Each live
-program has its own callback thread, so an implementation shared by two live
-programs may run on two threads at once; a live program holds its
-implementations until it is disposed. The
-arguments are read with the library's non-recursive reader and the result
-written with its one JSON writer: a non-finite number becomes `null`, a lone
-surrogate comes back as itself, and a throw, a forged literal, a result past
-the 8 MiB host input limit ("host function result byte limit"), one nested
-past the core's depth limit or of the wrong type gives null and the runtime
-error `@Name threw: …` (or the core's type message), as in OpenUINative. A
-suspending call of the same live program from inside the implementation,
-directly or through another live program's function, is refused at once
-with `Worker` "session already in use", where waiting would never end. The
-guard knows only its own thread: a call made from another thread
-(`runBlocking(Dispatchers.IO) { live.set(...) }`) waits for ever instead.
-Functions of two live programs that call each other can wait for each other
-for ever: do not call back into a live program whose function may be
-calling you. Do not rely on how often a library function is called: a call
-whose arguments are unchanged is reused, so it may run fewer times than
-upstream runs it. A
-declaration without an implementation gives null and takes none of the
-session's 256 registrations; a 257th implementation makes `LiveProgram`
-throw `LimitExceeded` "function registration limit". A name a built-in, a
-component or another declaration already has is refused by `createLibrary`
-with `InvalidJson` and upstream's message. Running a declared action hands
-the app a host event (#261).
-
-A component, prop, function, action or parameter name, an inline object's
-field name or a named type's name holding a lone surrogate (half of a UTF-16 pair on its own) is refused by `createLibrary`
-with `InvalidArgument` before anything is made, every kind alike, as a live
-program's root and binding names are; a name with whole pairs is a name
-like any other. A lone surrogate in a description, a default or other text
-crosses to the core escaped, as every other caller value does, and the core
-keeps the lone unit.
-
 ## Define functions and actions in Swift
 
 Use an ordered array of `FieldDefinition` for parameters. The function closure
@@ -248,9 +159,7 @@ functions included, fails it.
 
 ## Entry points
 
-Swift (`import OpenUIFFI`), Kotlin (`import uniffi.openui_ffi.*`, companion
-object functions with `@Throws(OpenUiException::class)`) and JavaScript (the
-WebAssembly package):
+Swift (`import OpenUIFFI`) and JavaScript (the WebAssembly package):
 
 ```swift
 static func fromDefinition(definition: String) throws -> ComponentLibrary
@@ -259,15 +168,6 @@ func jsonSchema() -> String?
 func promptSpec() -> String?
 func prompt(options: String?) throws -> String?
 func cloudConfig(options: String?, instructions: String?) throws -> String?
-```
-
-```kotlin
-fun fromDefinition(definition: String): ComponentLibrary
-fun fromDefinitionWithLimits(definition: String, limits: RuntimeLimits): ComponentLibrary
-fun jsonSchema(): String?
-fun promptSpec(): String?
-fun prompt(options: String?): String?
-fun cloudConfig(options: String?, instructions: String?): String?
 ```
 
 ```typescript

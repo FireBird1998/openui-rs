@@ -233,7 +233,7 @@ Upstream's Intelligent UI component library (52 components in six groups under `
 _Avoid_: the Intelligent UI kit, the native library, the Swift library (OpenUINative is Swift too)
 
 **Live program**:
-In OpenUINative, a program kept live by a runtime session (`LiveProgram`): the app sets and reads state, `ElementView` draws the evaluated tree and redraws when the store changes, built-in buttons run their action plans (a primary button in a form first checks its fields' rules, as upstream's does), built-in inputs write through binding markers or form fields, and one handler receives the host events. A click or a keystroke acts only while what it was drawn from is still what the tree holds there. While the response on screen is blocked (the app says it is streaming, or the session says a response bundle has not settled), buttons and inputs are disabled. OpenUICompose's `LiveProgram` is the same thing for Compose: what it shows is Compose state, and every call that reaches the core suspends, runs the core's work and the decoding off the main thread, and publishes on the caller's thread (ADR 0020). Its interactions (`enter`, `click`, `run`, `resume`) are calls of the same kind, and its host events reach the app's `onHostEvent` on that thread.
+In OpenUINative, a program kept live by a runtime session (`LiveProgram`): the app sets and reads state, `ElementView` draws the evaluated tree and redraws when the store changes, built-in buttons run their action plans (a primary button in a form first checks its fields' rules, as upstream's does), built-in inputs write through binding markers or form fields, and one handler receives the host events. A click or a keystroke acts only while what it was drawn from is still what the tree holds there. While the response on screen is blocked (the app says it is streaming, or the session says a response bundle has not settled), buttons and inputs are disabled.
 _Avoid_: state runtime (its name before the runtime existed), runtime (that's the crate)
 
 **Viewer**:
@@ -247,14 +247,6 @@ _Avoid_: demo, Mac app (the Viewer is a Mac app too)
 **Component gallery**:
 The Mac app in `tools/gallery/` that shows each component the Intelligent UI library draws, from one or more example programs each, drawn through the library's public interface as a host app draws it: where a person checks those components by hand.
 _Avoid_: the Viewer's gallery (the Viewer's File > Open Component Gallery is one program of the bench library), demo app
-
-**OpenUICompose**:
-The Android library in `kotlin/OpenUICompose` that draws programs with Jetpack Compose, for any Android app: the counterpart of OpenUINative and of upstream's `react-lang`. Its base components are Material 3 and follow the app's theme; what a program means comes from the shared core, through the Kotlin binding it holds, which is hidden from Kotlin callers but still reachable from Java (ADR 0019, open question #268). Its `ElementView` draws each element as the app's own component, the composable its component was defined with, a base component, or the fallback (a labelled box by default), with an optional wrapper around what is drawn (`ElementDrawing`); a text too long to lay out on the main thread is laid out on a worker and drawn only where it is in view (`kotlin/OpenUICompose/README.md`).
-_Avoid_: the Kotlin binding (the binding is one part of it), the Android renderer, Compose kit
-
-**Android viewer**:
-The Android app in `android-demo/` that plays the benchmark samples as streams and draws them natively: OpenUICompose's viewer, as the Viewer is OpenUINative's. Until it is rebuilt on OpenUICompose (spec #257) it still has its own drawing code.
-_Avoid_: Android demo (its name before the library), Dynamic News (that's the showcase app)
 
 **Story screen**:
 The screen for one news story, whose layout is a program generated for that story.

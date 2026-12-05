@@ -8,7 +8,7 @@ and limits](runtime-binding.md).
 
 Apps with an MCP client can call the standalone
 `extractMcpToolResult(responseJson: String, limits: ParseLimits)` function in
-Swift or Kotlin; WebAssembly exports the same free function. It returns JSON
+Swift; WebAssembly exports the same free function. It returns JSON
 text with a `value` field or an `error` field containing the tool's raw error
 message: the Rust helper's `ToolReported` outcome, which the query manager
 reports as `mcp-error` (a `tool-error` is a call that failed). The text is a
@@ -73,19 +73,6 @@ func prompt(options: String?) throws -> String?
 func cloudConfig(options: String?, instructions: String?) throws -> String?
 ```
 
-```kotlin
-constructor(schema: String)
-// companion object:
-fun fromSchemaWithLimits(schema: String, limits: RuntimeLimits): ComponentLibrary
-fun fromDefinition(definition: String): ComponentLibrary
-fun fromDefinitionWithLimits(definition: String, limits: RuntimeLimits): ComponentLibrary
-fun componentNames(): List<kotlin.String>
-fun jsonSchema(): kotlin.String?
-fun promptSpec(): kotlin.String?
-fun prompt(options: kotlin.String?): kotlin.String?
-fun cloudConfig(options: kotlin.String?, instructions: kotlin.String?): kotlin.String?
-```
-
 Swift (`import OpenUIFFI`); fallible calls throw OpenUiError:
 
 ```swift
@@ -131,55 +118,7 @@ func version() throws -> UInt64
 func writeBinding(marker: String, json: String) throws -> Bool
 ```
 
-Kotlin (`import uniffi.openui_ffi.*`); constructors and fallible methods
-carry @Throws(OpenUiException::class), while dispose is infallible:
-
-```kotlin
-constructor(library: ComponentLibrary, promptSpec: String?)
-// companion object:
-fun withLimits(library: ComponentLibrary, promptSpec: String?, limits: RuntimeLimits): RuntimeSession
-fun setQueryExtraValues(toolName: String, valuesJson: String)
-fun attachToolProvider()
-fun advanceQueryClock(nowMs: ULong)
-fun pauseQueries()
-fun resumeQueries()
-fun resumeQueriesAt(nowMs: ULong)
-fun attachToolProviderAt(nowMs: ULong, minimumMs: ULong)
-fun attachToolProviderWithMinimum(minimumMs: ULong)
-fun detachToolProvider()
-fun evaluateWithResponse(responseState: ResponseState): EvaluationOutput
-fun replaceProgramWithResponse(program: ParsedProgram, persisted: String?, projected: String?, nativeView: Boolean, responseState: ResponseState): ReplacementOutput
-fun completeToolCall(call: WantedToolCall, outcomeJson: String)
-fun finishToolCall(call: WantedToolCall, outcomeJson: String)
-fun takeQueryUpdate(): QueryEffects
-fun retryFailedQueries()
-fun actionAt(evaluation: EvaluationHandle, path: List<kotlin.String>): ActionHandle
-fun dispose()
-fun evaluate(): EvaluationOutput
-fun get(name: kotlin.String): kotlin.String?
-fun getField(form: kotlin.String?, name: kotlin.String): kotlin.String?
-fun initialize(persisted: kotlin.String?): InitializationOutput
-fun initializeField(form: kotlin.String?, componentType: kotlin.String?, name: kotlin.String, json: kotlin.String?, streaming: kotlin.Boolean): FieldWriteOutput?
-fun isPristine(name: kotlin.String): kotlin.Boolean
-fun markBinding(component: kotlin.String, prop: kotlin.String)
-fun registerFunction(name: kotlin.String, callback: LibraryFunction)
-fun replaceProgram(program: ParsedProgram, persisted: kotlin.String?, projected: kotlin.String?, nativeView: kotlin.Boolean): ReplacementOutput
-fun pendingContinuations(): kotlin.ULong
-fun resume(continuation: ContinuationHandle, succeeded: kotlin.Boolean): ActionOutput
-fun run(action: ActionHandle?, message: kotlin.String, form: kotlin.String?): ActionOutput
-fun runLegacy(json: kotlin.String, message: kotlin.String, form: kotlin.String?): ActionOutput
-fun set(name: kotlin.String, json: kotlin.String?): kotlin.Boolean
-fun setField(form: kotlin.String?, componentType: kotlin.String?, name: kotlin.String, json: kotlin.String?, save: kotlin.Boolean): FieldWriteOutput
-fun setProgram(program: ParsedProgram)
-fun setReferenceValues(json: kotlin.String)
-fun snapshot(): kotlin.String
-fun undecidedBindings(): List<BindingPair>
-fun version(): kotlin.ULong
-fun writeBinding(marker: kotlin.String, json: kotlin.String): kotlin.Boolean
-```
-
-Records (Swift field types; Kotlin maps Bool to Boolean, UInt64 to ULong,
-arrays to List, OpenUiError to OpenUiException, and keeps record/object names):
+Records (Swift field types):
 
 ```swift
 struct RuntimeLimits {
@@ -261,7 +200,7 @@ struct ParseOutput {
 }
 ```
 
-Swift error cases / Kotlin OpenUiException subclasses: Disposed, ForeignHandle,
+Swift error cases: Disposed, ForeignHandle,
 StaleHandle, ConsumedHandle, EvictedHandle, InvalidHandle, InvalidMarker, InvalidToolCall, ReferenceConflict; InvalidJson(reason),
 RefusedWrite(reason), Evaluation(reason), LimitExceeded(reason), Worker(reason), and existing
 InvalidSchema(reason), InvalidPromptSpec(reason), Prompt(reason), and
@@ -272,7 +211,7 @@ name or value it cannot URI-encode (a lone surrogate, where upstream throws a
 is refused, not only one that is malformed, is InvalidJson with the core's
 message (#146 tracks a dedicated kind). Reasons are
 String. ActionOutput.failure.error and StateRefusal.error use the same typed error.
-ParseLimits has eight optional UInt64/ULong fields: programSize, resultSize,
+ParseLimits has eight optional UInt64 fields: programSize, resultSize,
 resultFloor, amplification, resultCeiling, depth, work, peakMemory; all default to absent.
 peakMemory counts portable evaluation reservations (ADR 0011), not process heap.
 RuntimeSession's default constructor uses RuntimeLimits defaults; withLimits
@@ -292,11 +231,9 @@ ownership remains [ADR 0006](adr/0006-native-runtime-sessions-own-a-worker-and-o
 
 
 Swift `public protocol LibraryFunction: AnyObject, Sendable` declares
-`func call(argumentsJson: String) throws -> String?`. Kotlin `LibraryFunction`
-declares `fun call(argumentsJson: String): String?`. Throw Swift
-`FunctionError.Thrown(reason: String)` / Kotlin `FunctionException.Thrown(reason)`
-for the runtime's exact thrown-message diagnostic. registerFunction itself
-throws OpenUiError / OpenUiException on registration refusal. Names must be
+`func call(argumentsJson: String) throws -> String?`. Throw Swift
+`FunctionError.Thrown(reason: String)` for the runtime's exact thrown-message
+diagnostic. registerFunction itself throws OpenUiError on registration refusal. Names must be
 declared; at most 256 names and maxJsonBytes of names plus 64 bytes per entry
 are retained. Native calls run on the session worker without a timeout. Same-session calls
 on that worker or inside a host destructor refuse; reentrant dispose is an
@@ -307,7 +244,7 @@ session. See the
 `maxActionPathBytes` defaults to nil/null; set 4096 for a smaller opt-in path cap.
 
 The new maxActionPathBytes constructor parameter is last and defaults to nil/null
-in generated Swift/Kotlin; existing four-argument initializers keep working.
+in generated Swift; existing four-argument initializers keep working.
 
 For evaluation-memory sizing, profile identical inputs/callbacks in Rust with
 `Limits::with_peak_memory(usize::MAX)` and read `EvaluationMemory.accounted_peak`

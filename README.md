@@ -165,7 +165,7 @@ no timers, worker threads or pattern/subject length caps for these rules. The
 existing [compatibility observations](tools/viewer/Checks/README.md) still apply.
 
 
-`swift/OpenUINative/` is for Mac apps that want to draw OpenUI Lang: the crate's Swift binding (through `crates/openui-ffi`, a UniFFI binding that Kotlin will use too), the parse result as Swift values, and `ElementView`, which draws an element tree as SwiftUI. It draws the most used components of upstream's example library itself. An app adds its own components, wraps what's drawn and chooses what an undrawable element looks like through `ElementDrawing`, set in the environment.
+`swift/OpenUINative/` is for Mac apps that want to draw OpenUI Lang: the crate's Swift binding (through `crates/openui-ffi`, a UniFFI binding), the parse result as Swift values, and `ElementView`, which draws an element tree as SwiftUI. It draws the most used components of upstream's example library itself. An app adds its own components, wraps what's drawn and chooses what an undrawable element looks like through `ElementDrawing`, set in the environment.
 
 The [react-ui drawing guide](swift/OpenUINative/README.md) lists native table and pie chart shapes and every component that uses the default placeholder.
 
@@ -206,7 +206,7 @@ A library's prompt comes in both of upstream's modes with typed options: `core.s
 `JSONValue.parse` builds containers iteratively and throws `JSONError` at depth 512 (root depth zero). The bound also limits nested value destruction, and admits the 386 JSON levels reachable at the runtime's default limits. Raised-limit callers must handle the error. Tests parse, reject and release arrays and objects on a 512 KB thread in a debug build.
 
 
-The same UniFFI binding exposes [runtime sessions](docs/runtime-binding.md) for Swift and Kotlin: state, evaluated trees, binding markers, forms, action handles and mutation continuations. The session owns a worker thread; tree and event JSON come directly from the Rust runtime. The runtime Store enforces the session's result-size ceiling on individual values and total state.
+The same UniFFI binding exposes [runtime sessions](docs/runtime-binding.md) for Swift: state, evaluated trees, binding markers, forms, action handles and mutation continuations. The session owns a worker thread; tree and event JSON come directly from the Rust runtime. The runtime Store enforces the session's result-size ceiling on individual values and total state.
 
 
 ```bash
@@ -315,7 +315,7 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 MIT, see [LICENSE](LICENSE). The binding depends on UniFFI, which is under MPL-2.0. The vendored reference in `reference/lang-core/` and the programs imported from upstream in `conformance/imported/` are Thesys Inc.'s, also under MIT; their notice is kept beside them.
 
 Runtime sessions support declared host library functions through
-`registerFunction`: a UniFFI `LibraryFunction` callback in Swift/Kotlin, or a
+`registerFunction`: a UniFFI `LibraryFunction` callback in Swift, or a
 JavaScript function in the guarded wasm package. Arguments/results cross as
 bounded JSON text; the Rust runtime owns validation, defaults and diagnostics.
 Same-session callback reentry refuses without effects. Native callbacks run on

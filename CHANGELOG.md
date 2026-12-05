@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Removed the Kotlin library (OpenUICompose in `kotlin/`), the Android demo
+  app, their scripts and the Kotlin and Android CI jobs. Upstream
+  (thesysdev/openui) owns the Kotlin library now; its package replaces ours.
+
 - The Swift core library draws `Button` with variant `"ghost"` as tertiary,
   with no fill or visible border at rest. Unknown variants draw as primary
   (#331).
