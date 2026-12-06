@@ -252,7 +252,7 @@ Run the same batch command again to resume. Matching completed batch recordings 
 
 ## The chat app
 
-A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you type a message, the Gateway answers in OpenUI Lang with the Intelligent UI library in full prompt mode, and the answer is drawn natively as it streams by upstream's Swift OpenUI runtime and Intelligent UI library (from a local checkout of thesysdev/openui). Your Thesys API key goes into Settings and is kept in the Keychain. So far it has one thread; [its README](tools/chat/README.md) says how to run it and what to try. It needs macOS 27 and Xcode.
+A sandboxed Mac app in `tools/chat/` that chats with the Thesys Gateway: you type a message, the Gateway answers in OpenUI Lang with the Intelligent UI library in full prompt mode, and the answer is drawn natively as it streams by upstream's Swift OpenUI runtime and Intelligent UI library (fetched by URL from thesysdev/openui). Your Thesys API key goes into Settings and is kept in the Keychain. So far it has one thread; [its README](tools/chat/README.md) says how to run it and what to try. It needs macOS 27 and Xcode.
 
 ```bash
 scripts/chat.sh run        # build the app, sign it for this Mac, then open it

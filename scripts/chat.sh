@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the chat app, the sandboxed Mac app in tools/chat/. It draws with
-# upstream's Swift OpenUI runtime and Intelligent UI library from a checkout
-# of thesysdev/openui at ~/thesys/openui (tools/chat/Package.swift), so it
-# needs no Rust: the core's binding is not built. Needs Xcode 27 (Swift 6.4,
-# which swift-lang requires).
+# upstream's Swift OpenUI runtime and Intelligent UI library, which SwiftPM
+# fetches from thesysdev/openui (tools/chat/Package.swift; OPENUI_CHECKOUT
+# names a local checkout instead), so it needs no Rust: the core's binding
+# is not built. Needs Xcode 27 (Swift 6.4, which swift-lang requires).
 #
 #   scripts/chat.sh [build|run|test] [--release]
 #
@@ -47,9 +47,14 @@ app() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp tools/chat/App/Info.plist "$app/Contents/"
   cp "$bin" "$app/Contents/MacOS/Chat"
-  for bundle in Chat_ChatKit intelligent-ui-swift_OpenUIIntelligentUI; do
-    cp -R "$(dirname "$bin")/$bundle.bundle" "$app/Contents/Resources/"
-  done
+  # The Intelligent UI bundle is named after its package, as Package.swift
+  # names it: `openui` by URL, or the folder OPENUI_CHECKOUT names.
+  local package="openui"
+  if [[ -n "${OPENUI_CHECKOUT:-}" ]]; then
+    package="$(basename "$(cd "tools/chat" && cd "$OPENUI_CHECKOUT" && pwd)" | tr '[:upper:]' '[:lower:]')"
+  fi
+  local bundles=("$(dirname "$bin")/Chat_ChatKit.bundle" "$(dirname "$bin")/${package}_OpenUIIntelligentUI.bundle")
+  cp -R "${bundles[@]}" "$app/Contents/Resources/"
   codesign --force --sign - --entitlements tools/chat/App/Chat.entitlements "$app"
   echo "$app"
 }

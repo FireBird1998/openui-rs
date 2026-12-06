@@ -2,6 +2,7 @@
 """Audit the executable's actual static linker inputs and Mach-O load commands."""
 
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -12,6 +13,10 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "tools/chat"
 LINKED = {
+    # Upstream's Swift OpenUI runtime and Intelligent UI library, by URL.
+    "OpenUI": "openui",
+    "OpenUILang": "openui",
+    "OpenUIIntelligentUI": "openui",
     "MCP": "swift-sdk",
     "SystemPackage": "swift-system",
     "CSystem": "swift-system",
@@ -24,15 +29,19 @@ RESOLUTION_ONLY = {
     # The OpenUI macros' compiler plugin: it runs at build time only.
     "swift-syntax",
 }
-# The app, and upstream's Swift OpenUI runtime and Intelligent UI library,
-# which are path dependencies on a local openui checkout (not pinned).
-LOCAL = {"Chat", "ChatKit", "OpenUI", "OpenUILang", "OpenUIMacroSupport", "OpenUIIntelligentUI"}
+# The app's own modules.
+LOCAL = {"Chat", "ChatKit"}
+# With OPENUI_CHECKOUT, openui is a local package, which SwiftPM does not pin.
+OPENUI_IS_LOCAL = bool(os.environ.get("OPENUI_CHECKOUT"))
 
 
 def check_pins():
     pins = json.loads((PACKAGE / "Package.resolved").read_text())["pins"]
     identities = {pin["identity"] for pin in pins}
     required = set(LINKED.values())
+    if OPENUI_IS_LOCAL:
+        required.discard("openui")
+        identities.discard("openui")
     if not required <= identities or identities - required - RESOLUTION_ONLY:
         raise ValueError(f"unexpected resolved packages: {sorted(identities)}")
 

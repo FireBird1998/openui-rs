@@ -1,5 +1,5 @@
 {
-  "originHash" : "8665cdfa91cae089ac8692897406b65971ac5088c9a816fefeedba26cf95dbaf",
+  "originHash" : "ab79486e350c46e50914eae01f414d31d28e3496d029d6045094ac88ed0fb3e0",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -8,6 +8,14 @@
       "state" : {
         "revision" : "e83f076811f32757305b8bf69ac92d05626ffdd7",
         "version" : "1.1.0"
+      }
+    },
+    {
+      "identity" : "openui",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/thesysdev/openui.git",
+      "state" : {
+        "revision" : "73b7d49938b38d1df25f61ec31e1497953254399"
       }
     },
     {

@@ -4,10 +4,16 @@ A sandboxed Mac app that sends the open thread to the Thesys Gateway's Chat
 Completions endpoint and draws each answer natively as it streams, with
 upstream's Swift OpenUI runtime (`packages/swift-lang`, products `OpenUI` and
 `OpenUILang`) and its Intelligent UI library
-(`packages/libraries/intelligent-ui-swift`, `OpenUIIntelligentUI`). Both come
-from a local checkout of thesysdev/openui at `~/thesys/openui`; set
-`OPENUI_CHECKOUT` to build against another checkout. swift-lang needs Swift
-6.4 (Xcode 27). Each answer is drawn by
+(`packages/libraries/intelligent-ui-swift`, `OpenUIIntelligentUI`). SwiftPM
+fetches both by URL from `https://github.com/thesysdev/openui.git`, whose root
+`Package.swift` exposes `OpenUI`, `OpenUILang` and `OpenUIIntelligentUI`.
+Upstream's README says `from: "1.3.0"`, but the repository has no SwiftPM
+release tag (its tags are npm packages'), so the app pins the commit that
+merged both packages, `73b7d49938b38d1df25f61ec31e1497953254399`; move to
+`from: "1.3.0"` once that tag exists. Set `OPENUI_CHECKOUT` to a local
+checkout of thesysdev/openui to build against it instead (SwiftPM then drops
+the `openui` pin from `Package.resolved`; do not commit that). swift-lang
+needs Swift 6.4 (Xcode 27). Each answer is drawn by
 `OpenUIView(program, isStreaming:, state:)` with the library set by
 `.openUILibrary`; the runtime owns the session, and the answer keeps its
 state so entered values survive a redraw. The app does not link the core's
@@ -275,7 +281,14 @@ scripts/chat.sh test       # the chat app's tests
 open --env CHAT_REPLAY_ANSWER="$(cat answer.oui)" target/chat/debug/Chat.app
 ```
 
-## MCP dependencies
+## Dependencies
+
+Upstream's Swift packages come from thesysdev/openui (MIT, `LICENSE`) at
+`73b7d49938b38d1df25f61ec31e1497953254399`, linked: the `OpenUI`,
+`OpenUILang` and `OpenUIIntelligentUI` modules. Their macros need
+swift-syntax 604.0.0 (Apache-2.0 with Swift Runtime Library Exception,
+`LICENSE.txt`), which runs at build time only, as the compiler plugin, and
+is not linked into the app.
 
 The app uses the official MCP Swift SDK 0.12.1. The SDK's code is in an MIT
 to Apache-2.0 licensing transition. Its CC-BY-4.0 documentation is outside
@@ -290,8 +303,8 @@ the shipped app.
 | swift-collections | 1.3.0 | Apache-2.0 with Swift Runtime Library Exception (`LICENSE.txt`) | Resolution only |
 | swift-nio | 2.94.0 | Apache-2.0 (`LICENSE.txt`) | Resolution only |
 
-SwiftPM resolved only swift-atomics, swift-collections and swift-nio in
-addition to the four linked packages. The linkage audit verifies that the
+Besides openui and swift-syntax, SwiftPM resolved only swift-atomics,
+swift-collections and swift-nio in addition to the four linked MCP packages. The linkage audit verifies that the
 Chat executable contains none of those three resolution-only packages.
 
 `scripts/check-viewer.sh` checks the package pins, produces the Chat
