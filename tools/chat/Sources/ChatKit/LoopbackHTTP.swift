@@ -27,11 +27,42 @@ struct LoopbackHTTPResponse {
 final class LoopbackHTTPListener: Sendable {
     typealias Shutdown = @Sendable (_ close: @Sendable () -> Void, _ acknowledge: @Sendable () -> Void) -> Void
     private typealias Handler = @Sendable (LoopbackHTTPRequest) -> LoopbackHTTPResponse
+    /// Arms a connection's deadline: `fire` runs once `after` has passed,
+    /// unless the returned cancel runs first. A seam so tests can count the
+    /// timeout work still pending, apart from the listener's own records.
+    typealias Deadlines = @Sendable (_ after: DispatchTimeInterval, _ fire: @escaping @Sendable () -> Void)
+        -> @Sendable () -> Void
+
+    /// A Dispatch timer per connection. Cancelling it drops its work at once.
+    static let dispatchDeadlines: Deadlines = { after, fire in
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.setEventHandler(handler: fire)
+        timer.schedule(deadline: .now() + after)
+        // Activated before it can be released: Dispatch traps on releasing
+        // a source that was never activated.
+        timer.activate()
+        return { timer.cancel() }
+    }
+
+    private struct Connection {
+        let fd: Int32
+        /// Cancels the timer that shuts the connection down when its time is
+        /// up. The worker calls it as it closes the connection, so no timeout
+        /// work outlives a connection.
+        let cancelDeadline: @Sendable () -> Void
+        /// Still waiting for a whole request, so it can be evicted.
+        var reading = true
+        var evicted = false
+    }
 
     private struct State {
-        var remaining: Int
-        var connections: [UUID: Int32] = [:]
+        /// Connections still to accept; nil for no lifetime budget.
+        var remaining: Int?
+        var nextID: UInt64 = 0
+        var connections: [UInt64: Connection] = [:]
         var handler: Handler?
+
+        var answering: Int { connections.values.count { !$0.reading && !$0.evicted } }
     }
 
     private struct Lifecycle {
@@ -44,26 +75,46 @@ final class LoopbackHTTPListener: Sendable {
     private let lifecycle = Mutex(Lifecycle())
     private let stopped = AsyncThrowingStream<Void, any Error>.makeStream()
     private let shutdown: Shutdown
+    private let deadlines: Deadlines
     private let state: Mutex<State>
     // Releasing a local socket needs no peer response. Allow a second for
     // dispatch, then invalidate the native socket directly from another queue.
     static let shutdownDeadline: DispatchTimeInterval = .seconds(1)
     private static let connectionDeadline: DispatchTimeInterval = .seconds(5)
+    /// Connections served at once. A newcomer past this evicts the oldest
+    /// connection still waiting for its request, so connections that send
+    /// nothing cannot keep a real request out.
+    static let maxConcurrentConnections = 8
+    /// Descriptors held at once, counting evicted ones whose worker has yet
+    /// to close them.
+    private static let maxHeldConnections = 64
     private static let maxHeaderBytes = 16 << 10
     private let maxBodyBytes: Int
 
-    init(port: UInt16 = 0, maxConnections: Int = 16, maxBodyBytes: Int = 0,
+    /// `maxConnections` is a lifetime budget; nil, the default, sets none.
+    /// The sign-in callback sets none: refused requests would use it up, and
+    /// its two-minute wait, the per-connection deadline and the concurrency
+    /// bound already bound its work.
+    init(port: UInt16 = 0, maxConnections: Int? = nil, maxBodyBytes: Int = 0,
          shutdown: @escaping Shutdown = { close, acknowledge in
              close()
              acknowledge()
-         }) {
+         },
+         deadlines: @escaping Deadlines = LoopbackHTTPListener.dispatchDeadlines) {
         self.port = port
         self.shutdown = shutdown
+        self.deadlines = deadlines
         state = Mutex(State(remaining: maxConnections))
         self.maxBodyBytes = maxBodyBytes
     }
 
     deinit { closeSocket() }
+
+    /// Connections whose whole request is with the handler or being answered.
+    var answering: Int { state.withLock { $0.answering } }
+
+    /// Connections held, counting evicted ones whose worker has yet to close them.
+    var held: Int { state.withLock { $0.connections.count } }
 
     func respond(_ handler: @escaping @Sendable (LoopbackHTTPRequest) -> LoopbackHTTPResponse) {
         state.withLock { $0.handler = handler }
@@ -190,40 +241,68 @@ final class LoopbackHTTPListener: Sendable {
     private func closeConnections() {
         state.withLock { state in
             state.remaining = 0
-            for fd in state.connections.values { Darwin.shutdown(fd, SHUT_RDWR) }
+            for connection in state.connections.values { Darwin.shutdown(connection.fd, SHUT_RDWR) }
         }
     }
 
-    private func accept(_ fd: Int32) {
+    /// Takes one connection the socket accepted. Internal so tests can hand
+    /// it connected socket pairs, which need no port.
+    func accept(_ fd: Int32) {
         var enabled: Int32 = 1
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) != -1,
               fcntl(fd, F_SETFL, 0) != -1,
               setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0
         else { Darwin.close(fd); return }
 
-        let id = UUID()
-        let accepted = state.withLock { state in
-            guard state.remaining > 0, state.connections.count < 8 else { return false }
-            state.remaining -= 1
-            state.connections[id] = fd
-            return true
-        }
-        guard accepted else { Darwin.close(fd); return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.connectionDeadline) { [weak self] in
-            self?.state.withLock { state in
-                if let fd = state.connections[id] { Darwin.shutdown(fd, SHUT_RDWR) }
+        let accepted = state.withLock { state -> UInt64? in
+            guard state.remaining.map({ $0 > 0 }) != false,
+                  state.connections.count < Self.maxHeldConnections else { return nil }
+            // At most maxHeldConnections entries, so this scan is bounded.
+            var live = 0
+            var oldestReading: UInt64?
+            for (key, connection) in state.connections where !connection.evicted {
+                live += 1
+                if connection.reading, oldestReading.map({ key < $0 }) != false { oldestReading = key }
             }
+            if live >= Self.maxConcurrentConnections {
+                guard let oldest = oldestReading, let victim = state.connections[oldest] else { return nil }
+                // Its worker wakes, finds no request and closes it.
+                state.connections[oldest]?.evicted = true
+                Darwin.shutdown(victim.fd, SHUT_RDWR)
+            }
+            if let remaining = state.remaining { state.remaining = remaining - 1 }
+            let id = state.nextID
+            state.nextID &+= 1
+            // Armed only for an admitted connection, and it never fires while
+            // this lock is held.
+            let cancelDeadline = deadlines(Self.connectionDeadline) { [weak self] in
+                self?.state.withLock { state in
+                    if let connection = state.connections[id] { Darwin.shutdown(connection.fd, SHUT_RDWR) }
+                }
+            }
+            state.connections[id] = Connection(fd: fd, cancelDeadline: cancelDeadline)
+            return id
         }
+        guard let id = accepted else { Darwin.close(fd); return }
         // Each worker handles one bounded request. Shutdown wakes both recv
         // and send, and only the worker closes the descriptor.
         DispatchQueue.global(qos: .userInitiated).async {
             defer {
                 self.state.withLock { state in
-                    state.connections.removeValue(forKey: id)
+                    state.connections.removeValue(forKey: id)?.cancelDeadline()
                     Darwin.close(fd)
                 }
             }
-            guard let request = self.read(fd), let respond = self.state.withLock({ $0.handler }) else { return }
+            guard let request = self.read(fd) else { return }
+            // A request read in full can no longer be evicted. One evicted
+            // as it completed is dropped unanswered, before the handler can
+            // act on a reply that would never be sent.
+            let respond = self.state.withLock { state -> Handler? in
+                guard state.connections[id]?.evicted == false else { return nil }
+                state.connections[id]?.reading = false
+                return state.handler
+            }
+            guard let respond else { return }
             let response = respond(request)
             if Self.send(response.wireBytes, through: fd) { response.sent() }
         }

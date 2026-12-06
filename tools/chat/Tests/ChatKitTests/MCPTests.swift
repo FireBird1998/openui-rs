@@ -1,5 +1,7 @@
 import AppKit
+import Darwin
 import Foundation
+import MCP
 import SwiftUI
 import Synchronization
 import SwiftTestSupport
@@ -875,6 +877,280 @@ import Testing
             throw MCPFailure.browser
         }
 
+        await #expect(throws: MCPFailure.discovery) {
+            try await client.tools(at: server.endpoint)
+        }
+        #expect(!browserOpened.isSet)
+        #expect(server.registrations.count == 0)
+    }
+
+    // #289: the provider rotates the refresh token, so losing the reply to a
+    // failed Keychain write used to mean signing in again.
+    @Test func aRotatedTokenWhoseSaveFailedIsKeptAndSavedOnTheNextTry() async throws {
+        let server = try await MCPFixture.start(protected: true)
+        defer { server.stop() }
+        let credentials = MemoryMCPStore()
+        _ = try await service(credentials, browser: server.openBrowser).tools(at: server.endpoint)
+        let signedIn = try #require(try credentials.snapshot(server.endpoint))
+
+        server.expireAccessToken()
+        credentials.failNextWrite()
+        await #expect(throws: MCPFailure.credentials) {
+            try await self.service(credentials).tools(at: server.endpoint, interactive: false)
+        }
+        #expect(server.refreshes.count == 1)
+        let keptAfterFailure = try credentials.snapshot(server.endpoint)
+        #expect(keptAfterFailure == signedIn)
+        let heldAfterFirstFailure = Self.holdsUnsavedLogin(credentials, server.endpoint)
+        #expect(heldAfterFirstFailure)
+
+        // The write fails again: nothing is asked of the provider, and the
+        // rotated login is still held.
+        credentials.failNextWrite()
+        await #expect(throws: MCPFailure.credentials) {
+            try await self.service(credentials).tools(at: server.endpoint, interactive: false)
+        }
+        #expect(server.refreshes.count == 1)
+        let heldAfterSecondFailure = Self.holdsUnsavedLogin(credentials, server.endpoint)
+        #expect(heldAfterSecondFailure)
+
+        // The access token from the failed save has expired too, so the next
+        // try can only succeed with the rotated refresh token.
+        server.expireAccessToken()
+        #expect(try await service(credentials).tools(at: server.endpoint, interactive: false).count == 2)
+        #expect(server.refreshes.count == 2)
+        #expect(server.authorizations.count == 1)
+        let heldAfterRefresh = Self.holdsUnsavedLogin(credentials, server.endpoint)
+        #expect(!heldAfterRefresh)
+
+        // What the Keychain holds now is the provider's latest rotation.
+        let relaunched = MemoryMCPStore()
+        let latest = credentials.load(server.endpoint)
+        try relaunched.save(try #require(latest), for: server.endpoint)
+        server.expireAccessToken()
+        #expect(try await service(relaunched).tools(at: server.endpoint, interactive: false).count == 2)
+        #expect(server.refreshes.count == 3)
+        #expect(server.authorizations.count == 1)
+    }
+
+    // The same rule at the seam, with no server: a held login is written
+    // before the next attempt uses it, and stays held while writes fail.
+    @Test func aHeldRefreshIsSavedBeforeTheNextAttemptUsesIt() throws {
+        let endpoint = try #require(URL(string: "https://mcp.example.com/mcp"))
+        let (saved, rotated) = try Self.fakeLogins()
+        let credentials = MemoryMCPStore()
+        try credentials.save(saved, for: endpoint)
+        credentials.attempts.keepUnsaved(rotated, for: endpoint)
+        let authorize = {
+            try MCPAuthorization(endpoint: endpoint, store: credentials, browser: nil, signInAgain: false,
+                                 startCallback: { _, _ in throw MCPFailure.listener })
+        }
+
+        credentials.failNextWrite()
+        #expect(throws: MCPFailure.credentials) { try authorize() }
+        let keptAfterFailure = try credentials.snapshot(endpoint)
+        #expect(keptAfterFailure == (try MemoryMCPStore.encode(saved)))
+        let heldAfterRefusedInit = Self.holdsUnsavedLogin(credentials, endpoint)
+        #expect(heldAfterRefusedInit)
+
+        let authorization = try authorize()
+        let savedOnInit = try credentials.snapshot(endpoint)
+        #expect(savedOnInit == (try MemoryMCPStore.encode(rotated)))
+        let heldAfterInit = Self.holdsUnsavedLogin(credentials, endpoint)
+        #expect(!heldAfterInit)
+        let usesRotatedToken = authorization.authorizationHeader(for: endpoint) == "Bearer fake-rotated-access"
+        #expect(usesRotatedToken)
+    }
+
+    @Test(arguments: [false, true])
+    func removingAServerDropsAHeldRefresh(_ retainingRegistration: Bool) async throws {
+        let endpoint = try #require(URL(string: "https://mcp.example.com/mcp"))
+        let (saved, rotated) = try Self.fakeLogins()
+        let credentials = MemoryMCPStore()
+        try credentials.save(saved, for: endpoint)
+        credentials.attempts.keepUnsaved(rotated, for: endpoint)
+
+        try await service(credentials).remove(endpoint, retainingRegistration: retainingRegistration)
+        let heldAfterRemove = Self.holdsUnsavedLogin(credentials, endpoint)
+        #expect(!heldAfterRemove)
+        let stillSaved = Self.holdsLogin(credentials, endpoint)
+        #expect(!stillSaved)
+        let keptRegistration = credentials.attempts.registration(for: endpoint) == rotated.registration
+        #expect(keptRegistration == retainingRegistration)
+        let anyRegistration = credentials.attempts.registration(for: endpoint) != nil
+        #expect(anyRegistration == retainingRegistration)
+    }
+
+    // These answer with a Bool, kept in a local before each expectation, so
+    // that a failed expectation records no login: Swift Testing records the
+    // values it compares, and a login holds its tokens.
+    private static func holdsUnsavedLogin(_ credentials: MemoryMCPStore, _ endpoint: URL) -> Bool {
+        credentials.attempts.unsavedLogin(for: endpoint) != nil
+    }
+
+    private static func holdsLogin(_ credentials: MemoryMCPStore, _ endpoint: URL) -> Bool {
+        credentials.load(endpoint) != nil
+    }
+
+    /// A saved login and its refreshed replacement, with made-up values.
+    private static func fakeLogins() throws -> (saved: MCPLogin, rotated: MCPLogin) {
+        let issuer = try #require(URL(string: "https://auth.example.com"))
+        let registration = MCPRegistration(
+            issuer: issuer, tokenEndpoint: issuer.appending(path: "token"),
+            redirect: try #require(URL(string: "http://127.0.0.1:49152/callback")),
+            clientID: "fake-client", method: "none", clientSecret: nil, secretExpiry: nil)
+        func login(_ name: String) -> MCPLogin {
+            MCPLogin(registration: registration, token: OAuthAccessToken(
+                value: "fake-\(name)-access", tokenType: "Bearer", expiresAt: Date().addingTimeInterval(3600),
+                scopes: [], authorizationServer: issuer, refreshToken: "fake-\(name)-refresh", clientID: "fake-client"))
+        }
+        return (login("retired"), login("rotated"))
+    }
+
+    @Test func removingAServerDropsARotatedTokenWhoseSaveFailed() async throws {
+        let server = try await MCPFixture.start(protected: true)
+        defer { server.stop() }
+        let credentials = MemoryMCPStore()
+        _ = try await service(credentials, browser: server.openBrowser).tools(at: server.endpoint)
+        server.expireAccessToken()
+        credentials.failNextWrite()
+        await #expect(throws: MCPFailure.credentials) {
+            try await self.service(credentials).tools(at: server.endpoint, interactive: false)
+        }
+        let heldAfterFailure = Self.holdsUnsavedLogin(credentials, server.endpoint)
+        try #require(heldAfterFailure)
+
+        try await service(credentials).remove(server.endpoint)
+        let heldAfterRemove = Self.holdsUnsavedLogin(credentials, server.endpoint)
+        #expect(!heldAfterRemove)
+        let stillSaved = Self.holdsLogin(credentials, server.endpoint)
+        #expect(!stillSaved)
+        await #expect(throws: MCPFailure.signInRequired) {
+            try await self.service(credentials).tools(at: server.endpoint, interactive: false)
+        }
+        #expect(server.refreshes.count == 1)
+    }
+
+    enum JunkConnection: CaseIterable {
+        /// Connects and sends nothing, as a browser's speculative preconnect does.
+        case idle
+        /// Sends a whole request the callback refuses, such as a favicon request.
+        case refusedRequest
+    }
+
+    // #289: the callback used to accept 16 connections in all and 8 at once,
+    // so 20 junk connections left the real redirect nowhere to land.
+    @Test(arguments: JunkConnection.allCases)
+    func twentyJunkConnectionsDoNotHoldUpTheRealCallback(_ junk: JunkConnection) async throws {
+        let callback = try await MCPCallback.start(state: "fixture-state", preferred: nil)
+        let port = try #require(callback.redirect.port.flatMap(UInt16.init(exactly:)))
+        let real = try #require(URL(string: callback.redirect.absoluteString + "?code=fixture-code&state=fixture-state"))
+        let held = HeldSockets()
+        defer {
+            held.closeAll()
+            callback.stop()
+        }
+        let code = try await callback.waitForCode(opening: real) { url in
+            for _ in 0..<20 {
+                switch junk {
+                case .idle:
+                    held.add(try await Self.connectToLoopback(port))
+                case .refusedRequest:
+                    #expect(try await Self.exchange("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n",
+                                                    onLoopbackPort: port).hasPrefix("HTTP/1.1 400 "))
+                }
+            }
+            let session = URLSession(configuration: MCPHTTP.configuration())
+            defer { session.invalidateAndCancel() }
+            let (_, response) = try await session.data(from: url)
+            #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        }
+        #expect(code == "fixture-code")
+    }
+
+    @concurrent nonisolated private static func connectToLoopback(_ port: UInt16) async throws -> Int32 {
+        let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { throw MCPFailure.listener }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        let connected = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0 &&
+            withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                }
+            }
+        guard connected else {
+            Darwin.close(fd)
+            throw MCPFailure.listener
+        }
+        return fd
+    }
+
+    /// Sends `request` on a connection of its own and returns what came back
+    /// before the listener closed it (empty if it was closed unanswered).
+    @concurrent nonisolated private static func exchange(_ request: String, onLoopbackPort port: UInt16) async throws -> String {
+        let fd = try await connectToLoopback(port)
+        defer { Darwin.close(fd) }
+        let bytes = Array(request.utf8)
+        guard bytes.withUnsafeBytes({ send(fd, $0.baseAddress, $0.count, 0) }) == bytes.count else { return "" }
+        var reply: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        for _ in 0..<16 {
+            let count = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+            guard count > 0 else { break }
+            reply += chunk.prefix(count)
+        }
+        return String(decoding: reply, as: UTF8.self)
+    }
+
+    enum NamedLocalAddress: CaseIterable {
+        case resourceMetadata, authorization, registration, token
+    }
+
+    // #289: a name that resolves to a local address used to pass, since only
+    // a literal IP was checked. `localhost` resolves without the network.
+    @Test(arguments: NamedLocalAddress.allCases)
+    func discoveryRefusesANameThatResolvesToALocalAddress(_ advertised: NamedLocalAddress) async throws {
+        let probe = try TCPProbe()
+        let local = try #require(URL(string: "https://localhost:\(probe.port)/oauth"))
+        let advertising: MCPFixture.Advertised? = switch advertised {
+        case .resourceMetadata: .resourceMetadata(local)
+        case .registration: .registration(local)
+        case .token: .token(local)
+        case .authorization: nil
+        }
+        let server = try await MCPFixture.start(protected: true, authorizationEndpoint: advertised == .authorization ? local : nil,
+                                                advertising: advertising)
+        defer { server.stop() }
+        let browserOpened = Flag()
+        let client = service { _ in
+            browserOpened.set()
+            throw MCPFailure.browser
+        }
+
+        await #expect(throws: advertised == .registration ? MCPFailure.registration : .discovery) {
+            try await client.tools(at: server.endpoint)
+        }
+        #expect(!browserOpened.isSet)
+        #expect(server.registrations.count == 0)
+        #expect(!probe.wasConnected())
+    }
+
+    @Test(arguments: ["https://127.0.0.1/authorize", "https://[::1]/authorize", "https://[::ffff:192.168.0.1]/authorize",
+                      "https://0.0.0.0/authorize", "https://[fd00::1]/authorize"])
+    func discoveryRefusesALiteralLocalAddress(_ address: String) async throws {
+        let local: URL = try #require(URL(string: address))
+        let server = try await MCPFixture.start(protected: true, authorizationEndpoint: local)
+        defer { server.stop() }
+        let browserOpened = Flag()
+        let client = service { _ in
+            browserOpened.set()
+            throw MCPFailure.browser
+        }
         await #expect(throws: MCPFailure.discovery) {
             try await client.tools(at: server.endpoint)
         }

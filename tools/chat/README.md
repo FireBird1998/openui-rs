@@ -114,7 +114,10 @@ and no key).
 
 Chat reuses a dynamic client registration with its issuing authorization
 server and original loopback redirect. A failed Keychain write keeps the
-registration in memory for a retry while Chat is running. An expired client
+registration in memory for a retry while Chat is running. A token refresh
+whose Keychain write fails is kept in memory the same way (#289): a provider
+that rotates refresh tokens has already retired the saved one. The next
+attempt saves it before using it, and removing the server drops it. An expired client
 secret requires a replacement, and the previous saved grant stays in place
 until that replacement signs in and saves successfully.
 [MCP client registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration#authorization-server-binding) ·
@@ -343,3 +346,36 @@ stored answer past the limit when a thread is reopened. The network clients appl
   a normal shutdown took a median of 41 µs idle and 68 µs under load, and at
   most 0.756 ms idle and 4.8 ms under load. The maintainer approved this
   one-second value on 2026-11-25.
+- The sign-in callback listener serves 8 connections at once
+  (`LoopbackHTTPListener.maxConcurrentConnections`), gives each 5 seconds
+  and 16 KiB of request head, and since #289 sets no limit on connections in
+  all. Each connection's 5-second timer is cancelled when the connection
+  closes, so short connections leave no timeout work behind. When all 8 are taken, a new connection evicts the oldest one that has
+  yet to send a whole request. Connections that send nothing (a browser's
+  preconnect) or a refused request (a favicon) therefore cannot keep the
+  real redirect out until the two-minute wait ends. Until #289 the listener
+  took 16 connections in all and refused a ninth open one.
+
+### OAuth addresses
+
+Sign-in requests, and opens in the browser, only addresses that
+`MCPAuthorization` admits: HTTPS, or plain HTTP to the `127.0.0.1` host of
+an `http://127.0.0.1` server address. The host of an HTTPS URL must be
+public. A literal address is checked as written, and since #289 a name is
+looked up first and every address it resolves to is checked. The
+resource metadata, authorization server metadata, authorization,
+registration and token URLs are all checked this way. The refused ranges
+are listed on `MCPHostAddress.isPublic`: private, loopback, link-local
+(including cloud metadata at 169.254.169.254), CGNAT, IPv6 unique local and
+link-local, and IPv6 addresses that embed an IPv4 address from those ranges
+(mapped, compatible or NAT64); an embedded public IPv4 address is public. Before #289 loopback and
+`0.0.0.0` were admitted, and a name was never looked up.
+
+Image and HtmlView have no such rule. A photo URL may name any host, and
+an HtmlView page may load images from any HTTPS host. That matches upstream,
+where the browser loads both (an image, and the page in an iframe). Those
+requests are plain GETs that carry no credentials the app holds. During sign-in the app
+sends requests itself to addresses a remote server chose: a registration
+POST, an authorization code and verifier, and refresh tokens. The person
+never sees those addresses, so a server could otherwise aim them at this
+Mac or its local network.

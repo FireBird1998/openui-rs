@@ -83,6 +83,16 @@
 - Swift Intelligent UI Image removes an address's `.` and `..` path
   segments, as a browser does, including the `%2e` spellings (#288). Link
   uses the same address rules.
+
+- Chat's MCP sign-in fixes three faults (#289). A token refresh that the
+  provider accepted but the Keychain failed to save is kept in memory and
+  saved on the next try, so the person no longer has to sign in again. Junk
+  connections to the sign-in callback no longer keep out the browser's real
+  redirect: the callback has no limit on connections in all, and a new
+  connection evicts the oldest one still waiting for its request. OAuth
+  discovery, registration and token URLs are now checked against private
+  and local addresses after the name is looked up, not only when the host is
+  a literal IP. Loopback and `0.0.0.0` are now refused too.
 - The Swift Intelligent UI library draws `Svg` with `Circle`, `Ellipse`,
   `Rect`, `Line`, `Path`, `Polyline`, `Polygon`, `SvgText` and `G` (#182).
   Every attribute goes through upstream's checks, and anything they refuse

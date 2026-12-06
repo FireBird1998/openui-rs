@@ -5,6 +5,52 @@ import OpenUI
 import Synchronization
 @testable import ChatKit
 
+/// Loopback sockets a test keeps open until it ends.
+final class HeldSockets: Sendable {
+    private let descriptors = Mutex<[Int32]>([])
+    func add(_ fd: Int32) { descriptors.withLock { $0.append(fd) } }
+    func closeAll() {
+        for fd in descriptors.withLock({ held in defer { held = [] }; return held }) { Darwin.close(fd) }
+    }
+}
+
+/// A TCP port on 127.0.0.1 that never answers. It tells whether anything
+/// connected to it, without accepting a connection while a test runs.
+final class TCPProbe {
+    let port: UInt16
+    private let fd: Int32
+
+    init() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { throw MCPFailure.listener }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        var size = socklen_t(address.sin_len)
+        let bound = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, size) == 0 && listen(fd, 16) == 0 && getsockname(fd, $0, &size) == 0
+            }
+        }
+        guard bound, fcntl(fd, F_SETFL, O_NONBLOCK) != -1 else {
+            Darwin.close(fd)
+            throw MCPFailure.listener
+        }
+        self.fd = fd
+        port = UInt16(bigEndian: address.sin_port)
+    }
+
+    deinit { Darwin.close(fd) }
+
+    func wasConnected() -> Bool {
+        let accepted = accept(fd, nil, nil)
+        guard accepted >= 0 else { return false }
+        Darwin.close(accepted)
+        return true
+    }
+}
+
 /// A real HTTP endpoint in the test process. It implements two pages of
 /// Streamable HTTP tools, RFC discovery and a synthetic OAuth provider.
 final class MCPFixture: Sendable {
@@ -39,17 +85,25 @@ final class MCPFixture: Sendable {
     private let oversized: Bool
     private let toolListFailure: ToolListFailure?
     private let authorizationEndpoint: URL?
+    private let advertised: Advertised?
     private let beforeRegistrationReply: @Sendable () -> Void
+
+    /// One OAuth address the fixture advertises in place of its own.
+    enum Advertised: Sendable {
+        case resourceMetadata(URL), registration(URL), token(URL)
+    }
 
     static func start(protected: Bool = false, toolNames: [String] = ["lookup", "search"],
                       oversized: Bool = false, toolListFailure: ToolListFailure? = nil,
-                      authorizationEndpoint: URL? = nil, beforeRegistrationReply: @escaping @Sendable () -> Void = {}) async throws -> MCPFixture {
+                      authorizationEndpoint: URL? = nil, advertising advertised: Advertised? = nil,
+                      beforeRegistrationReply: @escaping @Sendable () -> Void = {}) async throws -> MCPFixture {
         let listener = LoopbackHTTPListener(maxConnections: 80, maxBodyBytes: 32 << 10)
         do {
             let origin = try listener.start()
             let server = MCPFixture(listener: listener, origin: origin, protected: protected,
                                     toolNames: toolNames, oversized: oversized, toolListFailure: toolListFailure,
-                                    authorizationEndpoint: authorizationEndpoint, beforeRegistrationReply: beforeRegistrationReply)
+                                    authorizationEndpoint: authorizationEndpoint, advertised: advertised,
+                                    beforeRegistrationReply: beforeRegistrationReply)
             listener.respond { [weak server] request in
                 server?.response(to: request) ?? .init(status: 503)
             }
@@ -62,7 +116,8 @@ final class MCPFixture: Sendable {
 
     private init(listener: LoopbackHTTPListener, origin: URL, protected: Bool,
                  toolNames: [String], oversized: Bool, toolListFailure: ToolListFailure?,
-                 authorizationEndpoint: URL?, beforeRegistrationReply: @escaping @Sendable () -> Void) {
+                 authorizationEndpoint: URL?, advertised: Advertised?,
+                 beforeRegistrationReply: @escaping @Sendable () -> Void) {
         self.listener = listener
         self.origin = origin
         endpoint = origin.appending(path: "mcp")
@@ -71,6 +126,7 @@ final class MCPFixture: Sendable {
         self.oversized = oversized
         self.toolListFailure = toolListFailure
         self.authorizationEndpoint = authorizationEndpoint
+        self.advertised = advertised
         self.beforeRegistrationReply = beforeRegistrationReply
     }
 
@@ -215,8 +271,10 @@ final class MCPFixture: Sendable {
                 request.headers["authorization"] == "Bearer synthetic-access-\(state.generation)"
             }
             if isProtected && !authenticated {
+                var metadata = origin.appending(path: "resource-metadata")
+                if case .resourceMetadata(let url) = advertised { metadata = url }
                 return .init(status: 401, headers: [
-                    "WWW-Authenticate": "Bearer resource_metadata=\"\(origin.appending(path: "resource-metadata"))\""
+                    "WWW-Authenticate": "Bearer resource_metadata=\"\(metadata)\""
                 ])
             }
             return rpc(request.body)
@@ -224,11 +282,15 @@ final class MCPFixture: Sendable {
             let issuer = state.withLock { $0.issuerOverride } ?? origin
             return json(["resource": endpoint.absoluteString, "authorization_servers": [issuer.absoluteString]])
         case ("GET", "/.well-known/oauth-authorization-server"):
+            var registration = origin.appending(path: "register")
+            var token = origin.appending(path: "token")
+            if case .registration(let url) = advertised { registration = url }
+            if case .token(let url) = advertised { token = url }
             return json([
                 "issuer": origin.absoluteString,
                 "authorization_endpoint": (authorizationEndpoint ?? origin.appending(path: "authorize")).absoluteString,
-                "registration_endpoint": origin.appending(path: "register").absoluteString,
-                "token_endpoint": origin.appending(path: "token").absoluteString, "code_challenge_methods_supported": ["S256"],
+                "registration_endpoint": registration.absoluteString,
+                "token_endpoint": token.absoluteString, "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": ["none"],
             ])
         case ("POST", "/register"):

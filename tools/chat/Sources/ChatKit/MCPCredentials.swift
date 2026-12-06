@@ -26,11 +26,13 @@ protocol MCPCredentialStore: Sendable {
 }
 
 /// Serializes credential changes by server across services sharing the store.
-/// Holds only registrations that have yet to reach the Keychain.
+/// Holds only registrations and refreshed logins that have yet to reach the
+/// Keychain.
 final class MCPLoginAttempts: Sendable {
     private struct State {
         var busy: Set<URL> = []
         var pending: [URL: MCPRegistration] = [:]
+        var unsaved: [URL: MCPLogin] = [:]
     }
     private let state = Mutex(State())
 
@@ -48,6 +50,17 @@ final class MCPLoginAttempts: Sendable {
 
     func remember(_ registration: MCPRegistration?, for server: URL) {
         state.withLock { $0.pending[server] = registration }
+    }
+
+    /// A refreshed login the provider issued but the Keychain refused. A
+    /// provider that rotates refresh tokens has retired the saved one, so
+    /// until a save succeeds this is the server's only working grant.
+    func unsavedLogin(for server: URL) -> MCPLogin? {
+        state.withLock { $0.unsaved[server] }
+    }
+
+    func keepUnsaved(_ login: MCPLogin?, for server: URL) {
+        state.withLock { $0.unsaved[server] = login }
     }
 }
 
