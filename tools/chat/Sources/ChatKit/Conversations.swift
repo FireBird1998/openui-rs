@@ -203,11 +203,19 @@ actor ThesysConversations {
         return ChatMessage(role, text)
     }
 
+    static let keyChanged = "Your Thesys API key changed. Open your threads again."
+
+    /// Whether the saved key is still the one `credential` holds: false once
+    /// the person replaced or removed it (#299).
+    func holds(_ credential: ConversationCredential) -> Bool {
+        (try? ThesysGateway.key(from: keyStore)).map { $0.utf8.elementsEqual(credential.key.utf8) } ?? false
+    }
+
     func scopedCredential() throws -> ConversationCredential {
         let key = try ThesysGateway.key(from: keyStore)
         let digest = SHA256.hash(data: Data(key.utf8))
         guard keyScope == nil || keyScope == digest else {
-            throw GatewayError("Your Thesys API key changed. Open your threads again.")
+            throw GatewayError(Self.keyChanged)
         }
         keyScope = digest
         return ConversationCredential(key)

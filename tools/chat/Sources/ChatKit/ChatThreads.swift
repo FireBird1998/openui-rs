@@ -27,6 +27,11 @@ final class ConversationLink {
         try await storage.scopedCredential()
     }
 
+    /// Whether the saved key is still the one `credential` holds.
+    func holds(_ credential: ConversationCredential) async -> Bool {
+        await storage.holds(credential)
+    }
+
     nonisolated func answer(_ request: ChatRequest, credential: ConversationCredential) -> ThesysGateway.Answer {
         gateway.answer(request, credential: credential)
     }

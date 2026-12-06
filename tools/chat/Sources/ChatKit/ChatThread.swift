@@ -224,6 +224,11 @@ public final class ChatThread {
                                           tools: offered.map(\.function))
                 let calls: [ToolCall]
                 if let conversation, let credential {
+                    // A key replaced during the answer ends it: nothing more
+                    // is asked for under the old one (#299).
+                    guard await conversation.holds(credential) else {
+                        throw GatewayError(ThesysConversations.keyChanged)
+                    }
                     calls = try await Self.read(conversation.answer(request, credential: credential), into: receive)
                 } else {
                     calls = try await Self.read(gateway.events(request), into: receive)
@@ -268,6 +273,12 @@ public final class ChatThread {
         // An empty answer is not saved, unless it tells the person something.
         if current?.isEmpty == true && current?.notice == nil { turns.removeLast() }
         let messages = turns.dropFirst(committedCount).flatMap(\.messages)
+        // Nor is the answer saved under a key the person has replaced, even
+        // one stopped because of it (#299).
+        guard await conversation.holds(credential) else {
+            error = ThesysConversations.keyChanged
+            return
+        }
         do {
             if try await conversation.save(messages, title: user.text, credential: credential,
                                            applyStored: confirmStored) {

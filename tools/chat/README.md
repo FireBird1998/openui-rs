@@ -67,6 +67,10 @@ message.
    selection is shared and saved. The app follows macOS appearance until you
    flip the toggle, then remembers the chosen light or dark theme.
 
+Saving a new key, or removing it, while an answer is arriving stops that
+answer: no further request is made under the old key, and the answer is not
+saved to the thread (#299). The callout says the key changed.
+
 After a rebuild the app's ad hoc signature changes, so macOS may ask once for
 your login password before the app reads the key: choose **Always Allow**.
 

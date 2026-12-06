@@ -443,22 +443,79 @@ import Synchronization
         let chats = try await workspace(transport, keyStore: store)
         await chats.loadThreads()
         await chats.open("created")
+        let requestCount = transport.sent.count
         store.switchAfterNextRead()
         #expect(chats.thread.send("Next"))
         await chats.thread.waitUntilIdle()
 
-        #expect(chats.thread.error == nil)
-        #expect(try replay(in: transport) == ["First", recordedAnswer, "Next"])
-        #expect(transport.sent.suffix(2).allSatisfy {
-            $0.value(forHTTPHeaderField: "Authorization") == "Bearer \(testKey)"
-        })
-        #expect(appends(in: transport).count == 1)
+        // The key changed after the thread read it, so nothing is sent under
+        // either key (#299): not the old key, which the person replaced, and
+        // not the new one, which the thread's history does not belong to.
+        #expect(chats.thread.error == "Your Thesys API key changed. Open your threads again.")
+        #expect(transport.sent.count == requestCount)
+        #expect(appends(in: transport).isEmpty)
 
-        let requestCount = transport.sent.count
         #expect(chats.thread.send("Wrong scope"))
         await chats.thread.waitUntilIdle()
         #expect(chats.thread.error == "Your Thesys API key changed. Open your threads again.")
         #expect(transport.sent.count == requestCount)
+    }
+
+    // #299: replacing the key while a reply arrives stops everything under
+    // the old key, the reply's final save included. `stops` is what the
+    // app's window does as well, on the key change.
+    @Test(arguments: [false, true])
+    func aKeyReplacedMidReplyMakesNoRequestOrSaveUnderTheOldKey(stops: Bool) async throws {
+        let keyStore = InMemoryKeyStore(testKey)
+        let release = Flag()
+        // The answer's text, then the body waits, before its `[DONE]`.
+        var answer = try Recording.named("workspace-answer")
+        answer.chunks = answer.chunks.map { $0.replacingOccurrences(of: "data: [DONE]\n\n", with: "") }
+        answer.chunks.append("")
+        answer.hold = true
+        answer.release = release
+        let transport = try RecordedTransport(.named("threads-token"), .named("workspace-list"),
+                                              .named("workspace-items"), answer, .named("threads-appended"))
+        let chats = try await workspace(transport, keyStore: keyStore)
+        await chats.loadThreads()
+        await chats.open("created")
+        #expect(chats.thread.send("Next"))
+        try #require(await eventually { transport.holding.isSet })
+        let sent = transport.sent.count
+        keyStore.save("replaced-test-key")
+        if stops { chats.thread.stop() }
+        release.set()
+        await chats.thread.waitUntilIdle()
+
+        #expect(transport.sent.count == sent)
+        #expect(appends(in: transport).isEmpty)
+        #expect(chats.thread.error == ThesysConversations.keyChanged)
+    }
+
+    @Test func aKeyReplacedDuringAToolCallMakesNoFurtherModelCall() async throws {
+        let keyStore = InMemoryKeyStore(testKey)
+        let lookup = offered("lookup")
+        let toolbox = FakeToolbox([lookup])
+        toolbox.holds = ["lookup"]
+        let transport = try RecordedTransport(.named("threads-token"), .named("workspace-list"),
+                                              .named("workspace-items"), toolCallReply(lookup, id: "call_1"),
+                                              .named("workspace-answer"), .named("threads-appended"))
+        let chats = ChatThreads(library: try ChatLibrary.intelligentUI(),
+                                gateway: ThesysGateway(keyStore: keyStore, transport: transport),
+                                storage: ThesysConversations(keyStore: keyStore, transport: transport),
+                                preferences: ChatPreferences(store: MemoryPreferences()), toolbox: toolbox)
+        await chats.loadThreads()
+        await chats.open("created")
+        #expect(chats.thread.send("Look it up"))
+        try #require(await eventually { toolbox.holding })
+        let sent = transport.sent.count
+        keyStore.save("replaced-test-key")
+        toolbox.release()
+        await chats.thread.waitUntilIdle()
+
+        #expect(transport.sent.count == sent)
+        #expect(appends(in: transport).isEmpty)
+        #expect(chats.thread.error == ThesysConversations.keyChanged)
     }
 
     private func appends(in transport: RecordedTransport) -> [URLRequest] {
