@@ -248,6 +248,22 @@ called Test" (Chat asks first; try Decline, then Always allow). Open
 and check the timeline is still there. Revoke the permission in Settings and
 ask again. Press stop while a prompt waits.
 
+### A drawn answer's own queries and mutations (#156): not yet
+
+A drawn answer's `Query` and `Mutation` do not reach the MCP tools yet:
+no `.openUITools` provider is set, so, as in the template, a query keeps its
+defaults and a mutation does nothing. Swift-lang can take a provider, but
+the model would also have to be told about the tools, and the prompt cannot
+say so. The system message is a fixed copy of lang-core's prompt for the
+library without tools; lang-core's `generateSystemPrompt` with `tools` adds
+the tool list and also turns on its Query, Mutation, Data Workflow and
+filter sections and changes its verification rules. The Swift runtime has
+no prompt generator, the app has no backend, and it no longer links the
+core's binding (whose `crates/openui-lang/src/prompt.rs` has one), so there
+is no way here to write that prompt. Unblocking it needs one of: a backend
+that runs `generateSystemPrompt`, the binding's prompt generator linked
+again, or a prompt generator in swift-lang upstream.
+
 ## How it is built and tested
 
 - `Sources/ChatKit/KeyStore.swift`: the key store interface and its Keychain

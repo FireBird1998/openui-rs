@@ -59,3 +59,5 @@ the chat app with the package and the Viewer.
 (2026-11-25: since #154, the sandbox also allows incoming connections for the MCP browser hand-back, which listens on 127.0.0.1 during sign-in.)
 
 (2026-12-02: on branch `chat/openui-swift-runtime`, the app draws with upstream's Swift OpenUI runtime and Intelligent UI library from a local openui checkout instead of OpenUINative, sends that library's lang-core prompt in full prompt mode, and no longer links the binding. The Settings prompt-mode choice is gone.)
+
+(2026-12-06: upstream's Swift packages now come by URL from thesysdev/openui, pinned to commit 73b7d4993 for want of a SwiftPM release tag, instead of a local checkout, so CI builds the app; `OPENUI_CHECKOUT` still names a local checkout for local work.)

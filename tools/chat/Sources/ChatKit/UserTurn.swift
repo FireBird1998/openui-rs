@@ -49,7 +49,7 @@ struct FormData {
         }
     }
 
-    // Context has already passed the binding's size and depth checks.
+    // Context is a value from a press in a drawn answer (`ChatAction`).
     private static func display(_ value: JSONValue) -> String {
         switch value {
         case let .string(text): text
