@@ -623,6 +623,75 @@ private let results = [
         #expect(lastAnswer(chat)?.notice == Template.toolCallLimit(asked: 65))
     }
 
+    // MARK: What the person approves
+
+    @Test func invisibleAndDirectionChangingCharactersInArgumentsAreShownEscaped() async throws {
+        let hidden = ["\u{202E}", "\u{202A}", "\u{2066}", "\u{2069}", "\u{200F}", "\u{061C}", "\u{2028}", "\u{2029}",
+                      "\u{0085}", "\u{009B}", "\u{007F}", "\u{200B}"]
+        let title = "ok" + hidden.joined() + "fdp.exe"
+        let arguments = JSONValue.object([("title", .string(title)), ("bell", .string("\u{0007}"))]).compact
+        let transport = RecordedTransport(toolCallReply(createPage, id: "call_1", arguments: arguments))
+        let toolbox = FakeToolbox([createPage])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Make a page")
+        let approval = try #require(await eventually { chat.pendingApproval != nil } ? chat.pendingApproval : nil)
+        let shown = approval.arguments
+        for scalar in hidden.flatMap(\.unicodeScalars) {
+            #expect(!shown.unicodeScalars.contains(scalar), "U+\(String(scalar.value, radix: 16))")
+            #expect(shown.contains("\\u{" + String(format: "%04X", scalar.value) + "}"), "\(shown)")
+        }
+        // A C0 control is already written escaped by JSON.
+        #expect(shown.contains(#"\u0007"#))
+        #expect(shown.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7F })
+        chat.stop()
+        await chat.waitUntilIdle()
+    }
+
+    @Test func argumentsWithADuplicateKeyAreRefusedAsAMalformedCall() async throws {
+        let duplicates = [#"{"title":"Safe","title":"Delete everything"}"#,
+                          #"{"page":{"id":1,"id":2}}"#,
+                          #"{"list":[{"a":1},{"b":1,"b":2}]}"#,
+                          // Two keys a Swift dictionary merges: é and e + combining acute.
+                          "{\"caf\u{E9}\":1,\"cafe\u{301}\":2}"]
+        let transport = RecordedTransport(duplicates.enumerated().map {
+            toolCallReply(createPage, id: "call_\($0.offset)", arguments: $0.element)
+        } + [try .named("streamed-answer")])
+        let toolbox = FakeToolbox([createPage])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Make a page")
+        await chat.waitUntilIdle()
+        #expect(toolbox.calls.isEmpty)
+        #expect(lastAnswer(chat)?.steps.map(\.status) == Array(repeating: .failed, count: duplicates.count))
+        #expect(lastAnswer(chat)?.steps.allSatisfy { $0.result == ChatThread.duplicateKeyArguments } == true)
+        // Distinct keys still run.
+        #expect(!(try JSONValue.parse(#"{"a":{"x":1},"b":{"x":2}}"#)).hasDuplicateKey)
+    }
+
+    @Test func aPressForOnePromptCannotAnswerTheNext() async throws {
+        let transport = RecordedTransport(toolCallReply(createPage, id: "call_1"), toolCallReply(createPage, id: "call_1"),
+                                          try .named("streamed-answer"))
+        let toolbox = FakeToolbox([createPage])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Make two pages")
+        let first = try #require(await eventually { chat.pendingApproval != nil } ? chat.pendingApproval : nil)
+        chat.allow(first)
+        try #require(await eventually { chat.pendingApproval != nil && chat.pendingApproval?.id != first.id })
+        // The second prompt has the same step ID, yet is another prompt.
+        let second = try #require(chat.pendingApproval)
+        #expect(second.stepID == first.stepID)
+        // A second press of the first prompt's Allow does nothing.
+        chat.allow(first)
+        chat.allowAlways(first)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(chat.pendingApproval?.id == second.id)
+        #expect(toolbox.calls.count == 1)
+        #expect(toolbox.allowed.isEmpty)
+        chat.decline(second)
+        await chat.waitUntilIdle()
+        #expect(toolbox.calls.count == 1)
+        #expect(lastAnswer(chat)?.steps.map(\.status) == [.finished, .declined])
+    }
+
     // MARK: Acceptance criterion 4
 
     @Test func stopDuringAToolCallEndsTheTurnCleanly() async throws {
@@ -829,6 +898,26 @@ private let results = [
             ToolCall(id: "call_lookup", name: tools[0].alias, arguments: #"{"city":"Paris"}"#),
             ToolCall(id: "call_search", name: tools[1].alias, arguments: #"{"q":"museums"}"#),
         ])])
+    }
+
+    @Test func aChoiceWhoseIndexIsNotZeroIsIgnored() async throws {
+        let lookup = offered("lookup")
+        let call = #"{"index":0,"id":"call_1","type":"function","function":{"name":""# + lookup.alias
+            + #"","arguments":"{}"}}"#
+        let chunks = [
+            #"data: {"choices":[{"index":1,"delta":{"content":"B"}},{"index":0,"delta":{"content":"A"}}]}"#,
+            #"data: {"choices":[{"index":2,"delta":{"tool_calls":["# + call + "]}}]}",
+            #"data: {"choices":[{"index":1,"delta":{"content":"C"},"finish_reason":"tool_calls"}]}"#,
+            #"data: {"choices":[{"index":0,"delta":{"content":"D"}}]}"#,
+            #"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+            "data: [DONE]",
+        ].map { $0 + "\n\n" }
+        let gateway = ThesysGateway(keyStore: InMemoryKeyStore(testKey),
+                                    transport: RecordedTransport(Recording(status: 200, chunks: chunks)))
+        var events: [GatewayEvent] = []
+        for try await event in gateway.events(ChatRequest(model: "m", messages: [],
+                                                          tools: [lookup.function])) { events.append(event) }
+        #expect(events == [.text("A"), .text("D")])
     }
 
     @Test func theTextOnlyAnswerIgnoresToolCalls() async throws {

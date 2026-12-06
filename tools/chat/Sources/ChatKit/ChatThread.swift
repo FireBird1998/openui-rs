@@ -310,6 +310,12 @@ public final class ChatThread {
                 turn.finishStep(step, .failed, result: "Error: The tool's arguments are not a JSON object.")
                 continue
             }
+            // A key written twice is a malformed call: the person would see
+            // both values and the tool get only one.
+            guard !arguments.hasDuplicateKey else {
+                turn.finishStep(step, .failed, result: Self.duplicateKeyArguments)
+                continue
+            }
             // Settings may have refreshed or disabled the tool since the
             // answer began: whether it asks is decided by the tool as it is
             // now, not by the read-only hint the answer started with.
@@ -363,6 +369,8 @@ public final class ChatThread {
         if stopRequested || Task.isCancelled { throw CancellationError() }
     }
 
+    static let duplicateKeyArguments = "Error: The tool's arguments name the same key twice."
+
     /// A call's arguments: a JSON object, or no text at all for none.
     private static func arguments(_ text: String) -> JSONValue? {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .object([]) }
@@ -408,12 +416,19 @@ public final class ChatThread {
         case allow, allowAlways, decline, stopped
     }
 
-    /// Runs the waiting tool once.
-    public func allow() { resolveApproval(.allow) }
+    /// Runs the waiting tool once. Given the prompt it answers, it does
+    /// nothing unless that prompt is still the one waiting, so a press meant
+    /// for one prompt never answers the next.
+    public func allow(_ approval: ToolApproval? = nil) { answer(.allow, to: approval) }
     /// Runs the waiting tool, and from now on this server's tool runs without asking.
-    public func allowAlways() { resolveApproval(.allowAlways) }
+    public func allowAlways(_ approval: ToolApproval? = nil) { answer(.allowAlways, to: approval) }
     /// Sends the model a refusal as the waiting tool's result.
-    public func decline() { resolveApproval(.decline) }
+    public func decline(_ approval: ToolApproval? = nil) { answer(.decline, to: approval) }
+
+    private func answer(_ decision: ApprovalDecision, to approval: ToolApproval?) {
+        guard approval == nil || approval?.id == pendingApproval?.id else { return }
+        resolveApproval(decision)
+    }
 
     private func ask(_ approval: ToolApproval) async -> ApprovalDecision {
         await withTaskCancellationHandler {

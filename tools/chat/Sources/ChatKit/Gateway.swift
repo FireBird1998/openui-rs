@@ -388,7 +388,10 @@ public struct ThesysGateway: GatewayClient {
         if let error = json["error"], error != .null {
             throw gatewayError(in: json, fallback: "The Gateway reported an error.", model: model)
         }
-        let choice = json["choices"]?.array?.first
+        // Only the first choice is the answer: a choice whose `index` is not
+        // 0 (from a request for several) is ignored. One without an index
+        // is read as the first, as upstream's adapter reads `choices[0]`.
+        let choice = json["choices"]?.array?.first { $0["index"] == nil || $0["index"]?.number == 0 }
         let delta = choice?["delta"]
         let text = delta?["content"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let pieces = delta?["tool_calls"]?.array

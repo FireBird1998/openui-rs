@@ -112,7 +112,12 @@ struct ToolStepRow: View {
 }
 
 /// A changing tool waiting for the person: which tool, on which server, with
-/// which arguments, and the three answers.
+/// which arguments, and the three answers. No answer is the default button,
+/// so Return cannot allow a call, and a second press cannot allow the next
+/// prompt: Apple's alert guidance, "If you want to encourage people to read
+/// an alert and not just automatically press Return to dismiss it, avoid
+/// making any button the default button." Escape declines. Each press names
+/// the prompt it answers, so one meant for this prompt never answers the next.
 struct ToolApprovalPrompt: View {
     let approval: ToolApproval
     let thread: ChatThread
@@ -136,10 +141,10 @@ struct ToolApprovalPrompt: View {
             }
             .frame(maxHeight: 120)
             HStack {
-                Button(Template.allowTool) { thread.allow() }
-                    .keyboardShortcut(.defaultAction)
-                Button(Template.alwaysAllowTool) { thread.allowAlways() }
-                Button(Template.declineTool, role: .cancel) { thread.decline() }
+                Button(Template.allowTool) { thread.allow(approval) }
+                Button(Template.alwaysAllowTool) { thread.allowAlways(approval) }
+                Button(Template.declineTool, role: .cancel) { thread.decline(approval) }
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(12)

@@ -40,6 +40,26 @@ public enum JSONValue: Sendable, Equatable {
         return true
     }
 
+    /// Whether some object in the value lists a key twice. Keys compare as
+    /// Swift strings, as the dictionaries the value is decoded into compare
+    /// them, so two keys that one dictionary would merge count as the same.
+    var hasDuplicateKey: Bool {
+        var work: [JSONValue] = [self]
+        while let value = work.popLast() {
+            switch value {
+            case let .array(items): work.append(contentsOf: items)
+            case let .object(entries):
+                var seen: Set<String> = []
+                for entry in entries {
+                    guard seen.insert(entry.key).inserted else { return true }
+                    work.append(entry.value)
+                }
+            default: continue
+            }
+        }
+        return false
+    }
+
     /// The value at `key`, if this is an object that has it.
     public subscript(key: String) -> JSONValue? {
         guard case let .object(entries) = self else { return nil }

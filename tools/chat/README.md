@@ -176,6 +176,18 @@ the same server's tool, so look-alike names on two servers never mix up.
   with the server address and the arguments. Declining sends the model a
   refusal as the tool's result. **Always allow** is kept per server and tool;
   Settings lists it under the server with **Revoke**.
+- The prompt shows the arguments in full as compact JSON, with invisible
+  and direction-changing characters (bidi controls such as U+202E, U+2028,
+  U+2029, C0 and C1 controls) written as `\u{…}`, as tool names are.
+  Arguments that name the same key twice in one object (keys compared as a
+  Swift dictionary compares them) are a malformed call: the tool does not
+  run and the model gets an error as its result, since the person would
+  see both values and the tool get one.
+- No answer in the prompt is the default button, so Return allows nothing;
+  Escape declines. Apple's alert guidance says to avoid a default button
+  when people should read an alert rather than press Return. Each prompt is
+  a fresh view, and a press answers only the prompt it was shown on, so a
+  second press cannot allow the next call.
 - The tool's result goes back to the model as lang-core's `extractToolResult`
   reads it: structured content first, else the text, as JSON when it parses.
   A tool's error, a failed call, an unknown tool or unreadable arguments
@@ -212,7 +224,9 @@ Bounds: one reply's tool calls hold at most 1 MiB of call IDs, names and
 arguments (`ThesysGateway.maxToolCallBytes`, the same 1 MiB as a line from
 the Gateway and an answer's text), and every piece, and every event of none,
 counts toward it. A reply's tool calls run only when its first finish reason
-says it finished (`tool_calls` or `stop`).
+says it finished (`tool_calls` or `stop`). Only the first choice is read: a
+streamed choice whose `index` is not 0 is ignored (one with no index is read
+as the first, as upstream's adapter reads `choices[0]`).
 
 To try it (report what you saw): with Notion connected, ask "Find my most
 recent page" (a read-only search runs without asking), then "Create a page

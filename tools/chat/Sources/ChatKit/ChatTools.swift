@@ -256,13 +256,19 @@ struct ToolLabel: Equatable {
 
 /// A changing tool call waiting for the person: what it is, where it runs,
 /// and with which arguments.
-public struct ToolApproval: Sendable, Equatable {
+public struct ToolApproval: Sendable, Equatable, Identifiable {
+    /// This prompt, never another's: an answer pressed for one prompt cannot
+    /// answer the next, and each prompt is drawn as a fresh view.
+    public let id = UUID()
     public let stepID: String
     public let shownName: String
     public let escapedName: String?
     public let server: URL?
     /// The arguments as compact JSON, in full: what the person approves is
-    /// what is sent.
+    /// what is sent. Invisible and direction-changing characters (bidi
+    /// controls such as U+202E, U+2028, U+2029, C0 and C1 controls) are
+    /// written as `\u{…}`, as tool names are, so the text cannot hide or
+    /// reorder what it shows.
     public let arguments: String
 
     init(step: ToolStep, arguments: JSONValue) {
@@ -270,7 +276,7 @@ public struct ToolApproval: Sendable, Equatable {
         shownName = step.shownName
         escapedName = step.escapedName
         server = step.server
-        self.arguments = arguments.compact
+        self.arguments = ToolName.shown(arguments.compact)
     }
 }
 

@@ -107,6 +107,9 @@ public struct ChatView: View {
             // thread is scrolled.
             if let approval = thread.pendingApproval {
                 ToolApprovalPrompt(approval: approval, thread: thread)
+                    // A fresh view for each prompt: nothing, focus included,
+                    // carries over from the one before.
+                    .id(approval.id)
                     .padding([.top, .horizontal], 12)
             }
             Composer(thread: thread)
