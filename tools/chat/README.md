@@ -191,6 +191,16 @@ the same server's tool, so look-alike names on two servers never mix up.
 - One answer makes at most 10 model calls (#129, amendment 5). If the tenth
   still asks for tools, they run, no eleventh call is made, and the answer
   says so.
+- One reply may ask for at most 64 tool calls
+  (`ChatThread.maxToolCallsPerReply`). A reply that asks for more runs none
+  of them, not even the read-only or always-allowed ones: the answer ends at
+  that reply's text and says so, as at the tenth model call. This is a
+  departure from upstream's template, whose tool loop has no cap; the
+  product manager set it on 2026-12-06 after #155's review found that one
+  reply could ask for about 40,000 calls within its 1 MiB, each run
+  unprompted when read-only and its result kept, re-sent and stored. A
+  stored answer with a reply past the cap is refused when the thread is
+  reopened, as one past the model calls is.
 - **Stop** during a tool call or an approval ends the answer: the call is
   cancelled and the model's next request gets "stopped" as its result.
 - A saved thread stores each call as a `function_call` item and each result

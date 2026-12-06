@@ -94,6 +94,30 @@ func toolCallReply(_ tool: OfferedTool, id: String, arguments: String = "{}", fi
     return Recording(status: 200, chunks: ["data: " + delta.compact + "\n\n"] + (finished ? [finish, "data: [DONE]\n\n"] : []))
 }
 
+/// One finished model reply that calls `tool` `count` times, each call its
+/// own index, with text before the calls.
+func manyToolCallsReply(_ tool: OfferedTool, count: Int, text: String? = nil) -> Recording {
+    let calls = (0..<count).map { index in
+        JSONValue.object([
+            ("index", .number(Double(index))), ("id", .string("call_\(index)")), ("type", .string("function")),
+            ("function", .object([("name", .string(tool.alias)), ("arguments", .string("{}"))])),
+        ])
+    }
+    var chunks: [String] = []
+    if let text {
+        chunks.append("data: " + JSONValue.object([("choices", .array([.object([
+            ("index", .number(0)), ("delta", .object([("content", .string(text))])),
+        ])]))]).compact + "\n\n")
+    }
+    let delta = JSONValue.object([("choices", .array([.object([
+        ("index", .number(0)), ("delta", .object([("tool_calls", .array(calls))])),
+    ])]))])
+    chunks.append("data: " + delta.compact + "\n\n")
+    chunks.append(#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"# + "\n\n")
+    chunks.append("data: [DONE]\n\n")
+    return Recording(status: 200, chunks: chunks)
+}
+
 /// A window that is never put on screen, holding `content`: enough for a
 /// view's AppKit parts to join it and see it close.
 @MainActor final class UnshownWindow {
@@ -500,8 +524,15 @@ private let results = [
         let unmatched = [ChatMessage(.user, "Go"),
                          ChatMessage(assistant: "", toolCalls: [ToolCall(id: "c1", name: lookup.alias, arguments: "{}")]),
                          ChatMessage(toolResult: "ok", for: "c2")]
+        // A reply with more calls than a live reply may run.
+        let manyCalls = (0...ChatThread.maxToolCallsPerReply).map {
+            ToolCall(id: "m\($0)", name: lookup.alias, arguments: "{}")
+        }
+        let tooManyCalls = [ChatMessage(.user, "Go"), ChatMessage(assistant: "", toolCalls: manyCalls)]
+            + manyCalls.map { ChatMessage(toolResult: "ok", for: $0.id) }
         let cases: [([ChatMessage], String)] = [
             (tooManyReplies, AssistantTurn.storedTooManyReplies), (unmatched, AssistantTurn.storedUnmatchedResult),
+            (tooManyCalls, AssistantTurn.storedTooManyCalls),
         ]
         for (messages, refusal) in cases {
             let error = await #expect(throws: GatewayError.self) { try await chat.restore(messages) }
@@ -511,6 +542,10 @@ private let results = [
         // At the bounds it restores.
         try await chat.restore(Array(tooManyReplies.dropLast(2)))
         #expect(lastAnswer(chat)?.steps.count == ChatThread.maxModelCalls)
+        let atTheLimit = Array(manyCalls.dropLast())
+        try await chat.restore([ChatMessage(.user, "Go"), ChatMessage(assistant: "", toolCalls: atTheLimit)]
+            + atTheLimit.map { ChatMessage(toolResult: "ok", for: $0.id) })
+        #expect(lastAnswer(chat)?.steps.count == ChatThread.maxToolCallsPerReply)
     }
 
     // MARK: Acceptance criterion 3
@@ -533,6 +568,59 @@ private let results = [
         #expect(answer.steps.allSatisfy { $0.status == .finished })
         // The turn is kept: the next message carries its calls and results.
         #expect(chat.history.count == 1 + 20)
+    }
+
+    // MARK: The review's blocker: at most 64 tool calls per reply
+
+    @Test func aReplyWithSixtyFiveToolCallsRunsNoneAndThePersonIsTold() async throws {
+        let text = #"root = Col([Text("Looking")])"#
+        let transport = RecordedTransport(manyToolCallsReply(lookup, count: 65, text: text),
+                                          try .named("streamed-answer"))
+        let toolbox = FakeToolbox([lookup])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Look everywhere")
+        await chat.waitUntilIdle()
+
+        #expect(ChatThread.maxToolCallsPerReply == 64)
+        #expect(toolbox.calls.isEmpty)
+        #expect(chat.pendingApproval == nil)
+        #expect(transport.sent.count == 1)
+        #expect(chat.error == nil)
+        let answer = try #require(lastAnswer(chat))
+        #expect(answer.notice == Template.toolCallLimit(asked: 65))
+        #expect(answer.steps.isEmpty)
+        #expect(!answer.isStreaming)
+        // The reply is kept as its text alone, so the thread can be sent on.
+        #expect(chat.history.map(\.role) == [.user, .assistant])
+        #expect(chat.history.last?.content == text)
+        #expect(chat.history.last?.toolCalls.isEmpty == true)
+    }
+
+    @Test func aReplyWithSixtyFourToolCallsRunsThemAll() async throws {
+        let transport = RecordedTransport(manyToolCallsReply(lookup, count: 64), try .named("streamed-answer"))
+        let toolbox = FakeToolbox([lookup])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Look everywhere")
+        await chat.waitUntilIdle()
+
+        #expect(toolbox.calls.count == 64)
+        #expect(transport.sent.count == 2)
+        #expect(chat.error == nil)
+        let answer = try #require(lastAnswer(chat))
+        #expect(answer.notice == nil)
+        #expect(answer.steps.count == 64)
+        #expect(answer.steps.allSatisfy { $0.status == .finished })
+    }
+
+    @Test func aChangingToolInAReplyWithSixtyFiveCallsNeverAsks() async throws {
+        let transport = RecordedTransport(manyToolCallsReply(createPage, count: 65))
+        let toolbox = FakeToolbox([createPage])
+        let chat = try await chat(transport, toolbox: toolbox)
+        chat.send("Make pages")
+        await chat.waitUntilIdle()
+        #expect(chat.pendingApproval == nil)
+        #expect(toolbox.calls.isEmpty)
+        #expect(lastAnswer(chat)?.notice == Template.toolCallLimit(asked: 65))
     }
 
     // MARK: Acceptance criterion 4

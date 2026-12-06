@@ -44,6 +44,12 @@ public enum Template {
     /// What the person is told when an answer reaches its model calls.
     public static let modelCallLimit = "The model wanted to keep going after \(ChatThread.maxModelCalls) model calls, "
         + "the most one answer may make, so it was stopped there. Send a message to continue."
+    /// What the person is told when a reply asks for more tool calls than
+    /// one reply may make.
+    public static func toolCallLimit(asked: Int) -> String {
+        "The model asked for \(asked) tool calls in one reply, more than the \(ChatThread.maxToolCallsPerReply) "
+            + "one reply may make, so none of them ran and it was stopped there. Send a message to continue."
+    }
     public static let allowTool = "Allow"
     public static let alwaysAllowTool = "Always allow this tool"
     public static let declineTool = "Decline"
@@ -91,6 +97,11 @@ public final class ChatThread {
     /// reply that asks for tools at the last one gets its tools run, but no
     /// further call.
     public nonisolated static let maxModelCalls = 10
+    /// The most tool calls one reply may ask for (the product manager's
+    /// ruling on #155's review, 2026-12-06; upstream's template has no
+    /// cap). A reply that asks for more runs none of them: the answer ends
+    /// at that reply's text and the person is told.
+    public nonisolated static let maxToolCallsPerReply = 64
     /// The model for a thread created without the app's preferences.
     public let model: String
 
@@ -219,6 +230,12 @@ public final class ChatThread {
                 }
                 guard !calls.isEmpty else { break }
                 let turn = current ?? beginAnswer()
+                // Too many calls: none runs, and the reply ends the answer as
+                // its text alone, so the thread stays one the model can be sent.
+                guard calls.count <= Self.maxToolCallsPerReply else {
+                    turn.notice = Template.toolCallLimit(asked: calls.count)
+                    break
+                }
                 turn.endRound(asking: calls)
                 try await runTools(calls, offered: offered, in: turn)
                 if call == Self.maxModelCalls { turn.notice = Template.modelCallLimit }
@@ -248,7 +265,8 @@ public final class ChatThread {
         guard let credential, let user else { return }
         // A stop before the first accepted delta or tool call leaves no turn to save.
         guard !stopRequested || current?.isEmpty == false else { return }
-        if current?.isEmpty == true { turns.removeLast() }
+        // An empty answer is not saved, unless it tells the person something.
+        if current?.isEmpty == true && current?.notice == nil { turns.removeLast() }
         let messages = turns.dropFirst(committedCount).flatMap(\.messages)
         do {
             if try await conversation.save(messages, title: user.text, credential: credential,
@@ -654,6 +672,7 @@ public final class AssistantTurn: Identifiable {
     }
 
     static let storedTooManyReplies = "A stored answer has more model replies than one answer can make."
+    static let storedTooManyCalls = "A stored answer has a reply with more tool calls than one reply can make."
     static let storedUnmatchedResult = "A stored answer has a tool result for no call of the reply before it."
 
     /// Shows a stored answer, complete. One longer than `maxBytes` is
@@ -668,7 +687,8 @@ public final class AssistantTurn: Identifiable {
     /// A stored answer: its tool rounds rebuild the timeline, and its texts
     /// together are what is drawn, as they were when it streamed. It holds
     /// no more than a live answer may: `ChatThread.maxModelCalls` replies
-    /// with tool calls, and each result answers a call of the reply just
+    /// with tool calls, each with at most `ChatThread.maxToolCallsPerReply`
+    /// calls, and each result answers a call of the reply just
     /// before it.
     func restore(_ messages: [ChatMessage], tools: [OfferedTool]) throws {
         var text = ""
@@ -692,6 +712,9 @@ public final class AssistantTurn: Identifiable {
                 guard !message.toolCalls.isEmpty else { continue }
                 replies += 1
                 guard replies <= ChatThread.maxModelCalls else { throw GatewayError(Self.storedTooManyReplies) }
+                guard message.toolCalls.count <= ChatThread.maxToolCallsPerReply else {
+                    throw GatewayError(Self.storedTooManyCalls)
+                }
                 waiting = [:]
                 for call in message.toolCalls {
                     waiting[call.id, default: []].append(restoredSteps.count)
