@@ -33,9 +33,17 @@ final class LoopbackHTTPListener: Sendable {
     typealias Deadlines = @Sendable (_ after: DispatchTimeInterval, _ fire: @escaping @Sendable () -> Void)
         -> @Sendable () -> Void
 
+    /// The listener's own queues. Workers block in `recv`, so they run on a
+    /// queue of their own rather than a global one: a queue made with a label
+    /// gets a thread even when blocked work has taken the global pool, so
+    /// neither a connection nor a deadline's timer waits behind other work.
+    static let workers = DispatchQueue(label: "dev.openui-rs.chat.loopback", qos: .userInitiated,
+                                       attributes: .concurrent)
+    private static let timers = DispatchQueue(label: "dev.openui-rs.chat.loopback-deadlines")
+
     /// A Dispatch timer per connection. Cancelling it drops its work at once.
     static let dispatchDeadlines: Deadlines = { after, fire in
-        let timer = DispatchSource.makeTimerSource(queue: .global())
+        let timer = DispatchSource.makeTimerSource(queue: timers)
         timer.setEventHandler(handler: fire)
         timer.schedule(deadline: .now() + after)
         // Activated before it can be released: Dispatch traps on releasing
@@ -201,10 +209,10 @@ final class LoopbackHTTPListener: Sendable {
             return true
         }
         guard first else { return }
-        DispatchQueue.global().asyncAfter(deadline: deadline) { [weak self] in
+        Self.timers.asyncAfter(deadline: deadline) { [weak self] in
             self?.finishShutdown(timedOut: true)
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        Self.workers.async {
             self.shutdown({ self.closeSocket() }, { self.finishShutdown(timedOut: false) })
         }
     }
@@ -286,7 +294,7 @@ final class LoopbackHTTPListener: Sendable {
         guard let id = accepted else { Darwin.close(fd); return }
         // Each worker handles one bounded request. Shutdown wakes both recv
         // and send, and only the worker closes the descriptor.
-        DispatchQueue.global(qos: .userInitiated).async {
+        Self.workers.async {
             defer {
                 self.state.withLock { state in
                     state.connections.removeValue(forKey: id)?.cancelDeadline()
