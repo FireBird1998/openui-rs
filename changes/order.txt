@@ -3,6 +3,10 @@
 # by hand; a ticket's pull request adds its fragment and leaves this file and
 # CHANGELOG.md alone (docs/agents/changelog.md).
 
+474.md
+
+474-2.md
+
 331.md
 
 333.md

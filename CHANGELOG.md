@@ -8,11 +8,12 @@ Entries since the last release are in `changes/`, not yet in this list. A releas
   target, its tests, its Lucide artwork and the script that made it) and the
   component gallery in `tools/gallery/`, its only app. Upstream's
   `swift-lang` and `intelligent-ui-swift` packages in thesysdev/openui
-  replace them.
+  replace them (#474).
 
 - Removed the Kotlin library (OpenUICompose in `kotlin/`), the Android demo
   app, their scripts and the Kotlin and Android CI jobs. Upstream
-  (thesysdev/openui) owns the Kotlin library now; its package replaces ours.
+  (thesysdev/openui) owns the Kotlin library now; its package replaces ours
+  (#474).
 
 - The Swift core library draws `Button` with variant `"ghost"` as tertiary,
   with no fill or visible border at rest. Unknown variants draw as primary
