@@ -672,6 +672,52 @@ against upstream's own messages for 30 bounds under each of the four rules
 that print one ([recorded messages](conformance/golden/validation-messages.json),
 [reference](reference/validation-messages.ts)).
 
+## Pattern rule
+
+The core's `form_rules` module, behind the `form-rules` feature, ports
+lang-core's `pattern` rule: `new RegExp(arg).test(value)` with no flags
+and no anchoring, where a pattern that throws makes the rule pass. No
+binding calls it yet. Upstream's work has no bound: in Node, `^(a+)+$` on 30
+`a` and a `!` took 99.7 s (#253). The core answers a pattern on a linear
+engine, or, when it has lookaround, a backreference or `^`/`$` inside
+`(?m:…)`, on its own counted matcher, over UTF-16 units as JavaScript
+does. Three limits bound every call, and the caller passes each; none has
+a default:
+
+- **Steps.** The linear engine's cost, its NFA's transitions times the
+  value's UTF-8 bytes plus one, is checked before it runs. The counted
+  matcher counts as it runs: every instruction is a step, inside a
+  lookaround's body too, as is every entry it pushes or pops.
+- **Size.** The translated pattern, or the counted matcher's tree, plus
+  the case-folding work, and the NFA's builder.
+- **Pushes.** The most entries the counted matcher's backtracking stack
+  holds at once, 16 bytes each on a 64-bit target. This bounds its memory
+  apart from the steps.
+
+Past any of them the call gives `OverBudget`, and the rule shows "Invalid
+format", as Safari does for a pattern its engine gives up on. Upstream
+answers. Each limit is exact at its edge.
+
+Every row of the [differential golden](conformance/pattern-golden.tsv) and
+the [counted matcher's golden](conformance/pattern-golden-counted.tsv),
+recorded from JavaScriptCore and V8, equals JavaScript, except:
+
+- A genuine U+10F800–U+10FFFF character in a value or a pattern reads as the
+  lone surrogate it stands in for (the reserved-scalar convention under
+  [Response bundle reader](#response-bundle-reader)): `^..$` on U+10F800 is
+  false here and true upstream.
+- Four case pairs added in Unicode 16 fold here, as in V8 and the
+  specification's Canonicalize, and not in JavaScriptCore.
+- Group names follow V8 and the specification where JavaScriptCore departs
+  from them (four names it refuses, one it accepts).
+- A pattern the linear engine runs that is nested more than 250 levels deep
+  gives `OverBudget` whatever the limits. The counted matcher has no such
+  depth limit.
+
+`(?ims-ims:…)` modifiers and a group name repeated in different alternatives
+follow ES2025, as JavaScriptCore and current browsers do; Node 22's V8
+throws on them.
+
 ## Response bundle reader
 
 The core's `parse_response_bundle` ports the renderer package's

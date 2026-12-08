@@ -1,6 +1,8 @@
-//! The pattern rule's differential golden (#271): every row of
-//! `conformance/pattern-golden.tsv` that the core's linear engine answers
-//! must equal `new RegExp(pattern).test(value)` as JavaScript recorded it.
+//! The pattern rule's differential goldens: every row of
+//! `conformance/pattern-golden.tsv` (#271) and of
+//! `conformance/pattern-golden-counted.tsv` (#272, lookaround, backreferences
+//! and multiline anchors) must equal `new RegExp(pattern).test(value)` as
+//! JavaScript recorded it, whichever of the core's engines answers it.
 //!
 //! It lives in this crate because no proptest is in its test graph, so
 //! regex-syntax builds without its Unicode tables, as in a release build: a
@@ -15,10 +17,12 @@
 //! follows ES2025, so JavaScriptCore's result is expected. On a few group
 //! names it is the other way round: JavaScriptCore departs from V8 and the
 //! specification, throwing on some they accept and accepting one they
-//! refuse, and V8 is expected (`JSC_ID_DEPARTURES`). The
+//! refuse, and V8 is expected (`JSC_ID_DEPARTURES`). Each
 //! golden's header lists every differing row by name.
 
-use openui_lang::form_rules::{PatternLimits, PatternOutcome, test_pattern};
+use openui_lang::form_rules::{
+    PatternLimits, PatternOutcome, counted_pattern_usage, pattern_usage,
+};
 use openui_lang::{normalize_surrogate_pairs, utf16_unit_string};
 
 #[global_allocator]
@@ -133,28 +137,47 @@ fn es2025_syntax(pattern: &str) -> bool {
     modifier || repeated
 }
 
+/// One golden's rows: name, JavaScriptCore's and V8's outcomes, pattern and
+/// value, as the file writes them.
+fn rows(file: &str) -> Vec<[String; 5]> {
+    let text = std::fs::read_to_string(conformance_dir().join(file)).unwrap();
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [name, jsc, v8, pattern, value] = fields[..] else {
+                panic!("malformed row in {file}: {line}");
+            };
+            [name, jsc, v8, pattern, value].map(String::from)
+        })
+        .collect()
+}
+
 #[test]
-fn every_answered_row_equals_javascript() {
+fn every_row_equals_javascript() {
     if std::env::var_os("OPENUI_REQUIRE_NO_UNICODE_TABLES").is_some_and(|v| v == "1") {
         assert!(
             regex_automata::util::syntax::parse(r"\w").is_err(),
             "regex-syntax has its Unicode tables in this build, so it can't show a translator that leans on them"
         );
     }
-    let text = std::fs::read_to_string(conformance_dir().join("pattern-golden.tsv")).unwrap();
-    // A budget and size limit no row comes near: this test is about results.
-    let limits = PatternLimits::new(u64::MAX, 32 << 20);
-    let (mut answered, mut fallback, mut differ) = (0, 0, 0);
+    // Limits no row comes near: this test is about results.
+    let limits = PatternLimits::new(u64::MAX, 32 << 20, u64::MAX);
+    let (mut linear, mut counted, mut differ) = (0, 0, 0);
     let mut failures = Vec::new();
     let mut seen_over_budget = Vec::new();
     let mut seen_collisions = Vec::new();
     let mut seen_departures = Vec::new();
     let mut seen_case_data = Vec::new();
-    for line in text.lines().filter(|line| !line.starts_with('#')) {
-        let fields: Vec<&str> = line.split('\t').collect();
-        let [name, jsc, v8, pattern, value] = fields[..] else {
-            panic!("malformed row: {line}");
-        };
+    let mut all = rows("pattern-golden.tsv");
+    let first = all.len();
+    all.extend(rows("pattern-golden-counted.tsv"));
+    assert!(
+        all.len() > first + 3_000,
+        "the counted golden is missing rows"
+    );
+    for [name, jsc, v8, pattern, value] in &all {
+        let (name, jsc, v8) = (name.as_str(), jsc.as_str(), v8.as_str());
         let (pattern, value) = (decode(pattern), decode(value));
         let want = if jsc == v8 {
             expected(jsc)
@@ -172,16 +195,13 @@ fn every_answered_row_equals_javascript() {
             );
             expected(jsc)
         };
-        let got = test_pattern(&pattern, &value, limits);
+        let (got, used) = pattern_usage(&pattern, &value, limits);
+        if used.pushes > 0 {
+            counted += 1;
+        } else {
+            linear += 1;
+        }
         match got {
-            PatternOutcome::NeedsFallback => {
-                fallback += 1;
-                if want == PatternOutcome::InvalidPattern {
-                    failures.push(format!(
-                        "{name}: JavaScript throws, but the core routes it to the fallback"
-                    ));
-                }
-            }
             PatternOutcome::OverBudget if OVER_BUDGET.contains(&name) => {
                 seen_over_budget.push(name)
             }
@@ -202,7 +222,6 @@ fn every_answered_row_equals_javascript() {
                 seen_collisions.push(name);
             }
             got => {
-                answered += 1;
                 if got != want {
                     failures.push(format!(
                         "{name}: {pattern:?} on {value:?}: core {got:?}, JavaScript {want:?}"
@@ -210,9 +229,20 @@ fn every_answered_row_equals_javascript() {
                 }
             }
         }
+        // The counted matcher alone runs every pattern, the linear engine's
+        // too, and gives what the core gives (it has no NFA to refuse, so
+        // where the linear engine refuses, it gives JavaScript's answer).
+        let (alone, _) = counted_pattern_usage(&pattern, &value, limits);
+        let agrees = alone == got || (OVER_BUDGET.contains(&name) && alone == want);
+        if !agrees {
+            failures.push(format!(
+                "{name}: {pattern:?} on {value:?}: the counted matcher alone {alone:?}, the core {got:?}"
+            ));
+        }
     }
     eprintln!(
-        "{answered} rows answered, {fallback} need the fallback, {differ} where the engines differ"
+        "{} rows: {linear} on the linear engine or refused before matching, {counted} on the counted matcher, {differ} where the engines differ",
+        all.len()
     );
     assert!(
         failures.is_empty(),
@@ -225,5 +255,9 @@ fn every_answered_row_equals_javascript() {
     let departures: Vec<&str> = JSC_ID_DEPARTURES.iter().map(|d| d.0).collect();
     assert_eq!(seen_departures, departures);
     assert_eq!(seen_case_data, UNICODE_CASE_DATA);
-    assert!(answered > 2_500, "only {answered} rows answered");
+    assert!(linear > 2_500, "only {linear} rows on the linear engine");
+    assert!(
+        counted > 1_000,
+        "only {counted} rows on the counted matcher"
+    );
 }

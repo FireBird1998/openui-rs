@@ -1,7 +1,7 @@
 use super::*;
 
 fn limits() -> PatternLimits {
-    PatternLimits::new(u64::MAX, 64 << 20)
+    PatternLimits::new(u64::MAX, 64 << 20, u64::MAX)
 }
 
 fn translated(pattern: &str) -> Translation {
@@ -293,7 +293,7 @@ fn smoke() {
     );
     assert_eq!(
         test_pattern("(?=a)", "abc", limits()),
-        PatternOutcome::NeedsFallback
+        PatternOutcome::Matches
     );
     assert_eq!(test_pattern("[]", "abc", limits()), PatternOutcome::NoMatch);
     assert_eq!(
@@ -380,7 +380,11 @@ fn no_match_ends_inside_a_character_so_the_engine_searches_once() {
         let cost = pattern_cost(pattern, &value, 64 << 20).unwrap();
         assert_eq!(cost, weight * (value.len() as u64 + 1));
         assert_eq!(
-            test_pattern(pattern, &value, PatternLimits::new(cost, 64 << 20)),
+            test_pattern(
+                pattern,
+                &value,
+                PatternLimits::new(cost, 64 << 20, u64::MAX)
+            ),
             PatternOutcome::NoMatch
         );
     }

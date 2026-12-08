@@ -129,7 +129,7 @@ fn main() {
             value = "a-".repeat(n / 2) + "a\u{e9}a";
         }
         let cost = pattern_cost(&pattern, &value, NFA_BYTES).unwrap();
-        let limits = PatternLimits::new(cost, NFA_BYTES);
+        let limits = PatternLimits::new(cost, NFA_BYTES, u64::MAX);
         let load = quiet();
         let mut times: Vec<f64> = (0..RUNS)
             .map(|_| {

@@ -2,11 +2,17 @@
 //! `pattern` rule: `new RegExp(arg).test(value)` with no flags and no
 //! anchoring, where a pattern that throws makes the rule pass.
 //!
-//! Matching can never be made to run long by a pattern or a value. A pattern
-//! is parsed as JavaScript parses it (Annex B, ES2025 modifiers) over UTF-16
-//! units, translated into a small grammar (`pattern.rs`), compiled into a
-//! Thompson NFA and run on a PikeVM built directly from it. Before the
-//! PikeVM runs, its work is bounded by a cost counted in steps:
+//! Matching can never be made to run long, or to hold much memory, by a
+//! pattern or a value. A pattern is parsed as JavaScript parses it (Annex B,
+//! ES2025 modifiers) over UTF-16 units. One it can, the linear engine runs;
+//! one with lookaround, a backreference, or `^`/`$` inside `(?m:…)`, the
+//! counted matcher. Every valid pattern gets an answer from one of them, or
+//! [`PatternOutcome::OverBudget`].
+//!
+//! The linear engine translates the pattern into a small grammar
+//! (`pattern.rs`), compiles it into a Thompson NFA and runs a PikeVM built
+//! directly from it. Before the PikeVM runs, its work is bounded by a cost
+//! counted in steps:
 //!
 //! cost = Σ over the NFA's states of w(state) × (UTF-8 bytes of the value as the engine reads it + 1)
 //!
@@ -18,10 +24,10 @@
 //! [`PatternOutcome::OverBudget`] without running anything. So does a
 //! pattern over the size limit, [`PatternLimits::nfa_bytes`], which bounds
 //! the compile: the translated pattern's bytes plus its case-folding work
-//! may not exceed it, nor may the heap the NFA's builder needs. Neither limit
-//! has a default: the caller chooses both. Outside both, every compile
-//! allocates about 320 KB for regex-automata's UTF-8 suffix cache, and
-//! regex-syntax refuses a translation nested more than 250 deep.
+//! may not exceed it, nor may the heap the NFA's builder needs. Outside both
+//! limits, every compile allocates about 320 KB for regex-automata's UTF-8
+//! suffix cache, and regex-syntax refuses a translation nested more than 250
+//! deep.
 //!
 //! The PikeVM searches once, anchored, behind a prefix that consumes whole
 //! characters, so no match starts or ends inside a multi-byte character. With
@@ -34,10 +40,25 @@
 //! classes and counts mean what JavaScript means. A genuine U+10F800–U+10FFFF
 //! character in a value or pattern reads as the lone surrogate it collides with.
 //!
-//! Patterns that need lookaround, a backreference, or `^`/`$` inside
-//! `(?m:…)` give [`PatternOutcome::NeedsFallback`]: the core's own counted
-//! matcher (#272) answers them.
+//! The counted matcher (`backtrack.rs`, #272) is the core's own backtracking
+//! matcher over UTF-16 units, written from the specification's pattern
+//! semantics: a capture forgotten at the start of each repetition, a
+//! reference to an unset group matching empty, lookbehind matched right to
+//! left, case-insensitive references by the same non-Unicode Canonicalize.
+//! The parser builds its tree within the size limit (the tree's bytes plus
+//! the case-folding work). It counts as it runs: every instruction is a
+//! step, inside a lookaround's body as anywhere else, as is every entry
+//! pushed onto or popped off its backtracking stack, so the steps bound its
+//! time; one over [`PatternLimits::steps`] gives `OverBudget`. Its memory is
+//! bounded apart from the steps, by the push cap: its backtracking stack may
+//! hold at most [`PatternLimits::pushes`] entries at once,
+//! [`PATTERN_ENTRY_BYTES`] each, and one more gives `OverBudget`. Its parser,
+//! compiler and matcher keep their own stacks, so nothing on its path
+//! recurses on the native stack however deep the pattern or long the value.
+//!
+//! None of the three limits has a default: the caller chooses each.
 
+mod backtrack;
 mod id_tables;
 mod pattern;
 mod units;
@@ -48,24 +69,33 @@ use regex_automata::{Anchored, Input};
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, Repetition};
 
 use crate::js::utf16_units;
-use pattern::{Translation, translate};
+use backtrack::Ran;
+use pattern::{Built, Translation, build, translate};
 use units::unit_scalar;
 
-/// The two limits of one pattern match, both chosen by the caller.
+/// The three limits of one pattern match, all chosen by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternLimits {
     steps: u64,
     nfa_bytes: usize,
+    pushes: u64,
 }
 
 impl PatternLimits {
     /// At most `steps` of counted cost, from a pattern within the size limit
-    /// `nfa_bytes` (see the module docs).
-    pub fn new(steps: u64, nfa_bytes: usize) -> Self {
-        PatternLimits { steps, nfa_bytes }
+    /// `nfa_bytes`, with the counted matcher holding at most `pushes`
+    /// backtracking entries at once (see the module docs).
+    pub fn new(steps: u64, nfa_bytes: usize, pushes: u64) -> Self {
+        PatternLimits {
+            steps,
+            nfa_bytes,
+            pushes,
+        }
     }
 
-    /// The step budget: the most cost a match may take.
+    /// The step budget: the most cost the linear engine may count before it
+    /// runs, and the most steps the counted matcher may count as it runs.
+    /// The two are counted in different units (see the module docs).
     pub fn steps(&self) -> u64 {
         self.steps
     }
@@ -83,10 +113,32 @@ impl PatternLimits {
     pub fn nfa_bytes(&self) -> usize {
         self.nfa_bytes
     }
+
+    /// The push cap: the most entries the counted matcher's backtracking
+    /// stack may hold at once, [`PATTERN_ENTRY_BYTES`] each. The linear
+    /// engine pushes nothing.
+    pub fn pushes(&self) -> u64 {
+        self.pushes
+    }
 }
 
-/// What `new RegExp(pattern).test(value)` is, as far as the linear engine
-/// can tell within its limits.
+/// The bytes one entry of the counted matcher's backtracking stack takes:
+/// its memory is at most this times [`PatternLimits::pushes`].
+pub const PATTERN_ENTRY_BYTES: usize = backtrack::ENTRY_BYTES;
+
+/// What one match used of its limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PatternUsage {
+    /// Steps counted: the linear engine's cost once it ran, or the counted
+    /// matcher's steps, including the one that went over the budget.
+    pub steps: u64,
+    /// The most entries the counted matcher's backtracking stack held at
+    /// once (0 for the linear engine).
+    pub pushes: u64,
+}
+
+/// What `new RegExp(pattern).test(value)` is, as far as the core can tell
+/// within its limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PatternOutcome {
     /// `test` is true.
@@ -95,39 +147,65 @@ pub enum PatternOutcome {
     NoMatch,
     /// `new RegExp` throws, so upstream's rule passes.
     InvalidPattern,
-    /// The cost is over the step budget, or the pattern over the size limit.
-    /// It also covers regex-syntax's nesting limit: a translated pattern
-    /// nested more than 250 levels deep (each group, count and class is a
-    /// level, so 251 plain groups, or 126 quantified ones, trip it) is
-    /// refused whatever the limits are, where JavaScript answers. Nothing
-    /// was matched.
+    /// The linear engine's cost is over the step budget, the counted
+    /// matcher went over the step budget or the push cap, or the pattern is
+    /// over the size limit. It also covers regex-syntax's nesting limit on
+    /// the linear engine: a translated pattern nested more than 250 levels
+    /// deep (each group, count and class is a level, so 251 plain groups, or
+    /// 126 quantified ones, trip it) is refused whatever the limits are,
+    /// where JavaScript answers. No answer was found.
     OverBudget,
-    /// The pattern is valid but needs lookaround, a backreference or a
-    /// multiline anchor, which the core's counted matcher answers (#272).
-    NeedsFallback,
 }
 
-/// The `pattern` rule can't be answered by the linear engine: the pattern
-/// needs the core's counted matcher (#272).
+/// Why [`pattern_cost`] gives no cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NeedsFallback;
+pub enum NoCost {
+    /// `new RegExp` throws.
+    InvalidPattern,
+    /// The pattern is over the size limit, or nested too deep (see
+    /// [`PatternOutcome::OverBudget`]).
+    OverBudget,
+    /// The counted matcher runs it (lookaround, a backreference, or `^`/`$`
+    /// inside `(?m:…)`), counting its steps as it goes, so they aren't known
+    /// before it runs.
+    Counted,
+}
 
 /// lang-core's message when a value doesn't match its pattern.
 pub const INVALID_FORMAT: &str = "Invalid format";
 
 /// `new RegExp(pattern).test(value)`, bounded by `limits`.
 pub fn test_pattern(pattern: &str, value: &str, limits: PatternLimits) -> PatternOutcome {
+    pattern_usage(pattern, value, limits).0
+}
+
+/// [`test_pattern`], and what it used of `limits`: a budget of exactly the
+/// steps used, and a push cap of exactly the pushes used, give the same
+/// outcome; one less of either gives `OverBudget`.
+pub fn pattern_usage(
+    pattern: &str,
+    value: &str,
+    limits: PatternLimits,
+) -> (PatternOutcome, PatternUsage) {
+    let none = PatternUsage::default();
     match prepare(pattern, value, limits.nfa_bytes) {
-        Err(outcome) => outcome,
-        Ok(prepared) if prepared.cost > limits.steps => PatternOutcome::OverBudget,
-        Ok(prepared) => prepared.run(),
+        Err(NoCost::InvalidPattern) => (PatternOutcome::InvalidPattern, none),
+        Err(NoCost::OverBudget) => (PatternOutcome::OverBudget, none),
+        Err(NoCost::Counted) => counted(pattern, value, limits),
+        Ok(prepared) if prepared.cost > limits.steps => (PatternOutcome::OverBudget, none),
+        Ok(prepared) => {
+            let used = PatternUsage {
+                steps: prepared.cost,
+                pushes: 0,
+            };
+            (prepared.run(), used)
+        }
     }
 }
 
-/// The cost [`test_pattern`] would count for `pattern` and `value` (see the
-/// module docs), or the outcome it gives before counting: `InvalidPattern`,
-/// `NeedsFallback`, or `OverBudget` when the NFA is over `nfa_bytes`.
-pub fn pattern_cost(pattern: &str, value: &str, nfa_bytes: usize) -> Result<u64, PatternOutcome> {
+/// The cost the linear engine would count for `pattern` and `value` (see
+/// the module docs), or why there is none before matching.
+pub fn pattern_cost(pattern: &str, value: &str, nfa_bytes: usize) -> Result<u64, NoCost> {
     prepare(pattern, value, nfa_bytes).map(|prepared| prepared.cost)
 }
 
@@ -135,19 +213,70 @@ pub fn pattern_cost(pattern: &str, value: &str, nfa_bytes: usize) -> Result<u64,
 /// or the pattern is invalid (upstream catches the throw); "Invalid format"
 /// when it doesn't match or the match is over its limits, as Safari shows
 /// for a pattern its engine gives up on.
-pub fn pattern_rule(
-    value: &str,
-    pattern: &str,
-    limits: PatternLimits,
-) -> Result<Option<&'static str>, NeedsFallback> {
+pub fn pattern_rule(value: &str, pattern: &str, limits: PatternLimits) -> Option<&'static str> {
     if value.is_empty() {
-        return Ok(None);
+        return None;
     }
     match test_pattern(pattern, value, limits) {
-        PatternOutcome::Matches | PatternOutcome::InvalidPattern => Ok(None),
-        PatternOutcome::NoMatch | PatternOutcome::OverBudget => Ok(Some(INVALID_FORMAT)),
-        PatternOutcome::NeedsFallback => Err(NeedsFallback),
+        PatternOutcome::Matches | PatternOutcome::InvalidPattern => None,
+        PatternOutcome::NoMatch | PatternOutcome::OverBudget => Some(INVALID_FORMAT),
     }
+}
+
+/// [`pattern_usage`] on the counted matcher alone, for any pattern, even one
+/// the linear engine would run. [`test_pattern`] uses it only for what the
+/// linear engine can't run; tests and the fuzz target use it to check that
+/// the two engines agree.
+pub fn counted_pattern_usage(
+    pattern: &str,
+    value: &str,
+    limits: PatternLimits,
+) -> (PatternOutcome, PatternUsage) {
+    let units: Vec<u16> = utf16_units(pattern).collect();
+    match build(&units, limits.nfa_bytes) {
+        Built::Invalid => (PatternOutcome::InvalidPattern, PatternUsage::default()),
+        built => counted_tree(built, value, limits),
+    }
+}
+
+/// A pattern the linear engine can't run, on the counted matcher: parsed
+/// into a tree within the size limit, compiled, and run within the step
+/// budget and the push cap over the value's UTF-16 units.
+fn counted(pattern: &str, value: &str, limits: PatternLimits) -> (PatternOutcome, PatternUsage) {
+    let units: Vec<u16> = utf16_units(pattern).collect();
+    // The translator found it valid, and both passes decide validity alike,
+    // so `Invalid` can't happen here; refusing is the safe answer.
+    match build(&units, limits.nfa_bytes) {
+        Built::Invalid => (PatternOutcome::OverBudget, PatternUsage::default()),
+        built => counted_tree(built, value, limits),
+    }
+}
+
+fn counted_tree(
+    built: Built,
+    value: &str,
+    limits: PatternLimits,
+) -> (PatternOutcome, PatternUsage) {
+    let none = PatternUsage::default();
+    let tree = match built {
+        Built::Tree(tree) => tree,
+        Built::Invalid | Built::OverBudget => return (PatternOutcome::OverBudget, none),
+    };
+    let Some(program) = backtrack::compile(tree) else {
+        return (PatternOutcome::OverBudget, none);
+    };
+    let input: Vec<u16> = utf16_units(value).collect();
+    let (ran, used) = backtrack::run(&program, &input, limits.steps, limits.pushes);
+    let outcome = match ran {
+        Ran::Matches => PatternOutcome::Matches,
+        Ran::NoMatch => PatternOutcome::NoMatch,
+        Ran::OverBudget => PatternOutcome::OverBudget,
+    };
+    let used = PatternUsage {
+        steps: used.steps,
+        pushes: used.pushes,
+    };
+    (outcome, used)
 }
 
 /// A compiled pattern, the value as the engine reads it, and their cost.
@@ -197,12 +326,12 @@ fn matches_without_utf8_filtering(pattern: &str, value: &str) -> bool {
     search(&PikeVM::new_from_nfa(nfa).unwrap(), &haystack)
 }
 
-fn prepare(pattern: &str, value: &str, nfa_bytes: usize) -> Result<Prepared, PatternOutcome> {
+fn prepare(pattern: &str, value: &str, nfa_bytes: usize) -> Result<Prepared, NoCost> {
     let units: Vec<u16> = utf16_units(pattern).collect();
     let translated = match translate(&units, nfa_bytes) {
-        Translation::Invalid => return Err(PatternOutcome::InvalidPattern),
-        Translation::NeedsFallback => return Err(PatternOutcome::NeedsFallback),
-        Translation::OverBudget => return Err(PatternOutcome::OverBudget),
+        Translation::Invalid => return Err(NoCost::InvalidPattern),
+        Translation::NeedsFallback => return Err(NoCost::Counted),
+        Translation::OverBudget => return Err(NoCost::OverBudget),
         Translation::Linear(translated) => translated,
     };
     // regex-automata's compile recurses once per nesting level, up to 250,
@@ -226,7 +355,7 @@ fn prepare(pattern: &str, value: &str, nfa_bytes: usize) -> Result<Prepared, Pat
 /// Compile the translated pattern into a Thompson NFA without captures.
 /// Every failure is the size limit, or regex-syntax's nesting limit on a
 /// pattern nested more than 250 deep, so it is `OverBudget`.
-fn compile(translated: &str, nfa_bytes: usize) -> Result<NFA, PatternOutcome> {
+fn compile(translated: &str, nfa_bytes: usize) -> Result<NFA, NoCost> {
     compile_with(translated, nfa_bytes, true)
 }
 
@@ -237,9 +366,9 @@ fn compile(translated: &str, nfa_bytes: usize) -> Result<NFA, PatternOutcome> {
 /// inside a multi-byte character (`\B` there) is dropped in UTF-8 mode and the
 /// whole search runs again from the next byte, once per such match, which
 /// the cost doesn't count (#271 review B1).
-fn compile_with(translated: &str, nfa_bytes: usize, utf8: bool) -> Result<NFA, PatternOutcome> {
-    let parsed = syntax::parse_with(translated, &syntax::Config::new())
-        .map_err(|_| PatternOutcome::OverBudget)?;
+fn compile_with(translated: &str, nfa_bytes: usize, utf8: bool) -> Result<NFA, NoCost> {
+    let parsed =
+        syntax::parse_with(translated, &syntax::Config::new()).map_err(|_| NoCost::OverBudget)?;
     let any = Hir::class(Class::Unicode(ClassUnicode::new([ClassUnicodeRange::new(
         '\0',
         char::MAX,
@@ -259,7 +388,7 @@ fn compile_with(translated: &str, nfa_bytes: usize, utf8: bool) -> Result<NFA, P
                 .utf8(utf8),
         )
         .build_from_hir(&hir)
-        .map_err(|_| PatternOutcome::OverBudget)
+        .map_err(|_| NoCost::OverBudget)
 }
 
 /// Σ w(state): how many transitions each state can try (see the module docs).

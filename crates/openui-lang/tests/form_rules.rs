@@ -4,8 +4,8 @@
 //! step budget and the NFA size limit are each exact at their edge.
 
 use openui_lang::form_rules::{
-    INVALID_FORMAT, NeedsFallback, PatternLimits, PatternOutcome, pattern_cost, pattern_rule,
-    test_pattern,
+    INVALID_FORMAT, NoCost, PATTERN_ENTRY_BYTES, PatternLimits, PatternOutcome, pattern_cost,
+    pattern_rule, pattern_usage, test_pattern,
 };
 
 #[global_allocator]
@@ -63,7 +63,7 @@ fn freezing_patterns_cost_their_weight_per_byte_of_value() {
                 let cost = pattern_cost(pattern, &value, ROOMY).unwrap();
                 assert_eq!(cost, weight * (bytes + 1), "{pattern} at n={n}");
                 assert_eq!(
-                    test_pattern(pattern, &value, PatternLimits::new(cost, ROOMY)),
+                    test_pattern(pattern, &value, PatternLimits::new(cost, ROOMY, u64::MAX)),
                     want,
                     "{pattern} at n={n}"
                 );
@@ -96,17 +96,25 @@ fn the_step_budget_is_exact_at_its_edge() {
     for (pattern, value, want) in cases {
         let cost = pattern_cost(pattern, value, ROOMY).unwrap();
         assert_eq!(
-            test_pattern(pattern, value, PatternLimits::new(cost, ROOMY)),
+            test_pattern(pattern, value, PatternLimits::new(cost, ROOMY, u64::MAX)),
             want,
             "{pattern} at its cost"
         );
         assert_eq!(
-            test_pattern(pattern, value, PatternLimits::new(cost + 1, ROOMY)),
+            test_pattern(
+                pattern,
+                value,
+                PatternLimits::new(cost + 1, ROOMY, u64::MAX)
+            ),
             want,
             "{pattern} one under"
         );
         assert_eq!(
-            test_pattern(pattern, value, PatternLimits::new(cost - 1, ROOMY)),
+            test_pattern(
+                pattern,
+                value,
+                PatternLimits::new(cost - 1, ROOMY, u64::MAX)
+            ),
             PatternOutcome::OverBudget,
             "{pattern} one over"
         );
@@ -121,7 +129,7 @@ fn smallest_size_limit(pattern: &str) -> usize {
         let mid = refused + (fits - refused) / 2;
         match pattern_cost(pattern, "", mid) {
             Ok(_) => fits = mid,
-            Err(PatternOutcome::OverBudget) => refused = mid,
+            Err(NoCost::OverBudget) => refused = mid,
             Err(other) => panic!("{pattern}: {other:?}"),
         }
     }
@@ -142,13 +150,13 @@ fn the_nfa_size_limit_is_exact_at_its_edge() {
     ];
     for (pattern, value, want) in cases {
         let limit = smallest_size_limit(pattern);
-        let at = PatternLimits::new(u64::MAX, limit);
+        let at = PatternLimits::new(u64::MAX, limit, u64::MAX);
         assert_eq!(
             test_pattern(pattern, value, at),
             want,
             "{pattern} at {limit} bytes"
         );
-        let under = PatternLimits::new(u64::MAX, limit - 1);
+        let under = PatternLimits::new(u64::MAX, limit - 1, u64::MAX);
         assert_eq!(
             test_pattern(pattern, value, under),
             PatternOutcome::OverBudget,
@@ -157,10 +165,7 @@ fn the_nfa_size_limit_is_exact_at_its_edge() {
         );
         // Monotone on both sides, not only at the edge.
         for limit in [limit / 2, limit - 2] {
-            assert_eq!(
-                pattern_cost(pattern, value, limit),
-                Err(PatternOutcome::OverBudget)
-            );
+            assert_eq!(pattern_cost(pattern, value, limit), Err(NoCost::OverBudget));
         }
         for limit in [limit + 1, limit * 2] {
             assert!(pattern_cost(pattern, value, limit).is_ok());
@@ -176,18 +181,22 @@ fn the_nfa_size_limit_is_exact_at_its_edge() {
         "{limit} for the folded class, {plain} without folding"
     );
     assert_eq!(
-        test_pattern(folded, "a", PatternLimits::new(u64::MAX, limit)),
+        test_pattern(folded, "a", PatternLimits::new(u64::MAX, limit, u64::MAX)),
         PatternOutcome::Matches
     );
     assert_eq!(
-        test_pattern(folded, "a", PatternLimits::new(u64::MAX, limit - 1)),
+        test_pattern(
+            folded,
+            "a",
+            PatternLimits::new(u64::MAX, limit - 1, u64::MAX)
+        ),
         PatternOutcome::OverBudget
     );
     // So a long pattern of them is refused while it is being translated,
     // before it costs more than the limit.
     let long = "(?i:[^\\u00e0-\\u024f])".repeat(100_000);
     assert_eq!(
-        test_pattern(&long, "a", PatternLimits::new(u64::MAX, 1 << 20)),
+        test_pattern(&long, "a", PatternLimits::new(u64::MAX, 1 << 20, u64::MAX)),
         PatternOutcome::OverBudget
     );
     // A pattern that expands past any modest limit is refused before matching.
@@ -195,47 +204,61 @@ fn the_nfa_size_limit_is_exact_at_its_edge() {
         test_pattern(
             "(?:a{1000}){1000}",
             "a",
-            PatternLimits::new(u64::MAX, 1 << 20)
+            PatternLimits::new(u64::MAX, 1 << 20, u64::MAX)
         ),
         PatternOutcome::OverBudget
     );
     assert_eq!(
-        test_pattern("a{99999999999}", "a", PatternLimits::new(u64::MAX, ROOMY)),
+        test_pattern(
+            "a{99999999999}",
+            "a",
+            PatternLimits::new(u64::MAX, ROOMY, u64::MAX)
+        ),
         PatternOutcome::OverBudget
     );
 }
 
 #[test]
 fn the_rule_gives_upstreams_message() {
-    let limits = PatternLimits::new(1_000_000, ROOMY);
+    let limits = PatternLimits::new(1_000_000, ROOMY, u64::MAX);
     assert_eq!(
         pattern_rule("", "^a$", limits),
-        Ok(None),
+        None,
         "an empty value passes"
     );
-    assert_eq!(pattern_rule("a", "^a$", limits), Ok(None));
-    assert_eq!(pattern_rule("b", "^a$", limits), Ok(Some(INVALID_FORMAT)));
+    assert_eq!(pattern_rule("a", "^a$", limits), None);
+    assert_eq!(pattern_rule("b", "^a$", limits), Some(INVALID_FORMAT));
     assert_eq!(
         pattern_rule("b", "(?i)a", limits),
-        Ok(None),
+        None,
         "an invalid pattern passes"
     );
-    assert_eq!(
-        pattern_rule("a1", "^(?=.*[A-Za-z])(?=.*\\d).+$", limits),
-        Err(NeedsFallback)
-    );
-    let tight = PatternLimits::new(1, ROOMY);
+    // The recorded password pattern, on the counted matcher.
+    assert_eq!(pattern_rule("a1", PASSWORD, limits), None);
+    assert_eq!(pattern_rule("ab", PASSWORD, limits), Some(INVALID_FORMAT));
+    let tight = PatternLimits::new(1, ROOMY, u64::MAX);
     assert_eq!(test_pattern("^a$", "a", tight), PatternOutcome::OverBudget);
     assert_eq!(
         pattern_rule("a", "^a$", tight),
-        Ok(Some(INVALID_FORMAT)),
+        Some(INVALID_FORMAT),
         "over budget shows Invalid format"
+    );
+    assert_eq!(
+        pattern_rule("a1", PASSWORD, tight),
+        Some(INVALID_FORMAT),
+        "over budget on the counted matcher too"
+    );
+    let no_pushes = PatternLimits::new(u64::MAX, ROOMY, 1);
+    assert_eq!(
+        pattern_rule("a1", PASSWORD, no_pushes),
+        Some(INVALID_FORMAT),
+        "and over the push cap"
     );
 }
 
 #[test]
 fn a_refused_call_changes_nothing() {
-    let limits = PatternLimits::new(200, ROOMY);
+    let limits = PatternLimits::new(200, ROOMY, u64::MAX);
     let value = "a".repeat(1_000);
     for _ in 0..3 {
         assert_eq!(
@@ -247,8 +270,8 @@ fn a_refused_call_changes_nothing() {
 }
 
 #[test]
-fn needs_the_fallback_only_for_what_the_linear_engine_cannot_run() {
-    let limits = PatternLimits::new(u64::MAX, ROOMY);
+fn the_counted_matcher_runs_only_what_the_linear_engine_cannot() {
+    let limits = PatternLimits::new(u64::MAX, ROOMY, u64::MAX);
     for pattern in [
         "(?=a)",
         "(?!a)",
@@ -262,10 +285,12 @@ fn needs_the_fallback_only_for_what_the_linear_engine_cannot_run() {
         "(?=a)*",
     ] {
         assert_eq!(
-            test_pattern(pattern, "ab", limits),
-            PatternOutcome::NeedsFallback,
+            pattern_cost(pattern, "ab", ROOMY),
+            Err(NoCost::Counted),
             "{pattern}"
         );
+        let (_, used) = pattern_usage(pattern, "ab", limits);
+        assert!(used.pushes > 0, "{pattern} ran on the linear engine");
     }
     // A multiline group without anchors, and `\2` with one group, need nothing.
     assert_eq!(test_pattern("(?m:a)", "a", limits), PatternOutcome::Matches);
@@ -288,7 +313,7 @@ fn deep_patterns_run_on_a_small_caller_stack() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
-            let limits = PatternLimits::new(u64::MAX, ROOMY);
+            let limits = PatternLimits::new(u64::MAX, ROOMY, u64::MAX);
             let deepest = format!("{}a{}", "(?:".repeat(249), ")".repeat(249));
             assert_eq!(test_pattern(&deepest, "a", limits), PatternOutcome::Matches);
             let quantified = format!("{}a{}", "(?:".repeat(124), ")*".repeat(124));
@@ -318,7 +343,7 @@ fn deep_patterns_compile_on_a_stack_just_above_the_red_zone() {
         std::thread::Builder::new()
             .stack_size(kib * 1024)
             .spawn(|| {
-                let limits = PatternLimits::new(u64::MAX, ROOMY);
+                let limits = PatternLimits::new(u64::MAX, ROOMY, u64::MAX);
                 let deepest = format!("{}a{}", "(?:".repeat(249), ")".repeat(249));
                 assert_eq!(test_pattern(&deepest, "a", limits), PatternOutcome::Matches);
                 let quantified = format!("{}a{}", "(?:".repeat(124), ")*".repeat(124));
@@ -343,7 +368,7 @@ fn deep_patterns_compile_on_a_stack_just_above_the_red_zone() {
 /// unnoticed by the docs.
 #[test]
 fn every_compile_allocates_the_utf8_suffix_cache() {
-    let limits = PatternLimits::new(u64::MAX, ROOMY);
+    let limits = PatternLimits::new(u64::MAX, ROOMY, u64::MAX);
     let _ = test_pattern("a", "a", limits);
     let before = test_alloc::allocated_bytes();
     assert_eq!(test_pattern("a", "a", limits), PatternOutcome::Matches);
@@ -365,12 +390,291 @@ fn an_empty_match_inside_a_character_costs_one_pass_at_the_edge() {
         let cost = pattern_cost(pattern, &value, ROOMY).unwrap();
         assert_eq!(cost, weight * (value.len() as u64 + 1), "{pattern}");
         assert_eq!(
-            test_pattern(pattern, &value, PatternLimits::new(cost, ROOMY)),
+            test_pattern(pattern, &value, PatternLimits::new(cost, ROOMY, u64::MAX)),
             PatternOutcome::NoMatch
         );
         assert_eq!(
-            test_pattern(pattern, &value, PatternLimits::new(cost - 1, ROOMY)),
+            test_pattern(
+                pattern,
+                &value,
+                PatternLimits::new(cost - 1, ROOMY, u64::MAX)
+            ),
             PatternOutcome::OverBudget
         );
     }
+}
+
+// The counted matcher (#272): lookaround, backreferences and multiline
+// anchors, every instruction a step, memory bounded by the push cap.
+
+/// Limits no case below comes near, for the tests about results.
+fn unbounded() -> PatternLimits {
+    PatternLimits::new(u64::MAX, ROOMY, u64::MAX)
+}
+
+/// The recorded model pattern that needs the counted matcher.
+const PASSWORD: &str = "^(?=.*[A-Za-z])(?=.*\\d).+$";
+
+#[test]
+fn the_counted_matcher_answers_what_the_linear_engine_cannot() {
+    use PatternOutcome::{Matches, NoMatch};
+    let cases = [
+        (PASSWORD, "abc1", Matches),
+        (PASSWORD, "1a", Matches),
+        (PASSWORD, "abc", NoMatch),
+        (PASSWORD, "123", NoMatch),
+        (PASSWORD, "a\n1", NoMatch),
+        (PASSWORD, "\u{e9}1", NoMatch),
+        (PASSWORD, "\u{1F600}1a", Matches),
+        // A capture is forgotten at the start of each repetition.
+        ("^(?:(a)|b\\1)+$", "ab", Matches),
+        ("^(?:(a)|b)+\\1$", "aba", NoMatch),
+        // A backreference to a group that isn't set matches empty.
+        ("(a)?b\\1", "b", Matches),
+        ("\\1(a)", "a", Matches),
+        ("(a\\1)", "a", Matches),
+        ("(?:(?<n>x)|y)\\k<n>z", "yz", Matches),
+        // A lookbehind is matched right to left.
+        ("(?<=\\1(a))b", "ab", NoMatch),
+        ("(?<=(a)\\1)b", "ab", Matches),
+        ("(?<=^(\\d+)(\\d+))x\\1$", "1053x1", Matches),
+        ("(?<=^(\\d+)(\\d+))x\\1$", "1053x105", NoMatch),
+        ("(?<=\\ud83d)\\ude00", "\u{1F600}", Matches),
+        ("(?<!a)b", "ab", NoMatch),
+        ("(?<!a)b", "cb", Matches),
+        // Case-insensitive backreferences use non-Unicode Canonicalize.
+        ("(?i:(\u{e9})\\1)", "\u{e9}\u{c9}", Matches),
+        ("(?i:(\u{17f})\\1)", "\u{17f}S", NoMatch),
+        ("(a)(?i:\\1)", "aA", Matches),
+        ("(?i:(a))\\1", "aA", NoMatch),
+        // Quantified lookahead (Annex B).
+        ("(?=a)*b", "b", Matches),
+        ("^(?:(?=a)a)+$", "aaa", Matches),
+        ("(?!a)+b", "ab", Matches),
+        // Multiline anchors, named and duplicate-named references.
+        ("(?m:^b)", "a\nb", Matches),
+        ("(?m:a$)", "a\nb", Matches),
+        ("(?m:^b)", "ab", NoMatch),
+        ("(?<n>a)\\k<n>", "aa", Matches),
+        ("(?:(?<a>x)|(?<a>y))\\k<a>", "yy", Matches),
+        ("(?:(?<a>x)|(?<a>y))\\k<a>", "xy", NoMatch),
+        // A lazy count is kept: the lookahead sees the shortest capture first.
+        ("^(?=(a+?))\\1b", "aab", NoMatch),
+        ("^(?=(a+))\\1b", "aab", Matches),
+    ];
+    for (pattern, value, want) in cases {
+        assert_eq!(
+            test_pattern(pattern, value, unbounded()),
+            want,
+            "{pattern:?} on {value:?}"
+        );
+    }
+}
+
+/// The addendum's pattern that did work fancy-regex never counted: one
+/// lookahead per repetition, each scanning to the end of the value.
+const QUADRATIC: &str = "^(?:a(?=[a-z]*$))*$";
+
+#[test]
+fn every_instruction_counts_inside_a_lookaround_too() {
+    let steps = |n: usize| {
+        let (outcome, used) = pattern_usage(QUADRATIC, &"a".repeat(n), unbounded());
+        assert_eq!(outcome, PatternOutcome::Matches, "n={n}");
+        used.steps
+    };
+    // The lookahead's scans are counted, so the steps grow as n².
+    let (small, large) = (steps(100), steps(1_000));
+    assert!(
+        large > 90 * small,
+        "{small} steps at 100 units, {large} at 1,000"
+    );
+    // At its edge: the steps it used give the answer, one fewer refuses.
+    for n in [1, 10, 300] {
+        let value = "a".repeat(n);
+        let used = steps(n);
+        let at = PatternLimits::new(used, ROOMY, u64::MAX);
+        assert_eq!(test_pattern(QUADRATIC, &value, at), PatternOutcome::Matches);
+        let under = PatternLimits::new(used - 1, ROOMY, u64::MAX);
+        assert_eq!(
+            test_pattern(QUADRATIC, &value, under),
+            PatternOutcome::OverBudget
+        );
+    }
+    // 10,000 units can't hide inside a million steps; the step that went
+    // over is counted.
+    let million = PatternLimits::new(1_000_000, ROOMY, u64::MAX);
+    let (outcome, used) = pattern_usage(QUADRATIC, &"a".repeat(10_000), million);
+    assert_eq!(outcome, PatternOutcome::OverBudget);
+    assert_eq!(used.steps, 1_000_001);
+}
+
+/// Counted-matcher cases for the edge tests: pattern, value, outcome.
+const COUNTED: &[(&str, &str, PatternOutcome)] = &[
+    (PASSWORD, "pass word 9", PatternOutcome::Matches),
+    (PASSWORD, "password", PatternOutcome::NoMatch),
+    ("^(a+)+\\1?$", "aaaaaaaaaaaa!", PatternOutcome::NoMatch),
+    ("^(?:(a)|b\\1)+$", "abababab", PatternOutcome::Matches),
+    ("(?<=(a)\\1)b", "xxab", PatternOutcome::Matches),
+    ("(?=(a+))a*b\\1", "baaabac", PatternOutcome::Matches),
+    (
+        "(?!x)(?i:(\u{e9})\\1)",
+        "e\u{e9}\u{c9}",
+        PatternOutcome::Matches,
+    ),
+    (QUADRATIC, "aaaaaaaaaa", PatternOutcome::Matches),
+];
+
+#[test]
+fn the_counted_step_budget_is_exact_at_its_edge() {
+    for &(pattern, value, want) in COUNTED {
+        let (outcome, used) = pattern_usage(pattern, value, unbounded());
+        assert_eq!(outcome, want, "{pattern:?} on {value:?}");
+        let at = PatternLimits::new(used.steps, ROOMY, u64::MAX);
+        assert_eq!(
+            pattern_usage(pattern, value, at),
+            (want, used),
+            "{pattern:?}"
+        );
+        let under = PatternLimits::new(used.steps - 1, ROOMY, u64::MAX);
+        assert_eq!(
+            test_pattern(pattern, value, under),
+            PatternOutcome::OverBudget,
+            "{pattern:?} one step under"
+        );
+    }
+}
+
+#[test]
+fn the_push_cap_is_exact_at_its_edge() {
+    for &(pattern, value, want) in COUNTED {
+        let (_, used) = pattern_usage(pattern, value, unbounded());
+        assert!(used.pushes > 0, "{pattern:?} pushed nothing");
+        let at = PatternLimits::new(u64::MAX, ROOMY, used.pushes);
+        assert_eq!(
+            pattern_usage(pattern, value, at),
+            (want, used),
+            "{pattern:?}"
+        );
+        let under = PatternLimits::new(u64::MAX, ROOMY, used.pushes - 1);
+        assert_eq!(
+            test_pattern(pattern, value, under),
+            PatternOutcome::OverBudget,
+            "{pattern:?} one push under"
+        );
+    }
+    // The two limits are separate: a roomy budget doesn't lift the cap.
+    let value = "a".repeat(10_000) + "1";
+    let (_, used) = pattern_usage(PASSWORD, &value, unbounded());
+    assert!(used.pushes > 10_000, "{} pushes", used.pushes);
+    let capped = PatternLimits::new(u64::MAX, ROOMY, 1_000);
+    assert_eq!(
+        test_pattern(PASSWORD, &value, capped),
+        PatternOutcome::OverBudget
+    );
+}
+
+#[test]
+fn the_push_cap_bounds_the_counted_matchers_memory() {
+    let value = "a".repeat(100_000) + "1";
+    let cap = 1_000u64;
+    let limits = PatternLimits::new(u64::MAX, ROOMY, cap);
+    let _ = test_pattern(PASSWORD, "a1", limits);
+    // This thread's live bytes: the peak starts from them.
+    test_alloc::reset_peak();
+    let before = test_alloc::peak();
+    assert_eq!(
+        test_pattern(PASSWORD, &value, limits),
+        PatternOutcome::OverBudget
+    );
+    let peak = test_alloc::peak().saturating_sub(before);
+    // The value's units, the program, and at most `cap` entries.
+    let bound = 2 * value.len() + cap as usize * PATTERN_ENTRY_BYTES + (64 << 10);
+    assert!(peak <= bound, "{peak} bytes at the peak, bound {bound}");
+    // Uncapped, the same match holds far more.
+    test_alloc::reset_peak();
+    assert_eq!(
+        test_pattern(PASSWORD, &value, unbounded()),
+        PatternOutcome::Matches
+    );
+    let uncapped = test_alloc::peak().saturating_sub(before);
+    assert!(uncapped > 4 * bound, "{uncapped} bytes uncapped");
+}
+
+#[test]
+fn backtracking_on_a_backreference_stops_at_the_budget() {
+    // `^(a+)+\1?$` backtracks exponentially, in JavaScript too.
+    let limits = PatternLimits::new(1_000_000, ROOMY, u64::MAX);
+    let value = "a".repeat(30) + "!";
+    let (outcome, used) = pattern_usage("^(a+)+\\1?$", &value, limits);
+    assert_eq!(outcome, PatternOutcome::OverBudget);
+    assert_eq!(used.steps, 1_000_001);
+}
+
+#[test]
+fn deep_patterns_need_no_native_stack_in_the_counted_matcher() {
+    // Parsing, building, compiling and matching all keep their own stacks,
+    // so a pattern nested far deeper than the linear engine's 250 levels
+    // runs on a 64 KiB thread. check.sh runs it at opt-level 0 too.
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let n = 100_000;
+            let looks = format!("{}a{}", "(?=".repeat(n), ")".repeat(n));
+            assert_eq!(
+                test_pattern(&looks, "a", unbounded()),
+                PatternOutcome::Matches
+            );
+            let groups = format!("{}a{}\\1", "(".repeat(n), ")".repeat(n));
+            assert_eq!(
+                test_pattern(&groups, "aa", unbounded()),
+                PatternOutcome::Matches
+            );
+            let behind = format!("{}a{}b", "(?<=".repeat(n), ")".repeat(n));
+            assert_eq!(
+                test_pattern(&behind, "ab", unbounded()),
+                PatternOutcome::Matches
+            );
+            let repeats = format!("{}(?=a)a{}", "(?:".repeat(n), ")?".repeat(n));
+            assert_eq!(
+                test_pattern(&repeats, "a", unbounded()),
+                PatternOutcome::Matches
+            );
+        })
+        .unwrap()
+        .join()
+        .expect("the counted matcher panicked");
+}
+
+#[test]
+fn the_counted_matchers_tree_is_held_to_the_size_limit() {
+    // Each case-folded class is a large set: past the size limit the tree
+    // is refused while it is being built.
+    let long = format!("(?=a){}", "(?i:[^\\u00e0-\\u024f])".repeat(100_000));
+    assert_eq!(
+        test_pattern(&long, "a", PatternLimits::new(u64::MAX, 1 << 20, u64::MAX)),
+        PatternOutcome::OverBudget
+    );
+    // And exactly at its edge, found by bisection.
+    let pattern = "(?=a)(?i:[^\\u00e0-\\u024f])\\w";
+    let fits = |limit: usize| {
+        test_pattern(pattern, "a!", PatternLimits::new(u64::MAX, limit, u64::MAX))
+            != PatternOutcome::OverBudget
+    };
+    let (mut refused, mut fit) = (0usize, ROOMY);
+    while fit - refused > 1 {
+        let mid = refused + (fit - refused) / 2;
+        if fits(mid) { fit = mid } else { refused = mid }
+    }
+    assert_eq!(
+        test_pattern(pattern, "a!", PatternLimits::new(u64::MAX, fit, u64::MAX)),
+        PatternOutcome::NoMatch
+    );
+    assert_eq!(
+        test_pattern(
+            pattern,
+            "a!",
+            PatternLimits::new(u64::MAX, fit - 1, u64::MAX)
+        ),
+        PatternOutcome::OverBudget
+    );
 }
