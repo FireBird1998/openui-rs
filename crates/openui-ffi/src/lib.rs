@@ -1,5 +1,4 @@
-//! The core behind a UniFFI interface, for the viewer's Swift today and
-//! Dynamic News's Kotlin later.
+//! The core behind a UniFFI interface, for native apps.
 //!
 //! Parse results cross as the JSON text [`ParseResult::to_json`] produces,
 //! byte-identical with the reference, plus the two limit flags the reference
@@ -512,7 +511,7 @@ pub fn merge_statements_with_limits(
 }
 
 /// A streaming parse of one program, fed chunk by chunk. Calls on one session
-/// are serialized; a viewer drives it from a single thread anyway.
+/// are serialized; a host usually drives it from a single thread anyway.
 #[derive(uniffi::Object)]
 pub struct StreamSession {
     parser: Mutex<StreamState>,
@@ -654,7 +653,7 @@ impl StreamSession {
     }
 
     /// Pushes several chunks one by one and returns only the result after the
-    /// last, for a viewer that skips steps. The core sees exactly the pushes it
+    /// last, for a host that skips steps. The core sees exactly the pushes it
     /// would have seen one call at a time, so the result is the same.
     pub fn push_all(&self, chunks: Vec<String>) -> ParseOutput {
         let started = Instant::now();

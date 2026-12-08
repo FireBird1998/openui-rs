@@ -1,12 +1,11 @@
 # Everyday CI, one workflow so one final job can answer for all of it.
 #
-# A pull request runs only the suites its changed files need
-# (scripts/ci-areas.py decides, and prints why): the Rust suite
-# (scripts/check.sh, as the maintainer runs it: Bun installed, so the
+# A pull request runs the Rust suite unless it changes only files no test
+# reads (scripts/ci-areas.py decides, and prints why). The suite is
+# scripts/check.sh, as the maintainer runs it: Bun installed, so the
 # conformance tests diff against the reference too; the wasm target and
 # wasm-bindgen CLI installed, so the WebAssembly packages are built, loaded
-# and tested, and must be), the Swift suite (the viewer's check on macOS 27
-# with Xcode 27.1). A change to the core runs both.
+# and tested, and must be.
 #
 # A push to main, a push to a ci/** branch and a run started by hand run
 # everything: main is tested in full every time, and a ci/** branch is how to
@@ -55,7 +54,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
-      swift: ${{ steps.areas.outputs.swift }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -122,43 +120,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check.sh
 
-  viewer:
-    needs: changes
-    if: needs.changes.outputs.swift == 'true'
-    runs-on: xcode-27
-    steps:
-      - uses: actions/checkout@v7
-      # The rendering differential compares against a local `main`. Only a
-      # checkout of main itself has one, so fetch it everywhere else.
-      - if: github.ref != 'refs/heads/main'
-        run: git fetch --no-tags --depth=1 origin main:main
-      - run: sudo xcode-select -s /Applications/Xcode_27.1.app
-      - name: Rust
-        run: |
-          rustup toolchain install "$RUST" --profile minimal
-          rustup default "$RUST"
-      - uses: Swatinem/rust-cache@v2
-      - name: Test the Swift packages
-        # Worst green job 24.9 min (run 46250649907); at 1.5x about 38 min with
-        # OpenUINative's full 15-minute gate budget. Sum in TESTING.md, "Swift
-        # issue #63 regressions".
-        timeout-minutes: 50
-        env:
-          OPENUI_SWIFT_TEST_STACKS: ${{ runner.temp }}/swift-test-stacks
-        run: exec scripts/check-viewer.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: swift-test-stacks
-          path: ${{ runner.temp }}/swift-test-stacks
-          if-no-files-found: ignore
-
   # The one required check. `always()` so it reports even when a suite failed
   # or was skipped; it passes only if `changes` passed and each suite either
   # ran and passed, or was not needed and was skipped.
   gate:
     if: always()
-    needs: [changes, check, viewer]
+    needs: [changes, check]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -171,7 +138,7 @@ jobs:
           changes = needs["changes"]
           if changes["result"] != "success":
               sys.exit(f"gate: the changes job ended {changes['result']}, so nothing can be trusted")
-          suite = {"check": "rust", "viewer": "swift"}
+          suite = {"check": "rust"}
           bad = []
           for job, area in suite.items():
               wanted = changes["outputs"].get(area) == "true"

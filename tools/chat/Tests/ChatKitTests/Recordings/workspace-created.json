@@ -1,6 +1,0 @@
-{
-  "status": 200,
-  "chunks": [
-    "{\"id\":\"created\",\"object\":\"conversation\",\"title\":\"First\",\"created_at\":25}"
-  ]
-}

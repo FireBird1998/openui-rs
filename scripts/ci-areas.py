@@ -5,31 +5,19 @@
     scripts/ci-areas.py --all          # every suite: what main runs
     scripts/ci-areas.py --self-test
 
-Prints two lines, `rust=` and `swift=`, each true or false:
+Prints one line, `rust=`, true or false:
 
   rust    scripts/check.sh: the Rust workspace, conformance and WebAssembly
-  swift   scripts/check-viewer.sh: the Swift packages, the viewer and the chat app
 
-The core is under everything, so a change to it runs both. A path this
-script doesn't know also runs both: a new folder is tested in full until
-someone says here which suite covers it.
+A path this script doesn't know runs it: a new folder is tested in full
+until someone says here which suite covers it.
 """
 import sys
 
-ALL = frozenset({"rust", "swift"})
-
-# The Rust core and what its tests read. The Swift binding builds on it.
-CORE = ("crates/", "conformance/", "fuzz/", "reference/", ".cargo/", "Cargo.toml", "Cargo.lock")
-
-SWIFT = (
-    "swift/", "tools/",
-    "scripts/check-viewer.sh", "scripts/check-swift-tests.py", "scripts/test-check-swift-tests.py",
-    "scripts/viewer.sh", "scripts/viewer-timing.sh", "scripts/swift-binding.sh",
-    "scripts/check-chat-linkage.py", "scripts/chat.sh",
-)
+ALL = frozenset({"rust"})
 
 # Rust tests assert that these two say what the code does, so a change to
-# either runs the Rust suite, and nothing else.
+# either runs the Rust suite.
 RUST_READS = ("CONFORMANCE.md", "README.md")
 
 # Read by no test.
@@ -44,8 +32,6 @@ def under(path, entries):
 
 
 def suites(path):
-    if under(path, SWIFT):
-        return {"swift"}
     if under(path, RUST_READS):
         return {"rust"}
     if under(path, NONE):
@@ -65,10 +51,7 @@ def self_test():
     cases = [
         ([], set()),
         (["CHANGELOG.md", "TESTING.md", "docs/adr/0001.md"], set()),
-        (["swift/OpenUINative/Sources/OpenUINative/Live.swift", "CHANGELOG.md"], {"swift"}),
-        (["tools/chat/Package.swift"], {"swift"}),
-        (["scripts/chat.sh", "TESTING.md"], {"swift"}),
-        (["swift/x.swift", "CONFORMANCE.md"], {"swift", "rust"}),
+        (["CONFORMANCE.md", "CHANGELOG.md"], {"rust"}),
         (["README.md"], {"rust"}),
         (["crates/openui-lang/src/lib.rs"], set(ALL)),
         (["Cargo.lock"], set(ALL)),
@@ -79,7 +62,7 @@ def self_test():
         (["scripts/check-runtime-binding-api.py"], set(ALL)),
         (["a-new-folder/file"], set(ALL)),
         (["docsx/file"], set(ALL)),
-        (["swiftly"], set(ALL)),
+        (["swift/x.swift"], set(ALL)),
     ]
     for paths, want in cases:
         got = needed(paths)
@@ -98,7 +81,7 @@ def main():
         chosen = needed(line.strip() for line in sys.stdin if line.strip())
     else:
         sys.exit(__doc__)
-    for suite in ("rust", "swift"):
+    for suite in ("rust",):
         print(f"{suite}={'true' if suite in chosen else 'false'}")
 
 
