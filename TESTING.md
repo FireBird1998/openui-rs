@@ -572,7 +572,9 @@ dropped or cloned with serde_json's recursion, and are now freed with
 
 `library_sharing` is in the step for #215: `a_deep_prop_default_is_applied_on_a_small_stack`
 applies a 2,000-level prop default built in Rust on a 64 KiB thread, which
-the opt-level 1 test profile hides.
+the opt-level 1 test profile hides. #219's two tests there apply defaults
+100,000 levels deep: at opt-level 1 they fit under the grown-stack ceiling,
+and only at opt-level 0 did they reach it.
 
 `definition_traits` is in the step for #231: each of `Clone`, both forms of `Debug`
 and `PartialEq` on the three definition types runs on a 64 KiB thread at depths

@@ -1322,22 +1322,21 @@ fn literal_value(node: &Ast) -> Option<Value> {
 }
 
 /// `toLiteralAST`: a plain value as the literal node that writes it.
+///
+/// The value may be or hold a library default, which a library built in
+/// Rust can nest past any limit the program is held to. So this is a
+/// finished-tree walk (ADR 0002): it grows the stack without the ceiling, as
+/// [`Value::from_json`] does making the default, and writes it whole, as
+/// upstream does (#219).
 fn to_literal_ast(value: &Value) -> Ast {
-    crate::stack::grow_stack!(to_literal_ast(value), budget else Ast::Null);
+    crate::stack::grow_stack!(to_literal_ast(value));
     match value {
         Value::Str(v) => Ast::Str(v.clone()),
         Value::Num(n) => Ast::Num(*n),
         Value::Bool(b) => Ast::Bool(*b),
-        Value::Arr(items) => Ast::Arr(Arc::new(
-            items
-                .iter()
-                .take_while(|_| !crate::progress::stalled_so_far())
-                .map(to_literal_ast)
-                .collect(),
-        )),
+        Value::Arr(items) => Ast::Arr(Arc::new(items.iter().map(to_literal_ast).collect())),
         Value::Obj(obj) => Ast::Obj(Arc::new(
             obj.iter()
-                .take_while(|_| !crate::progress::stalled_so_far())
                 .map(|(k, v)| (k.clone(), to_literal_ast(v)))
                 .collect(),
         )),
@@ -1734,8 +1733,13 @@ fn element_dynamic_flag(value: &Value) -> Option<bool> {
 /// its props when the element was made, and nothing changes those props
 /// afterwards. That keeps a parent from walking the whole tree below it, which
 /// the streaming parser shares between results.
+///
+/// A prop may be or hold a library default, which a library built in Rust
+/// can nest past any limit the program is held to. So this is a
+/// finished-tree walk (ADR 0002): it grows the stack without the ceiling, as
+/// [`Value::from_json`] does making the default (#219).
 fn contains_dynamic_value(value: &Value) -> bool {
-    crate::stack::grow_stack!(contains_dynamic_value(value), budget else true);
+    crate::stack::grow_stack!(contains_dynamic_value(value));
     if is_ast_node(value) {
         return true;
     }

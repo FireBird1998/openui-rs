@@ -63,3 +63,5 @@ that path now borrows defaults, and the depth test frees JSON iteratively.
 Note (2026-11-22, #203): host JSON that serde_json reads, and the prompt generator's serde_json copies of a spec, run on stack segments of their own, and the core's JSON reader frees what it lets go of with a loop; TESTING.md's "Host JSON on a small stack" lists every read site.
 
 Note (2026-11-25, #231): `Clone` and `Debug` (both forms) on `TypeDescription` and the types that hold one grow the stack at each type that has inner types, as the compiler does; `PartialEq` walks a work list on the heap and needs none.
+
+Note (2026-12-09, #219): a library default is the library's, not built from the program, and a library built in Rust can nest it past any depth limit. The parser writes it whole, as upstream does, so `contains_dynamic_value` and `to_literal_ast`, which can walk one, are finished-tree walks, uncapped like `Value::from_json` and the default's size count. Evaluating a default still cuts it at the depth limit, as for any evaluated value.
