@@ -99,15 +99,35 @@ impl QueryManager {
         budget: &EvaluationSession<'_>,
         measured: &PreparedProgram,
         mut nodes: Arc<[Arc<Node>]>,
+        walk: usize,
         trigger: Trigger,
         requests: &mut runs::QueryRequests,
         work: &mut work::Allowance,
     ) -> Result<Arc<[Arc<Node>]>, QueryCommandError> {
-        if trigger == Trigger::Changed && !nodes.iter().any(|n| self.stale(n)) {
-            return Ok(nodes);
+        let limits = self.limits;
+        if trigger == Trigger::Changed {
+            // Looking for a stale reader walks the plan (#457).
+            work.charge_walk("stale readers", limits, walk)?;
+            if !nodes.iter().any(|n| self.stale(n)) {
+                return Ok(nodes);
+            }
         }
         let prepared = self.statement_results_in(work)?;
         let tree = TreeScope::new(input, store, None, self.limits);
+        // The round's first versions walk the registrations and the cache;
+        // the statements and their sources walk the program's plan; the
+        // clock takes its timers out and puts them back (#457).
+        let timers = self.timer_count();
+        let setup = [
+            self.queries.capacity(),
+            self.cache.capacity(),
+            walk,
+            timers,
+            timers,
+        ]
+        .into_iter()
+        .fold(0, usize::saturating_add);
+        work.charge_walk("round setup", limits, setup)?;
         let results = RoundResults {
             initial: self
                 .queries
@@ -287,7 +307,7 @@ impl QueryManager {
                 .fold(0usize, usize::saturating_add),
         );
         let nodes = result?;
-        self.refresh_reader_comparisons(&nodes, &comparisons, work)?;
+        self.refresh_reader_comparisons(&nodes, walk, &comparisons, work)?;
         if !finished {
             #[cfg(test)]
             round_tests::remaining(self, &nodes);

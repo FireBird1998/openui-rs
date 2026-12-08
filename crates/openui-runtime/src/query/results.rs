@@ -75,45 +75,64 @@ pub(super) fn result_limit(limits: Limits) -> usize {
 
 /// The one admission of a result. `None` for an outcome that is a failure.
 /// A missing query result is `null`; a missing mutation result has no data.
-/// `fits` answers for the cache cap, `cap`, given the result's bytes.
+/// `fits` answers for the cache cap, `cap`, given the result's bytes and a
+/// charge for each walk it makes before it makes it, or `None` when it
+/// could not pay for one: the result is then refused at the size limit, as
+/// one whose measurement ran out of work is (#457).
 pub(super) fn admit(
     outcome: &ToolOutcome<'_>,
     limits: Limits,
     missing_is_null: bool,
     cap: usize,
     work: &mut work::Allowance,
-    fits: impl FnOnce(usize) -> bool,
+    fits: impl FnOnce(usize, &dyn Fn(&'static str, usize) -> bool) -> Option<bool>,
 ) -> Result<Option<Admitted>, QueryCommandError> {
     let size = result_limit(limits);
     let depth = limits.depth();
-    work.phase(limits, |eval| {
-        let charge = |units| eval.charge_work(units);
-        let measured = match outcome {
-            ToolOutcome::Result(None) if !missing_is_null => return Ok(Some(Admitted::Missing)),
-            ToolOutcome::Result(None) => value_measure(&Value::Null, size, depth, &charge)?,
-            ToolOutcome::ResultValue(value) => value_measure(value, size, depth, &charge)?,
-            ToolOutcome::Result(Some(json)) => match json_depth_fits(json, depth, &charge) {
-                Some(true) => host_json_bytes(json, limits, size, &charge)
-                    .map_err(|_| ResultLimit::Size(size)),
-                Some(false) => Err(ResultLimit::Depth(depth)),
-                None => Err(ResultLimit::Size(size)),
-            },
-            _ => return Ok(None),
-        };
-        Ok(Some(match measured {
-            Err(limit) => Admitted::Refused(limit),
-            Ok(bytes) if !fits(bytes) => Admitted::Refused(ResultLimit::Cache(cap)),
-            Ok(bytes) => Admitted::Data(
-                match outcome {
-                    ToolOutcome::Result(Some(json)) => Value::from_json(json),
-                    ToolOutcome::ResultValue(value) => (*value).clone(),
-                    _ => Value::Null,
+    let walked = std::cell::Cell::new(0usize);
+    let admitted = work
+        .phase(limits, |eval| {
+            let charge = |units| eval.charge_work(units);
+            let measured = match outcome {
+                ToolOutcome::Result(None) if !missing_is_null => {
+                    return Ok(Some(Admitted::Missing));
+                }
+                ToolOutcome::Result(None) => value_measure(&Value::Null, size, depth, &charge)?,
+                ToolOutcome::ResultValue(value) => value_measure(value, size, depth, &charge)?,
+                ToolOutcome::Result(Some(json)) => match json_depth_fits(json, depth, &charge) {
+                    Some(true) => host_json_bytes(json, limits, size, &charge)
+                        .map_err(|_| ResultLimit::Size(size)),
+                    Some(false) => Err(ResultLimit::Depth(depth)),
+                    None => Err(ResultLimit::Size(size)),
                 },
-                bytes,
-            ),
-        }))
-    })
-    .0
+                _ => return Ok(None),
+            };
+            let walk = |site, units| {
+                let paid = work::charge_walk_in(eval, site, units);
+                if paid {
+                    walked.set(walked.get().saturating_add(units));
+                }
+                paid
+            };
+            Ok(Some(match measured {
+                Err(limit) => Admitted::Refused(limit),
+                Ok(bytes) => match fits(bytes, &walk) {
+                    None => Admitted::Refused(ResultLimit::Size(size)),
+                    Some(false) => Admitted::Refused(ResultLimit::Cache(cap)),
+                    Some(true) => Admitted::Data(
+                        match outcome {
+                            ToolOutcome::Result(Some(json)) => Value::from_json(json),
+                            ToolOutcome::ResultValue(value) => (*value).clone(),
+                            _ => Value::Null,
+                        },
+                        bytes,
+                    ),
+                },
+            }))
+        })
+        .0;
+    work.note_walk(walked.get());
+    admitted
 }
 
 impl QueryManager {
@@ -154,7 +173,9 @@ impl QueryManager {
             .fold(0usize, usize::saturating_add)
     }
 
-    /// Remove the entries no query holds, releasing their charge.
+    /// Remove the entries no query holds, releasing their charge. The caller
+    /// charges the walk of the cache, its capacity, first (#457); the cache
+    /// then shrinks to keep that capacity in proportion to its entries.
     pub(super) fn release_unreferenced(&mut self) {
         let mut released = 0usize;
         self.cache.retain(|_, entry| {
@@ -163,6 +184,7 @@ impl QueryManager {
             }
             entry.references != 0
         });
+        shrink_after_removal(&mut self.cache);
         self.cache_bytes = self.cache_bytes.saturating_sub(released);
     }
 
@@ -184,14 +206,28 @@ impl QueryManager {
             true,
             self.cache_limit,
             work,
-            |bytes| self.cache_after_success(key, bytes) <= self.cache_limit,
+            |bytes, walk| Some(self.cache_after_success(key, bytes, walk)? <= self.cache_limit),
         )
     }
 
     // What the manager would hold once a success of `bytes` for `key` takes
     // effect: the entry's data replaced and each current reader's previous
-    // entry released if no other query holds it (ADR 0013).
-    fn cache_after_success(&self, key: &CacheKey, bytes: usize) -> usize {
+    // entry released if no other query holds it (ADR 0013). `None` when
+    // `walk` cannot pay for a walk it makes: the registrations and the
+    // mutations' data, then the table of released entries (#457).
+    fn cache_after_success(
+        &self,
+        key: &CacheKey,
+        bytes: usize,
+        walk: &dyn Fn(&'static str, usize) -> bool,
+    ) -> Option<usize> {
+        let tables = self
+            .queries
+            .capacity()
+            .saturating_add(self.mutations.capacity());
+        if !walk("cache admission", tables) {
+            return None;
+        }
         let mut drops: HashMap<&CacheKey, usize> = HashMap::new();
         for query in self
             .queries
@@ -203,6 +239,9 @@ impl QueryManager {
                 *count = count.saturating_add(1);
             }
         }
+        if !walk("cache admission", drops.capacity()) {
+            return None;
+        }
         let released = drops
             .into_iter()
             .filter_map(|(previous, count)| {
@@ -210,16 +249,19 @@ impl QueryManager {
             })
             .fold(0usize, |sum, entry| sum.saturating_add(entry.bytes));
         let replaced = self.cache.get(key).map_or(0, |entry| entry.bytes);
-        self.cache_bytes
-            .saturating_sub(replaced)
-            .saturating_sub(released)
-            .saturating_add(bytes)
-            .saturating_add(self.mutations.data_bytes())
+        Some(
+            self.cache_bytes
+                .saturating_sub(replaced)
+                .saturating_sub(released)
+                .saturating_add(bytes)
+                .saturating_add(self.mutations.data_bytes()),
+        )
     }
 
     /// Mark the queries on `key` as having an error the snapshot cannot list.
     /// They keep it, so their failed entry is not called again, and the
     /// snapshot shows one compact diagnostic for all such queries instead.
+    /// The caller charges the walk of the registrations first (#457).
     pub(super) fn withhold_errors(&mut self, key: &CacheKey) {
         for query in self
             .queries
@@ -381,7 +423,10 @@ struct Known {
 // A value's shape as the walk before #141 read it: an array or object is
 // entered only within the depth limit, and one past it counts as one level
 // unread. So the walk holds at most `depth` open levels, however tall the
-// value is.
+// value is. It also remembers one shape for each distinct shared body it
+// has read whole or cut, which the depth limit does not bound: its memory is
+// `depth` open levels plus one entry per distinct shared body within the
+// limit (#125 item 13). Each entry is charged as its body is entered.
 //
 // Reading a body with `room` levels decides everything the limit can need of
 // it at any place with that much room or less: its height up to `room` + 1
@@ -402,78 +447,98 @@ struct Known {
 // value is refused anyway. Allocates one iterator per body it enters.
 fn shape(value: &Value, depth: usize, charge: &impl Fn(usize) -> bool) -> Option<Shape> {
     let mut known: HashMap<usize, Known> = HashMap::new();
+    // The level being read is `open`; `path` holds the levels around it,
+    // outermost first. The walk ends when the outermost level closes.
+    let mut open = match read(value, depth, &known, charge)? {
+        Reading::Done(shape) => return Some(shape),
+        Reading::Open(open) => open,
+    };
     let mut path: Vec<Open<'_>> = Vec::new();
-    let mut next = Some(value);
-    'walk: loop {
-        let done = 'read: {
-            let Some(value) = next.take() else {
-                let Some(open) = path.last_mut() else {
-                    return Some(SCALAR);
-                };
-                if let Some(member) = open.members.next() {
-                    next = Some(member);
-                    continue 'walk;
-                }
-                let Some(open) = path.pop() else {
-                    return Some(SCALAR);
-                };
-                if let Some(address) = open.shared {
-                    let (room, shape) = (open.room, open.shape);
-                    known.insert(address, Known { room, shape });
-                }
-                break 'read open.shape;
-            };
-            if !charge(1) {
-                return None;
+    loop {
+        if let Some(member) = open.members.next() {
+            // The open levels are `path` and `open`.
+            let room = depth.saturating_sub(path.len().saturating_add(1));
+            match read(member, room, &known, charge)? {
+                Reading::Done(shape) => open.shape.contain(shape),
+                Reading::Open(inner) => path.push(std::mem::replace(&mut open, inner)),
             }
-            let (address, count) = match value {
-                Value::Element(_) | Value::Ast(_) => {
-                    break 'read Shape {
-                        height: 0,
-                        syntax: Some(0),
-                    };
-                }
-                Value::Arr(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items)),
-                Value::Obj(fields) => (Arc::as_ptr(fields).cast::<()>(), Arc::strong_count(fields)),
-                _ => break 'read SCALAR,
-            };
-            // Past the depth limit an array or object is too deep, unread.
-            let room = depth.saturating_sub(path.len());
-            if room == 0 {
-                break 'read Shape {
-                    height: 1,
-                    syntax: None,
-                };
-            }
-            let shared = (count > 1).then_some(address as usize);
-            if let Some(known) = shared
-                .and_then(|address| known.get(&address))
-                .filter(|known| known.room >= room || known.shape.height <= known.room)
-            {
-                break 'read known.shape;
-            }
-            let members: Box<dyn Iterator<Item = &Value>> = match value {
-                Value::Arr(items) => Box::new(items.iter()),
-                Value::Obj(fields) => Box::new(fields.iter_unordered().map(|(_, item)| item)),
-                _ => break 'read SCALAR,
-            };
-            path.push(Open {
-                shared,
-                room,
-                members,
-                shape: Shape {
-                    height: 1,
-                    syntax: None,
-                },
-            });
-            continue 'walk;
+            continue;
+        }
+        if let Some(address) = open.shared {
+            let (room, shape) = (open.room, open.shape);
+            known.insert(address, Known { room, shape });
+        }
+        let Some(outer) = path.pop() else {
+            return Some(open.shape);
         };
-        let Some(parent) = path.last_mut() else {
-            return Some(done);
-        };
-        parent.shape.height = parent.shape.height.max(done.height.saturating_add(1));
-        let around = done.syntax.map(|around| around.saturating_add(1));
-        parent.shape.syntax = match (parent.shape.syntax, around) {
+        let done = std::mem::replace(&mut open, outer).shape;
+        open.shape.contain(done);
+    }
+}
+
+// A value met with `room` levels left: decided at once, or an array or
+// object to enter. `None` when the allowance is spent.
+enum Reading<'a> {
+    Done(Shape),
+    Open(Open<'a>),
+}
+
+fn read<'a>(
+    value: &'a Value,
+    room: usize,
+    known: &HashMap<usize, Known>,
+    charge: &impl Fn(usize) -> bool,
+) -> Option<Reading<'a>> {
+    if !charge(1) {
+        return None;
+    }
+    let (address, count) = match value {
+        Value::Element(_) | Value::Ast(_) => {
+            return Some(Reading::Done(Shape {
+                height: 0,
+                syntax: Some(0),
+            }));
+        }
+        Value::Arr(items) => (Arc::as_ptr(items).cast::<()>(), Arc::strong_count(items)),
+        Value::Obj(fields) => (Arc::as_ptr(fields).cast::<()>(), Arc::strong_count(fields)),
+        _ => return Some(Reading::Done(SCALAR)),
+    };
+    // Past the depth limit an array or object is too deep, unread.
+    if room == 0 {
+        return Some(Reading::Done(Shape {
+            height: 1,
+            syntax: None,
+        }));
+    }
+    let shared = (count > 1).then_some(address as usize);
+    if let Some(known) = shared
+        .and_then(|address| known.get(&address))
+        .filter(|known| known.room >= room || known.shape.height <= known.room)
+    {
+        return Some(Reading::Done(known.shape));
+    }
+    let members: Box<dyn Iterator<Item = &Value>> = match value {
+        Value::Arr(items) => Box::new(items.iter()),
+        Value::Obj(fields) => Box::new(fields.iter_unordered().map(|(_, item)| item)),
+        _ => return Some(Reading::Done(SCALAR)),
+    };
+    Some(Reading::Open(Open {
+        shared,
+        room,
+        members,
+        shape: Shape {
+            height: 1,
+            syntax: None,
+        },
+    }))
+}
+
+impl Shape {
+    // Count a member's shape into its array or object's.
+    fn contain(&mut self, member: Shape) {
+        self.height = self.height.max(member.height.saturating_add(1));
+        let around = member.syntax.map(|around| around.saturating_add(1));
+        self.syntax = match (self.syntax, around) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -849,5 +914,83 @@ mod tests {
         }
         assert!(cases > 50_000, "{cases} cases");
         eprintln!("the bounded walk agreed with the old walk on {cases} cases");
+    }
+
+    // A copy of `value` in which no array or object body is shared.
+    fn unshared(value: &Value) -> Value {
+        match value {
+            Value::Arr(items) => Value::Arr(Arc::new(items.iter().map(unshared).collect())),
+            Value::Obj(fields) => {
+                let mut copy = JsObject::new();
+                for (name, item) in fields.iter_unordered() {
+                    copy.define(name, unshared(item));
+                }
+                Value::Obj(Arc::new(copy))
+            }
+            other => other.clone(),
+        }
+    }
+
+    // The positions inside at most `depth` arrays and objects.
+    fn within(value: &Value, depth: usize) -> usize {
+        let members: Vec<&Value> = match value {
+            Value::Arr(items) if depth > 0 => items.iter().collect(),
+            Value::Obj(fields) if depth > 0 => fields.iter_unordered().map(|(_, v)| v).collect(),
+            _ => Vec::new(),
+        };
+        members
+            .into_iter()
+            .fold(1, |sum, member| sum + within(member, depth - 1))
+    }
+
+    #[test]
+    fn the_walk_reads_each_position_within_the_depth_limit_once() {
+        // #125 item 15. The oracle above compares decisions only, and one
+        // level more or less of room decides the same: a level past the
+        // limit is too deep whether it is entered or not. So the reads are
+        // pinned too. Without shared bodies the walk reads exactly the
+        // positions inside at most `depth` arrays and objects, each once,
+        // and an array or object at the limit is read but not entered.
+        let mut lcg = Lcg(0x125);
+        let mut values = Vec::new();
+        let mut pool = leaves();
+        for _ in 0..200 {
+            let members = (0..lcg.below(4))
+                .map(|_| pool[pool.len() - 1 - lcg.below(pool.len().min(6))].clone())
+                .collect();
+            let built = container(&mut lcg, members);
+            if positions(&built, 512).is_some() {
+                values.push(unshared(&built));
+                pool.push(built);
+            }
+        }
+        for levels in [1usize, 2, 255, 256, 257] {
+            let side = Value::Str(String::new());
+            values.push((0..levels).fold(Value::Null, |inner, _| {
+                Value::Arr(Arc::new(vec![side.clone(), inner]))
+            }));
+        }
+        let mut cases = 0;
+        for value in &values {
+            let tall = height(value);
+            for depth in [0, 1, 2, 3, 4, 255, 256, usize::MAX].into_iter().chain([
+                tall.saturating_sub(1),
+                tall,
+                tall + 1,
+            ]) {
+                let reads = std::cell::Cell::new(0usize);
+                shape(value, depth, &|n| {
+                    reads.set(reads.get() + n);
+                    true
+                });
+                assert_eq!(
+                    reads.get(),
+                    within(value, depth),
+                    "depth {depth} height {tall}"
+                );
+                cases += 1;
+            }
+        }
+        assert!(cases > 1_000, "{cases} cases");
     }
 }

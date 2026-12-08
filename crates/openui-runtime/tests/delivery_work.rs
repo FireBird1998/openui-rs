@@ -283,13 +283,38 @@ fn assert_listing_bound(m: &QueryManager) {
     );
 }
 
+/// The smallest work limit from `from` at which `run` delivers, and what it
+/// returned. A delivery first holds back its bookkeeping walks (#457), so
+/// a limit that cut a cascade before can now refuse the delivery outright;
+/// the delivery a test means is the one the smallest limit allows.
+fn first_delivered<T>(from: usize, run: impl Fn(usize) -> Option<T>) -> (usize, T) {
+    let mut step = 1;
+    let mut high = from;
+    while run(high).is_none() {
+        high = from + step;
+        step *= 2;
+    }
+    let mut low = from.max(high.saturating_sub(step / 2));
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if run(mid).is_some() {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    (high, run(high).unwrap())
+}
+
 #[test]
 fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
     // The reverse-dependency walk visits 1 or 64 edges after the cut.
     // Charging an extra unit per edge would give 248 vs 247 and 61,820 vs
     // 61,776. These 1 and 44 units of apparent excess come from including
-    // program bookkeeping in the bound on data work and listing.
-    for (n, limit, listing_excess) in [(1, 65, 182), (64, 50_000, 11_756)] {
+    // program bookkeeping in the bound on data work and listing. The limits
+    // 65 and 50,000 now also pay for the walks a delivery holds back, so
+    // each case runs at the smallest limit from them that delivers.
+    for (n, from, listing_excess) in [(1, 65, 182), (64, 50_000, 11_756)] {
         let mut text = String::from("a=Query(\"a\")");
         for i in 0..n {
             let (tool, expr) = if n == 1 {
@@ -300,25 +325,30 @@ fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
             text.push_str(&format!("\nb{i}=Query(\"{tool}\",{{v:{expr}}})"));
         }
         let p = parse(&text, &Library::from_json_schema(&JsonValue::Null), None);
-        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(limit));
-        let mut calls = m
-            .apply(QueryCommand::Evaluate {
-                program: &p,
-                store: &Store::default(),
+        let (limit, m) = first_delivered(from, |limit| {
+            let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(limit));
+            let mut calls = m
+                .apply(QueryCommand::Evaluate {
+                    program: &p,
+                    store: &Store::default(),
+                })
+                .unwrap()
+                .calls;
+            let source = calls.pop().unwrap();
+            let value = if n == 1 {
+                Value::Num(1.)
+            } else {
+                Value::Str("x".repeat(300))
+            };
+            m.apply(QueryCommand::Complete {
+                id: &source.id,
+                outcome: ToolOutcome::ResultValue(&value),
             })
-            .unwrap()
-            .calls;
-        let source = calls.pop().unwrap();
-        let value = if n == 1 {
-            Value::Num(1.)
-        } else {
-            Value::Str("x".repeat(300))
-        };
-        m.apply(QueryCommand::Complete {
-            id: &source.id,
-            outcome: ToolOutcome::ResultValue(&value),
-        })
-        .unwrap();
+            .ok()?;
+            // The source's result admitted, as at the old limits.
+            (m.snapshot().get("a") == Some(&value)).then_some(m)
+        });
+        println!("n {n}: delivered from a work limit of {limit}");
         assert!(matches!(
             m.reader_diagnostic(),
             Some(ReaderDiagnostic::PropagationLimit(_))
@@ -326,7 +356,8 @@ fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
         let expected: Vec<_> = (0..n).map(|i| format!("b{i}")).collect();
         assert_eq!(m.failed_query_ids(), expected);
         let work = m.last_delivery_work().unwrap();
-        assert_eq!(work.spent, limit);
+        // All of it, but for the bookkeeping work held back and not used (#457).
+        assert_eq!(work.spent + work.returned, limit);
         assert_eq!(work.listing, listing_excess);
         assert_listing_bound(&m);
     }
@@ -336,11 +367,13 @@ fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
 fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
     const BYTES: usize = 16_384;
     // Raw validation (B + 2), snapshot admission (2B + 3), and one comparison (B).
+    // That is the ordinary work; the walks of the manager's containers are
+    // charged beside it (#457), so the exact cut is found by search.
     const LIMIT: usize = 4 * BYTES + 5;
     let lib = Library::from_json_schema(&JsonValue::Null);
     let source = r#"s=Query("s")"#;
     let value = s(&"x".repeat(BYTES));
-    for (count, limit) in [(0, LIMIT), (1, LIMIT), (128, LIMIT), (128, LIMIT - 1)] {
+    let run = |count: usize, limit: usize| {
         let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(limit));
         let store = Store::default();
         let mut calls = Calls::new();
@@ -376,36 +409,58 @@ fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
                 &source.id,
                 openui_runtime::ToolCallOutcome::Result(Value::Str("x".repeat(BYTES))),
             )
-            .unwrap();
+            .ok()?;
         // A host can inspect the staged delivery repeatedly before finishing it.
         for _ in 0..3 {
             assert!(!staged.needs_reader_context());
         }
-        assert!(staged.finish(None).unwrap().calls.is_empty());
+        assert!(staged.finish(None).ok()?.calls.is_empty());
         assert!(!source.id.is_pending());
-        let work = m.last_delivery_work().unwrap();
-        assert_eq!(
-            work.spent - work.publication,
-            if count == 0 { LIMIT - BYTES } else { limit }
-        );
         assert_eq!(m.snapshot().get("s"), Some(&Value::from_json(&value)));
-        if limit == LIMIT {
-            assert!(m.reader_diagnostic().is_none());
-            assert!(pending.iter().all(|c| c.id.is_pending()));
-            assert_eq!(work.listing, 0);
-        } else {
-            assert!(matches!(
-                m.reader_diagnostic(),
-                Some(ReaderDiagnostic::PropagationLimit(_))
-            ));
-            assert!(pending.iter().all(|c| !c.id.is_pending()));
-            assert_eq!(
-                m.failed_query_ids(),
-                (0..count).map(|i| format!("r{i}")).collect::<Vec<_>>()
-            );
-            assert_listing_bound(&m);
-        }
+        let work = m.last_delivery_work().unwrap();
+        Some((m, work, pending))
+    };
+    // With work to spare, one paid comparison whatever the readers.
+    for count in [0, 1, 128] {
+        let (m, work, pending) = run(count, LIMIT + 100_000).unwrap();
+        assert_eq!(
+            work.spent - work.publication - work.walks,
+            if count == 0 { LIMIT - BYTES } else { LIMIT }
+        );
+        assert!(m.reader_diagnostic().is_none());
+        assert!(pending.iter().all(|c| c.id.is_pending()));
+        assert_eq!(work.listing, 0);
     }
+    // The least work that delivers 128 readers uncut is exactly what that
+    // comparison, the validation and admission and the walks need; one unit
+    // less cuts the readers, with the whole allowance spent.
+    let count = 128;
+    let (limit, (m, work, pending)) = first_delivered(LIMIT, |limit| {
+        run(count, limit).filter(|(m, _, _)| m.reader_diagnostic().is_none())
+    });
+    assert_eq!(work.spent - work.publication - work.walks, LIMIT);
+    assert!(pending.iter().all(|c| c.id.is_pending()));
+    drop(m);
+    let (m, work, pending) = run(count, limit - 1).unwrap();
+    assert_eq!(work.spent + work.returned, limit - 1);
+    assert!(matches!(
+        m.reader_diagnostic(),
+        Some(ReaderDiagnostic::PropagationLimit(_))
+    ));
+    eprintln!(
+        "DEBUG limit {limit} failed {:?} pending {:?} work {work:?}",
+        m.failed_query_ids().len(),
+        pending
+            .iter()
+            .map(|c| c.id.is_pending())
+            .collect::<Vec<_>>()
+    );
+    assert!(pending.iter().all(|c| !c.id.is_pending()));
+    assert_eq!(
+        m.failed_query_ids(),
+        (0..count).map(|i| format!("r{i}")).collect::<Vec<_>>()
+    );
+    assert_listing_bound(&m);
 }
 
 #[test]
@@ -417,7 +472,9 @@ reader=Query("reader",{v:src,p:$pref})"#,
         &Library::from_json_schema(&JsonValue::Null),
         None,
     );
-    for (len, expected) in [(8, 476), (2048, 29_036)] {
+    // 476 and 29,036 before #284 measured two held bodies again on every
+    // delivery; their remembered sizes now cost a unit each.
+    for (len, expected) in [(8, 458), (2048, 29_018)] {
         let mut m = QueryManager::default();
         let mut store = Store::default();
         let pref = Value::Str("p".repeat(len));
@@ -447,7 +504,7 @@ reader=Query("reader",{v:src,p:$pref})"#,
         };
         assert_eq!(args.get("p"), Some(&pref));
         let work = m.last_delivery_work().unwrap();
-        assert_eq!(work.spent - work.publication, expected);
+        assert_eq!(work.spent - work.publication - work.walks, expected);
         assert_eq!(work.listing, 0);
     }
 }
@@ -519,11 +576,14 @@ fn default_limit_refetch_charges_raw_text_and_the_previous_reader_values() {
         text.push_str(&format!("\nr{i}=Query(\"r\",{{v:s==null}})"));
     }
     let p = parse(&text, &Library::from_json_schema(&JsonValue::Null), None);
+    // 31,602 / 31,603 / 31,635 / 31,636 before #457. The cut is 71 bytes
+    // higher: the held body is no longer measured again on every delivery
+    // (#284), and the walks of the 2,001 registrations are now charged.
     for (previous, cut) in [
-        (31_602, false),
-        (31_603, true),
-        (31_635, true),
-        (31_636, true),
+        (31_673, false),
+        (31_674, true),
+        (31_706, true),
+        (31_707, true),
     ] {
         let mut m = QueryManager::default();
         let mut calls = Calls::new();
@@ -587,7 +647,10 @@ fn mutation_result_validation_spends_the_delivery_allowance() {
             };
             assert_eq!(result.get("data"), Some(&value));
             let work = m.last_delivery_work().unwrap();
-            assert_eq!((work.spent - work.publication, work.listing), (units, 0));
+            assert_eq!(
+                (work.spent - work.publication - work.walks, work.listing),
+                (units, 0)
+            );
         }
     }
 }
@@ -633,7 +696,8 @@ fn raw_validation_stops_at_the_allowance_before_an_unchecked_value_can_settle() 
     };
     assert_eq!(result.get("status"), Some(&Value::Str("error".into())));
     let work = m.last_delivery_work().unwrap();
-    assert_eq!((work.spent, work.listing), (128, 0));
+    // All of it, but for the bookkeeping work held back and not used (#457).
+    assert_eq!((work.spent + work.returned, work.listing), (128, 0));
 }
 
 #[test]
@@ -655,12 +719,21 @@ fn missing_tool_validation_and_hint_text_spend_delivery_work() {
     let work = m.last_delivery_work().unwrap();
     // Two name visits, two name bytes plus two separator bytes per name,
     // and one byte for the tool name in the failure.
-    assert_eq!((work.spent - work.publication, work.listing), (9, 0));
+    assert_eq!(
+        (work.spent - work.publication - work.walks, work.listing),
+        (9, 0)
+    );
 }
 
 #[test]
 fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balance() {
+    // Before #284 a delivery serialized the published snapshot eagerly, on
+    // what its balance had left: the eight retained results spent up to all
+    // 1,024 units. Now the flat JSON is built on its first read, so the
+    // ninth delivery's publication walks the snapshot's lists and spends
+    // nothing on the retained bodies, whatever their size.
     let library = Library::from_json_schema(&JsonValue::Null);
+    let mut spent = Vec::new();
     let statements = (0..9)
         .map(|i| format!("m{i}=Mutation(\"tool\")"))
         .collect::<Vec<_>>()
@@ -710,17 +783,19 @@ fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balan
         }
         let work = m.last_delivery_work().unwrap();
         println!(
-            "eight retained at {bytes}: {} publication, {} ordinary",
-            work.publication, work.spent
+            "eight retained at {bytes}: {} publication, {} ordinary, {} walks",
+            work.publication, work.spent, work.walks
         );
-        assert_eq!(work.publication, work.spent);
+        assert_eq!(work.publication, 0);
         assert_eq!(work.listing, 0);
-        if bytes == 8 {
-            assert!((8 * bytes..1024).contains(&work.publication));
-        } else {
-            assert_eq!(work.publication, 1024);
-        }
+        spent.push(work.spent);
+        // The delivery left the JSON view unbuilt: the first read builds it.
+        let allocated = test_alloc::allocated_bytes();
         let before = m.snapshot_json().to_owned();
+        assert!(
+            test_alloc::allocated_bytes() - allocated >= 2 * before.len(),
+            "the delivery serialized the snapshot"
+        );
         let published_buffer = m.snapshot_json().as_ptr();
         let Value::Obj(last) = m.snapshot().get("m8").unwrap() else {
             panic!("ninth mutation")
@@ -740,10 +815,13 @@ fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balan
             })
             .unwrap();
         assert!(!update.changed);
-        assert_eq!(m.last_delivery_work().unwrap().spent, 0);
+        // Nothing but its walks (#457): no result, no comparison.
+        let work = m.last_delivery_work().unwrap();
+        assert_eq!(work.spent - work.walks, 0);
         assert_eq!(m.snapshot_json(), before);
         assert_eq!(m.snapshot_json().as_ptr(), published_buffer);
     }
+    assert!(spent.iter().all(|s| *s == spent[0]), "{spent:?}");
 }
 
 #[test]
@@ -780,7 +858,10 @@ fn a_store_derived_cache_key_is_charged_once_on_delivery() {
             work.spent, work.publication
         );
         // Both the serialized argument and its state dependency contain the token.
-        assert_eq!(work.spent - work.publication, 4 + 28 + 2 * bytes);
+        assert_eq!(
+            work.spent - work.publication - work.walks,
+            4 + 28 + 2 * bytes
+        );
         assert_eq!(work.listing, 0);
     }
 }

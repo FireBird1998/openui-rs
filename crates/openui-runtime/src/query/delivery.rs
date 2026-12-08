@@ -8,6 +8,9 @@ pub struct ToolDelivery<'a> {
     pub(super) id: &'a ToolCallId,
     refused: Option<ResultLimit>,
     rebuild_snapshot: bool,
+    // Whether a reader in the candidate's plan is stale: decided once while
+    // staging, and paid for then, however often the host asks (#457).
+    stale_readers: bool,
     // The delivery's one work allowance, after staging spent its share.
     work: work::Allowance,
 }
@@ -23,11 +26,12 @@ impl ToolDelivery<'_> {
         !self.candidate.disposed
             && self.id.0.lifecycle.strong_count() != 0
             && matches!(self.id.0.target, CallTarget::Query(_))
+            && self.stale_readers
             && self
                 .candidate
                 .readers
                 .as_ref()
-                .is_some_and(|p| p.needs_context && p.nodes.iter().any(|n| self.candidate.stale(n)))
+                .is_some_and(|p| p.needs_context)
     }
 
     /// Publish the accepted outcome and the resulting calls. An admitted result
@@ -41,18 +45,24 @@ impl ToolDelivery<'_> {
             self.id.0.consumed.store(true, Ordering::Relaxed);
             return Ok(self.manager.idle_update());
         }
-        let remembered = self
-            .manager
-            .owned_call(self.id)
-            .and_then(|call| self.candidate.take_remembered(call.key.clone()));
+        let limits = self.candidate.limits;
+        let remembered = match self.manager.owned_call(self.id) {
+            Some(call) => {
+                // Whether a query still reads the key walks the registrations.
+                let walk = self.candidate.queries.capacity();
+                self.work.pay("remembered", limits, walk)?;
+                self.candidate.take_remembered(call.key.clone())
+            }
+            None => None,
+        };
         let mut requests = runs::QueryRequests::default();
         // A refusal cannot change source data. Without its borrowed context,
         // leave a previously bounded cascade stale for the next trigger.
         if self.refused.is_some() && context.is_none() && self.needs_reader_context() {
             self.candidate.reader_rounds_limited = true;
         } else if matches!(self.id.0.target, CallTarget::Query(_))
+            && self.stale_readers
             && let Some(mut plan) = self.candidate.readers.clone()
-            && plan.nodes.iter().any(|n| self.candidate.stale(n))
         {
             if plan.needs_context && context.is_none() {
                 return Err(QueryCommandError::Evaluation(
@@ -79,24 +89,31 @@ impl ToolDelivery<'_> {
                 self.candidate.limits,
             );
             self.rebuild_snapshot = true;
-            let mut cascade = self.candidate.candidate();
             let work = &mut self.work;
-            match cascade
-                .propagate(
-                    &input,
-                    store,
-                    &budget,
-                    &plan.measured,
-                    plan.nodes.clone(),
-                    cascade::Trigger::Changed,
-                    &mut requests,
-                    work,
-                )
-                .and_then(|nodes| {
-                    cascade.admit_snapshot_values_in(work)?;
-                    Ok(nodes)
-                }) {
-                Ok(nodes) => {
+            let candidate = &self.candidate;
+            let cascaded = work
+                .charge_walk("copy", limits, candidate.copy_walk())
+                .and_then(|()| {
+                    let mut cascade = candidate.candidate();
+                    let nodes = cascade.propagate(
+                        &input,
+                        store,
+                        &budget,
+                        &plan.measured,
+                        plan.nodes.clone(),
+                        plan.walk,
+                        cascade::Trigger::Changed,
+                        &mut requests,
+                        work,
+                    )?;
+                    let known = cascade.sizes.clone();
+                    if let Some(sizes) = cascade.admit_snapshot_values_in(work, Some(&known))? {
+                        cascade.sizes = sizes;
+                    }
+                    Ok((cascade, nodes))
+                });
+            match cascaded {
+                Ok((mut cascade, nodes)) => {
                     plan.nodes = nodes;
                     plan.rounds_limited = cascade.reader_rounds_limited;
                     cascade.readers = Some(plan);
@@ -105,7 +122,7 @@ impl ToolDelivery<'_> {
                 Err(QueryCommandError::Limit(limit)) => {
                     requests = runs::QueryRequests::default();
                     self.candidate
-                        .suspend_stale_readers(&plan, limit, &mut self.work);
+                        .suspend_stale_readers(&plan, limit, &mut self.work)?;
                 }
                 Err(QueryCommandError::Evaluation(_)) if self.refused.is_some() => {
                     requests = runs::QueryRequests::default();
@@ -114,33 +131,44 @@ impl ToolDelivery<'_> {
                 Err(e) => return Err(e),
             }
         }
-        let calls = requests.dispatch(&mut self.candidate, remembered);
+        // The work held back for bookkeeping comes back here; each walk
+        // below is charged from the balance before it runs.
+        #[cfg_attr(not(feature = "query-audit"), allow(unused_variables))]
+        let released = self.work.release_held();
+        let calls = requests.dispatch(&mut self.candidate, remembered, Some(&mut self.work))?;
+        let walk = self.candidate.cache.capacity();
+        self.work.charge_walk("release", limits, walk)?;
         self.candidate.release_unreferenced();
         #[cfg(feature = "query-audit")]
-        let before_publication = self.work.audit().spent;
+        let before_publication = (self.work.audit().spent, self.work.audit().walks);
         let mut changed = false;
         let mut hidden_change = false;
         if self.rebuild_snapshot || !calls.is_empty() {
-            let limits = self.candidate.limits;
             hidden_change = self.candidate.mutations.hidden_changed_in(
                 &self.manager.mutations,
                 limits,
                 &mut self.work,
             )?;
+            let walk = self.candidate.projection_walk();
+            self.work.charge_walk("projection", limits, walk)?;
             let mut snapshot = self.candidate.project_snapshot();
-            changed = snapshot.changed(&self.manager.snapshot, limits, &mut self.work)?;
-            if changed {
-                snapshot.prepare_json(limits, &mut self.work);
-            }
+            changed = snapshot.changed(&self.manager.snapshot, limits, &mut self.work, true)?;
+            // The flat JSON view is built on its first read, not here: a
+            // delivery costs what changed, not every held body again (#284).
             self.candidate.snapshot = Arc::new(snapshot);
         }
+        let walk = self.candidate.diagnostics_walk(self.manager);
+        self.work.charge_walk("diagnostics", limits, walk)?;
         let update =
             self.candidate
                 .update_after_publication(calls, self.manager, changed, hidden_change);
         #[cfg(feature = "query-audit")]
         {
             let mut audit = self.work.audit();
-            audit.publication = audit.spent - before_publication;
+            // What came back and stayed unspent.
+            audit.returned = released.min(self.work.left());
+            audit.publication =
+                (audit.spent - before_publication.0) - (audit.walks - before_publication.1);
             self.candidate.last_delivery_work = Some(audit);
         }
         *self.manager = self.candidate;
@@ -174,12 +202,16 @@ impl QueryManager {
         })
     }
 
+    /// Suspend the stale readers of `plan` after a cut. It walks the plan
+    /// and the registrations twice, paid from the work the delivery held
+    /// back, so a cascade that spent the balance can still settle (#457).
     pub(super) fn suspend_stale_readers(
         &mut self,
         plan: &ReaderPlan,
         limit: LimitError,
-        _allowance: &mut work::Allowance,
-    ) {
+        allowance: &mut work::Allowance,
+    ) -> Result<(), QueryCommandError> {
+        allowance.pay("suspension", self.limits, self.suspension_walk())?;
         let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut work = Vec::new();
         for node in plan.nodes.iter() {
@@ -214,7 +246,7 @@ impl QueryManager {
                     ("message", &message),
                 ];
                 #[cfg(feature = "query-audit")]
-                _allowance.listing_row(&fields);
+                allowance.listing_row(&fields);
                 let mut error = JsObject::with_capacity(fields.len());
                 for (key, value) in fields {
                     error.define(key, Value::Str(value.into()));
@@ -240,6 +272,7 @@ impl QueryManager {
             }
         }
         self.reader_limit = plan.retained_limit.or(Some(limit));
+        Ok(())
     }
 
     pub(super) fn stage_borrowed<'a>(
@@ -247,86 +280,137 @@ impl QueryManager {
         id: &'a ToolCallId,
         outcome: ToolOutcome<'_>,
     ) -> Result<ToolDelivery<'a>, QueryCommandError> {
-        self.stage_delivery(id, outcome, None)
+        self.stage_delivery(id, None, |_, _| Ok(outcome))
     }
 
-    pub(super) fn stage_delivery<'a>(
+    /// Stage a delivery of the outcome `outcome` gives, once it knows
+    /// whether the payload is discarded. Every walk is charged before it
+    /// runs, and a refusal leaves the manager untouched (#457): the work
+    /// that settles an admitted outcome is held back first, then the
+    /// holders are counted once, the manager copied, and only then is the
+    /// outcome read.
+    pub(super) fn stage_delivery<'a, 'o>(
         &'a mut self,
         id: &'a ToolCallId,
-        outcome: ToolOutcome<'_>,
         refusal: Option<ResultLimit>,
+        outcome: impl FnOnce(bool, &mut work::Allowance) -> Result<ToolOutcome<'o>, QueryCommandError>,
     ) -> Result<ToolDelivery<'a>, QueryCommandError> {
-        let discard = self.discards_tool_outcome(id)?;
-        let mut candidate = self.candidate();
-        let mut refused = None;
-        let mut work = work::Allowance::new(self.limits);
-        if let Some(call) = self.owned_call(id) {
+        self.check_call(id)?;
+        let limits = self.limits;
+        let mut work = work::Allowance::new(limits);
+        work.hold(limits, self.bookkeeping_walk())?;
+        let alive = id.0.lifecycle.strong_count() != 0 && !self.disposed;
+        let holders = if alive {
+            self.delivery_holders_in(id, &mut work)?
+        } else {
+            (0, 0)
+        };
+        let discard = holders.0 == 0;
+        let outcome = outcome(discard, &mut work)?;
+        let owned = self.owned_call(id);
+        if let Some(call) = &owned {
             // A delivery pays for its data-derived lookup once. All preflight,
             // candidate and reader probes reuse the canonical key's digest.
-            let (_, flags) = work.phase(self.limits, |eval| eval.charge_work(call.key.work));
+            let (_, flags) = work.phase(limits, |eval| eval.charge_work(call.key.work));
             check_cuts(flags)?;
         }
+        work.charge_walk("copy", limits, self.copy_walk())?;
+        let mut candidate = self.candidate();
+        let mut refused = None;
         let mut rebuild_snapshot = false;
         if !discard {
             if refusal.is_none() {
-                let (holders, tool_bytes) = self.delivery_holders(id);
-                outcome.admit_failure(tool_bytes, holders, self.limits, &mut work)?;
+                let (readers, tool_bytes) = holders;
+                outcome.admit_failure(tool_bytes, readers, limits, &mut work)?;
             }
             let success = matches!(
                 outcome,
                 ToolOutcome::Result(_) | ToolOutcome::ResultValue(_)
             );
-            let (applied, limit) = candidate.complete(id, outcome, &mut work)?;
+            let (applied, limit) = candidate.complete(id, outcome, holders.0, &mut work)?;
             rebuild_snapshot = applied;
             refused = refusal.or(limit);
-            if candidate.admit_snapshot_values_in(&mut work).is_err() {
-                let errors_fit = if success && refused.is_none() {
-                    // Undo just the staged success. The receipt is still live.
-                    let limit = ResultLimit::Snapshot(results::result_limit(self.limits));
-                    candidate = self.candidate();
-                    candidate.complete(
-                        id,
-                        ToolOutcome::CallFailed(&limit.to_string()),
-                        &mut work,
-                    )?;
-                    refused = Some(limit);
-                    candidate.admit_snapshot_values_in(&mut work).is_ok()
-                } else {
-                    false
-                };
-                if !errors_fit && let Some(call) = self.owned_call(id) {
-                    // No data changed. Hiding the new errors restores at least
-                    // as much room as there was before the delivery.
-                    candidate.withhold_errors(&call.key);
+            let known = candidate.sizes.clone();
+            match candidate.admit_snapshot_values_in(&mut work, Some(&known)) {
+                Ok(sizes) => {
+                    if let Some(sizes) = sizes {
+                        candidate.sizes = sizes;
+                    }
+                }
+                Err(_) => {
+                    let errors_fit = if success && refused.is_none() {
+                        // Undo just the staged success. The receipt is still live.
+                        let limit = ResultLimit::Snapshot(results::result_limit(limits));
+                        work.pay("copy", limits, self.copy_walk())?;
+                        candidate = self.candidate();
+                        candidate.complete(
+                            id,
+                            ToolOutcome::CallFailed(&limit.to_string()),
+                            holders.0,
+                            &mut work,
+                        )?;
+                        refused = Some(limit);
+                        let known = candidate.sizes.clone();
+                        match candidate.admit_snapshot_values_in(&mut work, Some(&known)) {
+                            Ok(sizes) => {
+                                if let Some(sizes) = sizes {
+                                    candidate.sizes = sizes;
+                                }
+                                true
+                            }
+                            Err(_) => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if !errors_fit && let Some(call) = &owned {
+                        // No data changed. Hiding the new errors restores at least
+                        // as much room as there was before the delivery.
+                        work.pay("withhold", limits, candidate.queries.capacity())?;
+                        candidate.withhold_errors(&call.key);
+                    }
                 }
             }
         } else if id.0.lifecycle.strong_count() != 0 {
             // A previous-only entry may still own its pending call.
-            candidate.complete(id, ToolOutcome::Result(None), &mut work)?;
+            candidate.complete(id, ToolOutcome::Result(None), holders.0, &mut work)?;
         }
+        work.pay("release", limits, candidate.cache.capacity())?;
         candidate.release_unreferenced();
+        let query = matches!(id.0.target, CallTarget::Query(_));
         if !discard
-            && matches!(id.0.target, CallTarget::Query(_))
+            && query
             && let Some(plan) = candidate.readers.clone()
         {
             match candidate.refresh_reader_comparisons(
                 &plan.nodes,
+                plan.walk,
                 &self.reader_comparisons,
                 &mut work,
             ) {
                 Ok(()) => {}
                 Err(QueryCommandError::Limit(limit)) => {
-                    candidate.suspend_stale_readers(&plan, limit, &mut work)
+                    candidate.suspend_stale_readers(&plan, limit, &mut work)?
                 }
                 Err(err) => return Err(err),
             }
         }
+        // Whether a reader is stale walks the plan: once, here, from the
+        // held work. The host may ask again and finishing asks again.
+        let stale_readers = match candidate.readers.as_ref().filter(|_| query && alive) {
+            Some(plan) => {
+                work.pay("stale readers", limits, plan.walk)?;
+                plan.nodes.iter().any(|n| candidate.stale(n))
+            }
+            None => false,
+        };
         Ok(ToolDelivery {
             manager: self,
             candidate,
             id,
             refused,
             rebuild_snapshot,
+            stale_readers,
             work,
         })
     }

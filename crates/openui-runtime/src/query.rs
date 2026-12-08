@@ -12,7 +12,10 @@ mod round_tests;
 mod runs;
 mod scripts;
 mod session;
+mod sizes;
 mod snapshot;
+#[cfg(test)]
+mod walk_tests;
 mod work;
 use crate::tree::TreeScope;
 use crate::{
@@ -246,6 +249,9 @@ pub struct QueryManager {
     // The cache cap and the bytes the live entries' data charge to it (#90).
     cache_limit: usize,
     cache_bytes: usize,
+    // Measured sizes of the bodies the snapshot projects, reused by a
+    // delivery's admission while they stay projected (#284).
+    sizes: sizes::BodySizes,
 }
 
 // Hash the admitted key text once. Registrations and pending calls share the
@@ -405,6 +411,7 @@ impl QueryManager {
             snapshot: Arc::default(),
             cache_limit: limits.result_size(),
             cache_bytes: 0,
+            sizes: sizes::BodySizes::default(),
         };
         manager.rebuild_snapshot();
         manager
@@ -475,7 +482,16 @@ impl QueryManager {
         tool_name: &str,
         values: impl IntoIterator<Item = (&'a str, &'a JsonValue)>,
     ) -> Result<(), QueryCommandError> {
-        let limit = self.limits.result_size();
+        let limits = self.limits;
+        let limit = limits.result_size();
+        // Summing the other members walks their table, and every pair and
+        // value supplied is walked: all of it is charged to the work limit
+        // before it runs (#457).
+        let refused = || QueryCommandError::Limit(crate::admission::size_error());
+        let budget = work::Budget::new(limits);
+        if !budget.charge("extra keys", self.extra_keys.capacity()) {
+            return Err(refused());
+        }
         // The other members, their separating commas and the outer braces.
         let (mut used, others) = self
             .extra_keys
@@ -488,7 +504,12 @@ impl QueryManager {
         // This member: `"tool":{` and `}`.
         let mut bytes = openui_lang::json_string_len(tool_name).saturating_add(5);
         let mut admitted = Vec::new();
+        let charge = |units| budget.charge("extra key values", units);
         for (name, value) in values {
+            // A pair is paid for before it is read, a skipped one too.
+            if !charge(1) {
+                return Err(refused());
+            }
             if name == "__proto__" {
                 continue;
             }
@@ -499,9 +520,9 @@ impl QueryManager {
             bytes = bytes.saturating_add(field);
             let room = limit.saturating_sub(used.saturating_add(bytes));
             if used.saturating_add(bytes) > limit {
-                return Err(QueryCommandError::Limit(crate::admission::size_error()));
+                return Err(refused());
             }
-            bytes = bytes.saturating_add(host_json_bytes(value, self.limits, room, &|_| true)?);
+            bytes = bytes.saturating_add(host_json_bytes(value, limits, room, &charge)?);
             admitted.push((name, value));
         }
         if admitted.is_empty() {
@@ -674,7 +695,12 @@ impl QueryManager {
         &self,
         work: &mut work::Allowance,
     ) -> Result<PreparedReferenceValues<'static>, QueryCommandError> {
-        self.admit_snapshot_values_in(work)?;
+        // Bodies the last committed admission measured are not walked again
+        // (#284). The memo is only read here: this admission is not kept.
+        self.admit_snapshot_values_in(work, Some(&self.sizes))?;
+        // Every query in order and every mutation is visited (#457).
+        let walk = self.order.len().saturating_add(self.mutations.order_len());
+        work.charge_walk("results", self.limits, walk)?;
         let mut results = JsObject::new();
         for id in &self.order {
             if let Some(data) = self.queries.get(id).and_then(|query| self.data(query)) {
@@ -696,7 +722,23 @@ impl QueryManager {
         Ok(prepared)
     }
 
-    fn apply_nodes(&mut self, program: &ParseResult, nodes: &[Arc<Node>]) -> runs::QueryRequests {
+    fn apply_nodes(
+        &mut self,
+        program: &ParseResult,
+        nodes: &[Arc<Node>],
+        book: &mut work::Allowance,
+    ) -> Result<runs::QueryRequests, QueryCommandError> {
+        // Removing the registrations no longer in the program walks the
+        // order and the table, a retained limit is looked for in the order
+        // again, and the clock removes, then reinstalls, its timers (#457).
+        let (order, timers) = (self.order.len(), self.timer_count());
+        book.charge_walk(
+            "registrations",
+            self.limits,
+            [order, order, self.queries.capacity(), timers, timers]
+                .into_iter()
+                .fold(0, usize::saturating_add),
+        )?;
         let active = program
             .query_statements
             .iter()
@@ -713,6 +755,9 @@ impl QueryManager {
             }
             false
         });
+        // Walks are charged by capacity, and `retain` keeps every bucket:
+        // let the capacity follow the entries down (#284 review).
+        shrink_after_removal(&mut self.queries);
         if self.reader_limit.is_some() {
             // Retry only the registrations we evaluated. An incomplete id
             // keeps its last registration, including its reason for being idle.
@@ -743,7 +788,7 @@ impl QueryManager {
             }
         }
         self.clock.reconcile(&active, intervals);
-        requests
+        Ok(requests)
     }
 
     fn apply_node(&mut self, node: &Node, requests: &mut runs::QueryRequests) {
@@ -807,11 +852,15 @@ impl QueryManager {
     }
 
     // A success is admitted under the limits before it is copied. A refused
-    // one is delivered as the call's failure and reported (#90).
+    // one is delivered as the call's failure and reported (#90). `readers`
+    // is the delivery's holder count for a query call, its current readers,
+    // counted and charged once when the delivery started rather than walked
+    // again here (#284, #457).
     fn complete(
         &mut self,
         id: &ToolCallId,
         outcome: ToolOutcome<'_>,
+        readers: usize,
         work: &mut work::Allowance,
     ) -> Result<(bool, Option<ResultLimit>), QueryCommandError> {
         self.check_call(id)?;
@@ -832,11 +881,7 @@ impl QueryManager {
         };
         // A previous key keeps existing data alive. Only current readers can
         // accept new data or a failure. Leave an unsettled entry reusable.
-        if !self
-            .queries
-            .values()
-            .any(|query| !query.suspended() && query.key == pending.key)
-        {
+        if readers == 0 {
             if let Some(entry) = self.cache.get_mut(&pending.key) {
                 entry.pending = None;
                 // A remembered run needs a current reader to deliver to.
@@ -877,6 +922,9 @@ impl QueryManager {
             entry.result_version = self.last_result;
         }
         entry.pending = None;
+        // Settling the readers walks the registrations, paid from the work
+        // the delivery held back for it.
+        work.pay("current readers", self.limits, self.queries.capacity())?;
         let readers = self
             .queries
             .iter_mut()
@@ -908,6 +956,14 @@ impl QueryManager {
             self.snapshot = Arc::new(snapshot);
         }
         changed
+    }
+}
+
+/// Release a table's spare buckets once it holds under half its capacity,
+/// so a walk charged by capacity stays in proportion to the entries.
+fn shrink_after_removal<K: Eq + Hash, V>(table: &mut HashMap<K, V>) {
+    if table.capacity() > table.len().saturating_mul(2) {
+        table.shrink_to_fit();
     }
 }
 

@@ -2,8 +2,8 @@
 //! action runner handing a query's `@Run` to the embedder instead of a host event.
 use openui_lang::{JsonValue, Library, ParseResult, parse, parse_json};
 use openui_runtime::{
-    Limits, QueryCommand, QueryCommandError, QueryManager, Store, ToolCall, ToolCallOutcome,
-    ToolOutcome, TreeInput, Value, evaluate_tree, run_action,
+    Limits, QueryCommand, QueryCommandError, QueryManager, Store, ToolCall, ToolCallId,
+    ToolCallOutcome, ToolOutcome, TreeInput, Value, evaluate_tree, run_action,
 };
 
 #[global_allocator]
@@ -398,4 +398,71 @@ fn an_unperformed_call_for_a_previous_key_is_abandoned_without_delivery() {
     assert!(!manager.abandon_unperformed_call(&again.id));
     finish(&mut manager, &moved, "one");
     assert!(manager.snapshot_json().contains(r#""q":"one""#));
+}
+
+#[test]
+fn abandoning_calls_together_decides_each_as_abandoning_it_alone() {
+    // #125 item 18. Two queries' runs left on keys only previous slots hold,
+    // the calls that moved them, a call another manager started and one run
+    // listed twice: the batch keeps exactly the calls the one-call form
+    // keeps, in order, and leaves the same manager behind.
+    // The other manager is returned to keep its call live.
+    fn setup() -> (QueryManager, QueryManager, Vec<(&'static str, ToolCallId)>) {
+        let mut store = Store::default();
+        store.set("$f", Some(Value::Num(0.0))).unwrap();
+        let source =
+            program("$f = 0\nq = Query(\"t\", {f: $f}, \"q\")\np = Query(\"u\", {f: $f}, \"p\")");
+        let mut manager = QueryManager::default();
+        for call in evaluate(&mut manager, &source, &store) {
+            finish(&mut manager, &call, "zero");
+        }
+        let again = run(&mut manager, &["q", "p"]);
+        store.set("$f", Some(Value::Num(1.0))).unwrap();
+        let moved = evaluate(&mut manager, &source, &store);
+        let mut other = QueryManager::default();
+        let foreign = evaluate(&mut other, &source, &store).remove(0);
+        let calls = vec![
+            ("q run", again[0].id.clone()),
+            ("q moved", moved[0].id.clone()),
+            ("foreign", foreign.id),
+            ("p run", again[1].id.clone()),
+            ("q run again", again[0].id.clone()),
+            ("p moved", moved[1].id.clone()),
+        ];
+        (manager, other, calls)
+    }
+    let seen = |calls: &[(&'static str, ToolCallId)]| -> Vec<(&'static str, bool)> {
+        calls
+            .iter()
+            .map(|(name, id)| (*name, id.is_pending()))
+            .collect()
+    };
+    let (mut alone, _other, mut kept_alone) = setup();
+    kept_alone.retain(|(_, id)| !alone.abandon_unperformed_call(id));
+    let (mut together, _another, mut kept_together) = setup();
+    together.abandon_unperformed_calls(&mut kept_together, |(_, id)| id);
+    assert_eq!(seen(&kept_together), seen(&kept_alone));
+    // The two runs end. The moved calls are current and the foreign call is
+    // not this manager's; a run already ended is kept, as alone.
+    assert_eq!(
+        seen(&kept_together),
+        [
+            ("q moved", true),
+            ("foreign", true),
+            ("q run again", false),
+            ("p moved", true)
+        ]
+    );
+    assert_eq!(together.snapshot_json(), alone.snapshot_json());
+    assert_eq!(together.cache_entry_count(), alone.cache_entry_count());
+    for (manager, kept) in [(&together, &kept_together), (&alone, &kept_alone)] {
+        manager
+            .audit_cache([&kept[0].1, &kept[3].1].into_iter(), true)
+            .unwrap();
+    }
+    // No calls: nothing changes.
+    let snapshot = together.snapshot_json().to_owned();
+    let mut none: Vec<ToolCallId> = Vec::new();
+    together.abandon_unperformed_calls(&mut none, |id| id);
+    assert_eq!(together.snapshot_json(), snapshot);
 }

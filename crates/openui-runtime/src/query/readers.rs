@@ -52,6 +52,17 @@ pub(super) struct ReaderPlan {
     pub(super) rounds_limited: bool,
     pub(super) store: crate::store::query_state::QueryStateReader,
     pub(super) nodes: Arc<[Arc<Node>]>,
+    // A walk of the nodes and their reads, the cost of every walk of the
+    // plan (#457). A rebuilt node reads what its statement lists, so this
+    // stays the same for the plan's life.
+    pub(super) walk: usize,
+}
+
+/// A walk of `nodes` and their reads.
+pub(super) fn nodes_walk(nodes: &[Arc<Node>]) -> usize {
+    nodes.iter().fold(0usize, |walk, node| {
+        walk.saturating_add(1).saturating_add(node.reads.len())
+    })
 }
 
 impl QueryManager {
@@ -156,10 +167,17 @@ impl QueryManager {
     pub(super) fn refresh_reader_comparisons(
         &mut self,
         nodes: &[Arc<Node>],
+        walk: usize,
         known: &StringComparisons,
         work: &mut work::Allowance,
     ) -> Result<(), QueryCommandError> {
         let mut current = StringComparisons::new();
+        // The nodes and their reads, `walk`, are paid for before any is
+        // visited: a cut compares nothing (#457).
+        if let Err(cut) = work.charge_walk("comparisons", self.limits, walk) {
+            self.reader_comparisons = Arc::new(current);
+            return Err(cut);
+        }
         let ((), flags) = work.phase(self.limits, |eval| {
             let mut sources = HashMap::new();
             let active = nodes
@@ -193,6 +211,7 @@ impl QueryManager {
         input: &TreeInput<'_>,
         store: &Store,
         coercion_at: Option<&mut Option<usize>>,
+        book: &mut work::Allowance,
     ) -> Result<Vec<ToolCall>, QueryCommandError> {
         // TreeScope indexes statement ids before it evaluates an expression.
         // Bound those copies even for caller-constructed, incomplete statements.
@@ -220,7 +239,7 @@ impl QueryManager {
         check_cuts(measured.flags())?;
         let budget = EvaluationSession::with_limits(&(), measured.input_bytes(), self.limits);
         let nodes = self.evaluate_nodes(input, store, &budget, &measured, coercion_at)?;
-        let mut requests = self.apply_nodes(input.result, &nodes);
+        let mut requests = self.apply_nodes(input.result, &nodes, book)?;
         // A bounded parse can keep a waitFor edge but drop its source. No
         // completion could wake that reader. Refuse this registration atomically
         // with the parser's actual limit, keeping usable partial programs
@@ -250,7 +269,10 @@ impl QueryManager {
         }
         self.readers = None;
         let mut work = work::Allowance::new(self.limits);
-        self.refresh_reader_comparisons(&nodes, &self.reader_comparisons.clone(), &mut work)?;
+        // The registration evaluated every node, so summing their reads is
+        // part of work already paid.
+        let walk = nodes_walk(&nodes);
+        self.refresh_reader_comparisons(&nodes, walk, &self.reader_comparisons.clone(), &mut work)?;
         if nodes.iter().any(|n| !n.reads.is_empty()) {
             let nodes = self.propagate(
                 input,
@@ -258,6 +280,7 @@ impl QueryManager {
                 &budget,
                 &measured,
                 nodes.into(),
+                walk,
                 cascade::Trigger::Changed,
                 &mut requests,
                 &mut work,
@@ -294,6 +317,7 @@ impl QueryManager {
                 rounds_limited: self.reader_rounds_limited,
                 retained_limit: self.reader_limit,
                 nodes,
+                walk,
                 store: store.query_state(),
                 needs_context: input.cloud_scripts.is_some()
                     || input.library.is_some()
@@ -302,7 +326,7 @@ impl QueryManager {
                     || input.binding_props.is_some(),
             });
         }
-        Ok(requests.dispatch(self, None))
+        requests.dispatch(self, None, Some(book))
     }
 
     // Walk the reverse waiting edges from all outstanding calls at once. This

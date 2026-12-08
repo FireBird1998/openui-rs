@@ -112,15 +112,20 @@ impl QueryManager {
         if self.disposed {
             return Ok((read(self)?, self.idle_update()));
         }
+        // The registration's bookkeeping walks (copying the manager,
+        // removing what the program dropped, releasing, publishing) are
+        // charged to an allowance of their own before each runs (#457).
+        let mut book = work::Allowance::new(self.limits);
+        book.charge_walk("copy", self.limits, self.copy_walk())?;
         let mut candidate = self.candidate();
         if let Some(now) = now_ms {
             candidate.sample_clock(now)?;
         }
-        let calls = candidate.register_readers(input, store, coercion_at)?;
+        let calls = candidate.register_readers(input, store, coercion_at, &mut book)?;
         if mutations {
-            candidate.register_mutation_statements(input, store)?;
+            candidate.register_mutation_statements(input, store, &mut book)?;
         }
-        let update = candidate.publish(calls, self)?;
+        let update = candidate.publish(calls, self, &mut book)?;
         #[cfg(feature = "query-audit")]
         candidate.observe_registration(input, self);
         let output = read(&candidate)?;
@@ -146,6 +151,8 @@ impl QueryManager {
         PreparedReferenceValues::managed(values, undefined, limits)
     }
 
+    /// A copy to stage a command on. Callers charge [`Self::copy_walk`]
+    /// first (#457).
     pub(super) fn candidate(&self) -> Self {
         Self {
             reader_limit: self.reader_limit,
@@ -170,22 +177,37 @@ impl QueryManager {
             snapshot: self.snapshot.clone(),
             cache_limit: self.cache_limit,
             cache_bytes: self.cache_bytes,
+            sizes: self.sizes.clone(),
         }
     }
 
+    /// Publish a staged registration over `previous`, the live manager.
+    /// Nothing here reads `previous` in a way that changes it, not even its
+    /// snapshot's lazy views: the host's read can still refuse this
+    /// candidate (#284 review). Each walk is charged to `book` first.
     pub(super) fn publish(
         &mut self,
         calls: Vec<ToolCall>,
         previous: &Self,
+        book: &mut work::Allowance,
     ) -> Result<QueryUpdate, QueryCommandError> {
-        self.admit_snapshot_values()?;
+        let limits = self.limits;
+        // A registration measures every projected body, as before #284; the
+        // measurement is what a later delivery's admission reuses.
+        let admitted = self.admit_snapshot_values_in(&mut work::Allowance::new(limits), None)?;
+        if let Some(sizes) = admitted {
+            self.sizes = sizes;
+        }
+        book.charge_walk("release", limits, self.cache.capacity())?;
         self.release_unreferenced();
-        let snapshot = self.project_snapshot();
-        let changed = snapshot.json() != previous.snapshot.json();
+        book.charge_walk("projection", limits, self.projection_walk())?;
+        let mut snapshot = self.project_snapshot();
+        let changed = snapshot.changed(&previous.snapshot, limits, book, false)?;
         self.snapshot = Arc::new(snapshot);
         let hidden_change = self
             .mutations
-            .hidden_changed(&previous.mutations.hidden_results());
+            .hidden_changed_in(&previous.mutations, limits, book)?;
+        book.charge_walk("diagnostics", limits, self.diagnostics_walk(previous))?;
         Ok(self.update_after_publication(calls, previous, changed, hidden_change))
     }
 
@@ -206,39 +228,41 @@ impl QueryManager {
         }
     }
 
-    pub(super) fn admit_snapshot_values(&self) -> Result<(), QueryCommandError> {
-        self.admit_snapshot_values_in(&mut work::Allowance::new(self.limits))
-    }
-
-    /// Admit the snapshot with room of its own on what `work` has left.
+    /// Admit the snapshot with room of its own on what `work` has left. The
+    /// same entry can be projected at many statement ids: all result and
+    /// error bodies are reserved together before any is copied. With
+    /// `known`, a body it remembers is not walked again (#284). Returns the
+    /// memo of the admitted bodies, for a command that commits to keep.
     pub(super) fn admit_snapshot_values_in(
         &self,
         work: &mut work::Allowance,
-    ) -> Result<(), QueryCommandError> {
+        known: Option<&sizes::BodySizes>,
+    ) -> Result<Option<sizes::BodySizes>, QueryCommandError> {
         #[cfg(test)]
         round_tests::snapshot_pass();
-        // The same entry can be projected at many statement ids. Reserve all
-        // result and error bodies together before copying/serializing them.
-        let ((), flags) = work.phase(self.limits, |eval| {
-            // Suspended queries project null and their separately admitted error row.
-            for q in self.queries.values().filter(|q| !q.suspended()) {
-                // The fixed null placeholder is visible even before a call.
-                // A fetched null, like every delivered result, is charged.
-                let default = q.defaults.as_deref().filter(|v| !matches!(v, Value::Null));
-                for value in [
-                    self.data(q).or(default),
-                    q.error.as_ref().filter(|_| !q.withheld),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !eval.reserve_value(value) {
-                        return;
-                    }
-                }
+        // Every registered query is visited: charge the table's walk first.
+        work.charge_walk("snapshot admission", self.limits, self.queries.capacity())?;
+        let mut bodies = Vec::with_capacity(self.queries.len().saturating_mul(2));
+        // Suspended queries project null and their separately admitted error row.
+        for q in self.queries.values().filter(|q| !q.suspended()) {
+            // The fixed null placeholder is visible even before a call.
+            // A fetched null, like every delivered result, is charged.
+            let default = q
+                .defaults
+                .as_ref()
+                .filter(|v| !matches!(v.as_ref(), Value::Null));
+            if let Some(data) = self
+                .data_entry(q)
+                .and_then(|entry| entry.data.as_ref())
+                .or(default)
+            {
+                bodies.push(sizes::Projected::Shared(data));
             }
-        });
-        check_cuts(flags)
+            if let Some(error) = q.error.as_ref().filter(|_| !q.withheld) {
+                bodies.push(sizes::Projected::Inline(error));
+            }
+        }
+        sizes::admit(&bodies, known, self.limits, work)
     }
 
     /// Validate a capability before reading or copying a host outcome.
@@ -254,9 +278,15 @@ impl QueryManager {
     /// Whether the manager can discard the payload before parsing or admission.
     /// A suspended action may still need to know whether the provider succeeded.
     /// A receipt still needs completion to retire it and process stale readers.
+    /// Counting a query call's holders walks the registrations, charged to
+    /// the work limit first (#457).
     pub fn discards_tool_outcome(&self, id: &ToolCallId) -> Result<bool, QueryCommandError> {
         self.check_call(id)?;
-        Ok(id.0.lifecycle.strong_count() == 0 || self.disposed || self.delivery_holders(id).0 == 0)
+        if id.0.lifecycle.strong_count() == 0 || self.disposed {
+            return Ok(true);
+        }
+        let holders = self.delivery_holders_in(id, &mut work::Allowance::new(self.limits))?;
+        Ok(holders.0 == 0)
     }
 
     /// The query call `id` was started for, while this manager's entry for
@@ -273,18 +303,29 @@ impl QueryManager {
         Arc::ptr_eq(held, &call).then_some(call)
     }
 
-    pub(super) fn delivery_holders(&self, id: &ToolCallId) -> (usize, usize) {
+    /// The holders a delivery of `id` reaches, and its tool name's bytes. A
+    /// query call's current readers are counted by walking the
+    /// registrations, charged to `work` before the walk (#284, #457).
+    pub(super) fn delivery_holders_in(
+        &self,
+        id: &ToolCallId,
+        work: &mut work::Allowance,
+    ) -> Result<(usize, usize), QueryCommandError> {
         match &id.0.target {
-            CallTarget::Mutation(call) => self.mutations.delivery_holders(call),
-            CallTarget::Query(_) => self.owned_call(id).map_or((0, 0), |p| {
-                (
+            CallTarget::Mutation(call) => Ok(self.mutations.delivery_holders(call)),
+            CallTarget::Query(_) => {
+                let Some(p) = self.owned_call(id) else {
+                    return Ok((0, 0));
+                };
+                work.charge_walk("holders", self.limits, self.queries.capacity())?;
+                Ok((
                     self.queries
                         .values()
                         .filter(|q| !q.suspended() && q.key == p.key)
                         .count(),
                     p.tool_name.len(),
-                )
-            }),
+                ))
+            }
         }
     }
 
@@ -303,7 +344,10 @@ impl QueryManager {
         id: &'a ToolCallId,
         limit: ResultLimit,
     ) -> Result<ToolDelivery<'a>, QueryCommandError> {
-        self.stage_delivery(id, ToolOutcome::CallFailed(&limit.to_string()), Some(limit))
+        let message = limit.to_string();
+        self.stage_delivery(id, Some(limit), |_, _| {
+            Ok(ToolOutcome::CallFailed(&message))
+        })
     }
 
     /// Deliver a provider outcome. A result over a limit ends the call as a tool-error.
@@ -337,28 +381,34 @@ impl QueryManager {
     }
 
     /// Admit a provider outcome before constructing borrowed reader context.
+    /// The holders are counted once, by the delivery, before the outcome is
+    /// converted: a discarded payload is never converted (#284 review).
     pub fn stage_tool_call<'a>(
         &'a mut self,
         id: &'a ToolCallId,
         outcome: ToolCallOutcome,
     ) -> Result<ToolDelivery<'a>, QueryCommandError> {
-        if self.discards_tool_outcome(id)? {
-            return self.stage_borrowed(id, ToolOutcome::Result(None));
-        }
-        let limit = results::result_limit(self.limits);
-        let outcome = match &outcome {
-            ToolCallOutcome::MissingResult => ToolOutcome::Result(None),
-            ToolCallOutcome::Result(value) => ToolOutcome::ResultValue(value),
-            ToolCallOutcome::ToolNotFound(names) => {
-                // Bound the temporary list of borrowed names before conversion.
-                if names.len() > limit / 2 {
-                    return Err(QueryCommandError::Limit(crate::admission::size_error()));
-                }
-                ToolOutcome::ToolNotFound(names.iter().map(String::as_str).collect())
+        let limits = self.limits;
+        let limit = results::result_limit(limits);
+        self.stage_delivery(id, None, |discard, work| {
+            if discard {
+                return Ok(ToolOutcome::Result(None));
             }
-            ToolCallOutcome::McpError(text) => ToolOutcome::McpError(text),
-            ToolCallOutcome::CallFailed(text) => ToolOutcome::CallFailed(text),
-        };
-        self.stage_borrowed(id, outcome)
+            Ok(match &outcome {
+                ToolCallOutcome::MissingResult => ToolOutcome::Result(None),
+                ToolCallOutcome::Result(value) => ToolOutcome::ResultValue(value),
+                ToolCallOutcome::ToolNotFound(names) => {
+                    // Bound the temporary list of borrowed names before
+                    // conversion, and pay for the conversion's walk (#457).
+                    if names.len() > limit / 2 {
+                        return Err(QueryCommandError::Limit(crate::admission::size_error()));
+                    }
+                    work.charge_walk("outcome names", limits, names.len())?;
+                    ToolOutcome::ToolNotFound(names.iter().map(String::as_str).collect())
+                }
+                ToolCallOutcome::McpError(text) => ToolOutcome::McpError(text),
+                ToolCallOutcome::CallFailed(text) => ToolOutcome::CallFailed(text),
+            })
+        })
     }
 }
