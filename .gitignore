@@ -7,6 +7,8 @@ findings/
 # Coverage-guided fuzzing's working corpus and its finds (scripts/fuzz-coverage.sh).
 fuzz/corpus/
 fuzz/artifacts/
+# The counted matcher's WebAssembly measurement package resolves on its own.
+scripts/pattern-steps-web/Cargo.lock
 # CodeGraph's local index (codegraph init); each checkout builds its own.
 .codegraph/
 

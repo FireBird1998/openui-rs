@@ -41,7 +41,7 @@ while [[ $# -gt 0 ]]; do
     *) targets+=("$1"); shift ;;
   esac
 done
-[[ ${#targets[@]} -gt 0 ]] || targets=(parse stream merge serialize json query)
+[[ ${#targets[@]} -gt 0 ]] || targets=(parse stream merge serialize json query pattern)
 
 cargo +nightly fuzz build -s none > /dev/null 2>&1 || { cargo +nightly fuzz build -s none; exit 1; }
 
@@ -97,6 +97,22 @@ for path in sys.argv[2:]:
 PY
       ;;
     serialize | json) find conformance/golden -name '*.oneshot.json' -size -64k -exec cp {} "$dir/" \; ;;
+    pattern)
+      # Each golden row as pattern, zero byte, value, in the core's strings:
+      # a lone surrogate is its stand-in, U+10F800 + unit - U+D800.
+      python3 -I - "$dir" conformance/pattern-golden.tsv conformance/pattern-golden-counted.tsv <<'PY'
+import hashlib, json, sys
+out = sys.argv[1]
+core = lambda s: "".join(chr(0x10F800 + ord(c) - 0xD800) if 0xD800 <= ord(c) <= 0xDFFF else c for c in s)
+for path in sys.argv[2:]:
+    for line in open(path, encoding="ascii"):
+        if line.startswith("#"):
+            continue
+        _, _, _, pattern, value = line.rstrip("\n").split("\t")
+        data = (core(json.loads(pattern)) + "\0" + core(json.loads(value))).encode()
+        open(f"{out}/{hashlib.sha1(data).hexdigest()[:12]}", "wb").write(data)
+PY
+      ;;
   esac
 }
 

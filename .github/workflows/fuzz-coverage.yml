@@ -20,7 +20,7 @@ on:
       targets:
         description: Targets, space-separated
         type: string
-        default: parse stream merge serialize json query
+        default: parse stream merge serialize json query pattern
 
 permissions:
   contents: read
