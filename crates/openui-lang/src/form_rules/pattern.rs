@@ -12,6 +12,11 @@
 //! case-folded class can be many times longer written out than in the
 //! pattern, so without it a long pattern could cost far more than its size.
 //!
+//! A pattern the linear engine can't run is parsed a third time, by
+//! [`build`], into the counted matcher's tree (`backtrack.rs`), bounded the
+//! same way: the tree's bytes (its nodes, the terms that list them and its
+//! sets' ranges) plus the case-folding work may not exceed the allowance.
+//!
 //! The output grammar ([`Translation::Linear`]) is only:
 //! - `\x{H}` literals (H in upper-case hex) and classes `[…]` of them and of
 //!   `\x{H}-\x{H}` ranges, plus `[^\x{0}-\x{10FFFF}]` for the empty set;
@@ -26,6 +31,7 @@
 
 use std::collections::HashMap;
 
+use super::backtrack::{Assertion, GroupKind as TreeGroup, Node, Reference, Tree};
 use super::id_tables::{ID_CONTINUE, ID_START};
 use super::units::UnitSet;
 
@@ -43,14 +49,66 @@ pub(super) enum Translation {
     Linear(String),
 }
 
+/// What [`build`] makes of a pattern.
+#[derive(Debug)]
+pub(super) enum Built {
+    /// `new RegExp(pattern)` throws.
+    Invalid,
+    /// Valid, but its tree is over the allowance.
+    OverBudget,
+    /// The counted matcher's tree.
+    Tree(Tree),
+}
+
 /// Translate `pattern`, with at most `allowance` translated bytes plus
 /// case-folding work.
 pub(super) fn translate(pattern: &[u16], allowance: usize) -> Translation {
+    let mut check = parser(pattern, allowance, Mode::Check);
+    match check.run() {
+        Err(_) => return Translation::Invalid,
+        Ok(()) if check.fallback => return Translation::NeedsFallback,
+        Ok(()) => {}
+    }
+    drop(check);
+    let mut write = parser(pattern, allowance, Mode::Write);
+    match write.run() {
+        Ok(()) => Translation::Linear(write.out),
+        Err(Stop::OverBudget) => Translation::OverBudget,
+        // The first pass found the pattern valid, and the passes differ only
+        // in writing, so this can't happen; refusing is the safe answer.
+        Err(Stop::Invalid) => Translation::OverBudget,
+    }
+}
+
+/// Parse `pattern` into the counted matcher's tree, with at most `allowance`
+/// bytes of tree plus case-folding work.
+pub(super) fn build(pattern: &[u16], allowance: usize) -> Built {
+    let mut check = parser(pattern, allowance, Mode::Check);
+    if check.run().is_err() {
+        return Built::Invalid;
+    }
+    drop(check);
+    let mut build = parser(pattern, allowance, Mode::Build);
+    build.builder = Some(Builder::new());
+    match build.run() {
+        Ok(()) => {}
+        Err(Stop::OverBudget) => return Built::OverBudget,
+        // As in `translate`: the passes differ only in what they make.
+        Err(Stop::Invalid) => return Built::OverBudget,
+    }
+    match build.builder.take() {
+        Some(builder) => Built::Tree(builder.finish(&build.names)),
+        None => Built::OverBudget,
+    }
+}
+
+fn parser(pattern: &[u16], allowance: usize, mode: Mode) -> Parser<'_> {
     let (captures, named) = prescan(pattern);
-    let parser = |emit| Parser {
+    Parser {
         src: pattern,
         pos: 0,
-        emit,
+        mode,
+        builder: None,
         allowance,
         work: 0,
         out: String::new(),
@@ -64,22 +122,18 @@ pub(super) fn translate(pattern: &[u16], allowance: usize) -> Translation {
         references: Vec::new(),
         alternative: NameCounts::default(),
         finished: NameCounts::default(),
-    };
-    let mut check = parser(false);
-    match check.run() {
-        Err(_) => return Translation::Invalid,
-        Ok(()) if check.fallback => return Translation::NeedsFallback,
-        Ok(()) => {}
     }
-    drop(check);
-    let mut write = parser(true);
-    match write.run() {
-        Ok(()) => Translation::Linear(write.out),
-        Err(Stop::OverBudget) => Translation::OverBudget,
-        // The first pass found the pattern valid, and the passes differ only
-        // in writing, so this can't happen; refusing is the safe answer.
-        Err(Stop::Invalid) => Translation::OverBudget,
-    }
+}
+
+/// What a pass of the parser makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// Nothing: it decides validity and whether the fallback is needed.
+    Check,
+    /// The translation into the output grammar.
+    Write,
+    /// The counted matcher's tree.
+    Build,
 }
 
 /// Why a pass stopped early.
@@ -182,10 +236,17 @@ enum Last {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GroupKind {
+    /// `(?:…)` or a modifier group.
     Plain,
+    /// `(…)`.
+    Capture,
     Named(u32),
-    Lookahead,
-    Lookbehind,
+    Lookahead {
+        negate: bool,
+    },
+    Lookbehind {
+        negate: bool,
+    },
 }
 
 struct Frame {
@@ -234,9 +295,12 @@ impl NameCounts {
 struct Parser<'a> {
     src: &'a [u16],
     pos: usize,
-    /// Whether this pass writes the translation (the second) or only checks.
-    emit: bool,
-    /// The most translated bytes plus case-folding work the writing pass may spend.
+    /// What this pass makes.
+    mode: Mode,
+    /// The tree, in the build pass.
+    builder: Option<Builder>,
+    /// The most translated bytes, or bytes of tree, plus case-folding work
+    /// the writing or building pass may spend.
     allowance: usize,
     /// Case-folding work spent so far.
     work: usize,
@@ -262,6 +326,8 @@ enum Braced {
     Quantifier {
         min: String,
         max: Option<String>,
+        /// The bounds as the counted matcher takes them (see [`Count`]).
+        counts: Count,
         end: usize,
     },
     OutOfOrder,
@@ -276,18 +342,40 @@ enum ClassAtom {
     Set(UnitSet),
 }
 
+/// A quantifier's bounds for the counted matcher: its minimum, and its
+/// maximum with `u64::MAX` for none. Bounds past `u64::MAX` saturate: no
+/// budget counts that many repetitions, so they can't be told apart.
+type Count = (u64, u64);
+
 impl Parser<'_> {
     /// Append to the translation, in the writing pass only.
     fn write(&mut self, text: &str) {
-        if self.emit {
+        if self.mode == Mode::Write {
             self.out.push_str(text);
         }
     }
 
     fn write_char(&mut self, c: char) {
-        if self.emit {
+        if self.mode == Mode::Write {
             self.out.push(c);
         }
+    }
+
+    /// Add a term to the tree, in the build pass only.
+    fn term(&mut self, node: Node) {
+        if let Some(builder) = &mut self.builder {
+            builder.term(node);
+        }
+    }
+
+    /// What this pass has spent of its allowance.
+    fn spent(&self) -> usize {
+        let made = match (&self.builder, self.mode) {
+            (Some(builder), _) => builder.bytes,
+            (None, Mode::Write) => self.out.len(),
+            (None, _) => 0,
+        };
+        made.saturating_add(self.work)
     }
 
     fn peek(&self) -> Option<u16> {
@@ -314,6 +402,9 @@ impl Parser<'_> {
                     // `|`
                     self.pos += 1;
                     self.write_char('|');
+                    if let Some(builder) = &mut self.builder {
+                        builder.alternative();
+                    }
                     self.end_alternative();
                     self.last = Last::Nothing;
                 }
@@ -322,17 +413,22 @@ impl Parser<'_> {
                 0x2A | 0x2B | QUESTION => {
                     // `*`, `+`, `?`
                     self.pos += 1;
-                    let (min, max) = match u {
-                        0x2A => ("0", None),
-                        0x2B => ("1", None),
-                        _ => ("0", Some("1")),
+                    let (min, max, counts) = match u {
+                        0x2A => ("0", None, (0, u64::MAX)),
+                        0x2B => ("1", None, (1, u64::MAX)),
+                        _ => ("0", Some("1"), (0, 1)),
                     };
-                    self.quantify(min, max)?;
+                    self.quantify(min, max, counts)?;
                 }
                 OPEN_BRACE => match self.braced_quantifier() {
-                    Braced::Quantifier { min, max, end } => {
+                    Braced::Quantifier {
+                        min,
+                        max,
+                        counts,
+                        end,
+                    } => {
                         self.pos = end;
-                        self.quantify(&min, max.as_deref())?;
+                        self.quantify(&min, max.as_deref(), counts)?;
                     }
                     Braced::OutOfOrder => return Err(Stop::Invalid),
                     Braced::NotOne => {
@@ -347,6 +443,12 @@ impl Parser<'_> {
                         self.fallback = true;
                     }
                     self.write_char(if u == CARET { '^' } else { '$' });
+                    self.term(Node::Assert(match (u == CARET, self.flags.multiline) {
+                        (true, false) => Assertion::Start,
+                        (true, true) => Assertion::LineStart,
+                        (false, false) => Assertion::End,
+                        (false, true) => Assertion::LineEnd,
+                    }));
                     self.last = Last::Assertion;
                 }
                 BACKSLASH => self.atom_escape()?,
@@ -368,7 +470,7 @@ impl Parser<'_> {
             }
             // The spend only grows, so stopping as soon as it is over the
             // allowance decides exactly what checking at the end would.
-            if self.emit && self.out.len().saturating_add(self.work) > self.allowance {
+            if self.mode != Mode::Check && self.spent() > self.allowance {
                 return Err(Stop::OverBudget);
             }
         }
@@ -402,12 +504,14 @@ impl Parser<'_> {
                     GroupKind::Plain
                 }
                 Some(EQUALS) | Some(BANG) => {
+                    let negate = self.peek() == Some(BANG);
                     self.pos += 1;
-                    GroupKind::Lookahead
+                    GroupKind::Lookahead { negate }
                 }
                 Some(LESS) if matches!(self.peek_at(1), Some(EQUALS) | Some(BANG)) => {
+                    let negate = self.peek_at(1) == Some(BANG);
                     self.pos += 2;
-                    GroupKind::Lookbehind
+                    GroupKind::Lookbehind { negate }
                 }
                 Some(LESS) => {
                     self.pos += 1;
@@ -422,10 +526,16 @@ impl Parser<'_> {
                 }
             }
         } else {
-            GroupKind::Plain
+            GroupKind::Capture
         };
-        if matches!(kind, GroupKind::Lookahead | GroupKind::Lookbehind) {
+        if matches!(
+            kind,
+            GroupKind::Lookahead { .. } | GroupKind::Lookbehind { .. }
+        ) {
             self.fallback = true;
+        }
+        if let Some(builder) = &mut self.builder {
+            builder.open(kind);
         }
         self.frames.push(Frame {
             kind,
@@ -487,22 +597,30 @@ impl Parser<'_> {
         self.alternative.add(inner)?;
         self.flags = frame.flags;
         self.write_char(')');
+        if let Some(builder) = &mut self.builder {
+            builder.close();
+        }
         self.last = match frame.kind {
-            GroupKind::Plain | GroupKind::Named(_) => Last::Atom,
-            GroupKind::Lookahead => Last::Lookahead,
-            GroupKind::Lookbehind => Last::Assertion,
+            GroupKind::Plain | GroupKind::Capture | GroupKind::Named(_) => Last::Atom,
+            GroupKind::Lookahead { .. } => Last::Lookahead,
+            GroupKind::Lookbehind { .. } => Last::Assertion,
         };
         Ok(())
     }
 
-    /// A quantifier after the previous term, then an optional lazy `?`
-    /// (which can't change whether there is a match, so it is dropped).
-    fn quantify(&mut self, min: &str, max: Option<&str>) -> Result<(), Stop> {
+    /// A quantifier after the previous term, then an optional lazy `?`. The
+    /// linear engine drops it (it can't change whether there is a match
+    /// there); the counted matcher keeps it, as a lookaround or a
+    /// backreference can see which repetition was tried first.
+    fn quantify(&mut self, min: &str, max: Option<&str>, counts: Count) -> Result<(), Stop> {
         match self.last {
             Last::Atom | Last::Lookahead => {}
             Last::Nothing | Last::Assertion => return Err(Stop::Invalid),
         }
-        self.eat(QUESTION);
+        let lazy = self.eat(QUESTION);
+        if let Some(builder) = &mut self.builder {
+            builder.quantify(counts, !lazy);
+        }
         self.write_char('{');
         self.write(min);
         match max {
@@ -548,26 +666,40 @@ impl Parser<'_> {
         if max.is_some_and(|max| digits_less(max, min)) {
             return Braced::OutOfOrder;
         }
+        let counts = (
+            saturating_count(min),
+            max.map_or(u64::MAX, saturating_count),
+        );
         // A minimum above u32::MAX is clamped: no NFA that size can be built,
         // so the size limit refuses it either way.
         let min = engine_count(min).unwrap_or_else(|| u32::MAX.to_string());
         Braced::Quantifier {
             min,
             max: max.and_then(engine_count),
+            counts,
             end: i + 1,
         }
     }
 
     fn set(&mut self, set: UnitSet) {
-        if self.emit {
+        if self.mode != Mode::Check {
             let set = if self.flags.ignore_case {
                 set.case_closed(&mut self.work)
             } else {
                 set
             };
-            set.write(&mut self.out);
+            self.emit_set(set);
         }
         self.last = Last::Atom;
+    }
+
+    /// Write a finished set, or add it to the tree.
+    fn emit_set(&mut self, set: UnitSet) {
+        match self.mode {
+            Mode::Check => {}
+            Mode::Write => set.write(&mut self.out),
+            Mode::Build => self.term(Node::Set(set)),
+        }
     }
 
     fn literal(&mut self, u: u16) {
@@ -582,6 +714,11 @@ impl Parser<'_> {
                 // `\b`, `\B`: ASCII word boundaries; `(?i:…)` doesn't change them.
                 self.pos += 2;
                 self.write(if u == 0x62 { "(?-u:\\b)" } else { "(?-u:\\B)" });
+                self.term(Node::Assert(if u == 0x62 {
+                    Assertion::Boundary
+                } else {
+                    Assertion::NotBoundary
+                }));
                 self.last = Last::Assertion;
             }
             0x31..=0x39 => {
@@ -593,8 +730,15 @@ impl Parser<'_> {
                     end += 1;
                 }
                 if !digits_less(&decimal(self.captures), &self.src[start..end]) {
+                    // At most the group count, so no larger than the pattern.
+                    let group = usize::try_from(saturating_count(&self.src[start..end]))
+                        .unwrap_or(usize::MAX);
                     self.pos = end;
                     self.fallback = true;
+                    self.term(Node::Backref {
+                        reference: Reference::Number(group),
+                        ignore_case: self.flags.ignore_case,
+                    });
                     self.last = Last::Atom;
                 } else if is_octal(u) {
                     self.pos += 1;
@@ -612,6 +756,9 @@ impl Parser<'_> {
                     return Err(Stop::Invalid);
                 }
                 let name = self.group_name()?;
+                if let Some(builder) = &mut self.builder {
+                    builder.named_reference(name.clone(), self.flags.ignore_case);
+                }
                 self.references.push(name);
                 self.fallback = true;
                 self.last = Last::Atom;
@@ -745,7 +892,7 @@ impl Parser<'_> {
                 }
             }
         }
-        if self.emit {
+        if self.mode != Mode::Check {
             let mut set = UnitSet::of(&ranges);
             if self.flags.ignore_case {
                 set = set.case_closed(&mut self.work);
@@ -753,14 +900,14 @@ impl Parser<'_> {
             if negated {
                 set = set.complement();
             }
-            set.write(&mut self.out);
+            self.emit_set(set);
         }
         self.last = Last::Atom;
         Ok(())
     }
 
     fn add_atom(&self, ranges: &mut Vec<(u16, u16)>, atom: ClassAtom) {
-        if !self.emit {
+        if self.mode == Mode::Check {
             return;
         }
         match atom {
@@ -886,6 +1033,181 @@ impl Parser<'_> {
     }
 }
 
+/// Builds the counted matcher's tree as the build pass reads the pattern.
+struct Builder {
+    nodes: Vec<Node>,
+    /// The open groups, innermost last; the first is the whole pattern.
+    open: Vec<OpenGroup>,
+    /// Capturing groups opened so far.
+    groups: usize,
+    /// For each name id, the groups bearing that name.
+    named: Vec<Vec<usize>>,
+    /// `\k<name>` nodes, with their names, to resolve once every group is known.
+    pending: Vec<(usize, Vec<u32>)>,
+    /// The tree's bytes so far: its nodes, the terms listing them, its sets'
+    /// ranges and its pending names.
+    bytes: usize,
+}
+
+struct OpenGroup {
+    kind: TreeGroup,
+    alternatives: Vec<Vec<usize>>,
+    current: Vec<usize>,
+    /// The number the next capturing group inside it takes, or its own.
+    first: usize,
+}
+
+impl Builder {
+    fn new() -> Self {
+        Builder {
+            nodes: Vec::new(),
+            open: vec![OpenGroup {
+                kind: TreeGroup::Plain,
+                alternatives: Vec::new(),
+                current: Vec::new(),
+                first: 1,
+            }],
+            groups: 0,
+            named: Vec::new(),
+            pending: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    fn term(&mut self, node: Node) {
+        let extra = match &node {
+            Node::Set(set) => std::mem::size_of_val(set.ranges()),
+            _ => 0,
+        };
+        self.bytes = self
+            .bytes
+            .saturating_add(std::mem::size_of::<Node>() + std::mem::size_of::<usize>() + extra);
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        if let Some(group) = self.open.last_mut() {
+            group.current.push(id);
+        }
+    }
+
+    fn alternative(&mut self) {
+        self.bytes = self.bytes.saturating_add(std::mem::size_of::<Vec<usize>>());
+        if let Some(group) = self.open.last_mut() {
+            let current = std::mem::take(&mut group.current);
+            group.alternatives.push(current);
+        }
+    }
+
+    fn open(&mut self, kind: GroupKind) {
+        let kind = match kind {
+            GroupKind::Plain => TreeGroup::Plain,
+            GroupKind::Capture => {
+                self.groups += 1;
+                TreeGroup::Capture(self.groups)
+            }
+            GroupKind::Named(id) => {
+                self.groups += 1;
+                let id = id as usize;
+                if self.named.len() <= id {
+                    self.named.resize_with(id + 1, Vec::new);
+                }
+                self.named[id].push(self.groups);
+                TreeGroup::Capture(self.groups)
+            }
+            GroupKind::Lookahead { negate } => TreeGroup::Look {
+                behind: false,
+                negate,
+            },
+            GroupKind::Lookbehind { negate } => TreeGroup::Look {
+                behind: true,
+                negate,
+            },
+        };
+        let first = match kind {
+            TreeGroup::Capture(group) => group,
+            _ => self.groups + 1,
+        };
+        self.open.push(OpenGroup {
+            kind,
+            alternatives: Vec::new(),
+            current: Vec::new(),
+            first,
+        });
+    }
+
+    fn close(&mut self) {
+        // The parser closes only groups it opened, never the whole pattern.
+        if self.open.len() < 2 {
+            return;
+        }
+        let Some(mut group) = self.open.pop() else {
+            return;
+        };
+        group.alternatives.push(group.current);
+        self.term(Node::Group {
+            kind: group.kind,
+            alternatives: group.alternatives,
+            captures: (group.first, self.groups + 1),
+        });
+    }
+
+    /// Repeat the last term, which the parser has checked can be repeated.
+    fn quantify(&mut self, (min, max): (u64, u64), greedy: bool) {
+        let Some(body) = self.open.last_mut().and_then(|group| group.current.pop()) else {
+            return;
+        };
+        let captures = match &self.nodes[body] {
+            Node::Group { captures, .. } => *captures,
+            _ => (0, 0),
+        };
+        self.term(Node::Repeat {
+            min,
+            max,
+            greedy,
+            body,
+            captures,
+        });
+    }
+
+    fn named_reference(&mut self, name: Vec<u32>, ignore_case: bool) {
+        self.bytes = self
+            .bytes
+            .saturating_add(std::mem::size_of_val(name.as_slice()));
+        self.term(Node::Backref {
+            reference: Reference::Name(usize::MAX),
+            ignore_case,
+        });
+        self.pending.push((self.nodes.len() - 1, name));
+    }
+
+    /// The finished tree; `names` gives each group name's id.
+    fn finish(mut self, names: &HashMap<Vec<u32>, u32>) -> Tree {
+        for (node, name) in std::mem::take(&mut self.pending) {
+            if let (Some(&id), Node::Backref { reference, .. }) =
+                (names.get(&name), &mut self.nodes[node])
+            {
+                *reference = Reference::Name(id as usize);
+            }
+        }
+        let mut alternatives = Vec::new();
+        for mut group in self.open.drain(..) {
+            group.alternatives.push(group.current);
+            alternatives = group.alternatives;
+        }
+        let root = self.nodes.len();
+        self.nodes.push(Node::Group {
+            kind: TreeGroup::Plain,
+            alternatives,
+            captures: (1, self.groups + 1),
+        });
+        Tree {
+            nodes: self.nodes,
+            root,
+            groups: self.groups,
+            named: self.named,
+        }
+    }
+}
+
 fn pair(lead: u16, trail: u16) -> u32 {
     0x1_0000 + ((u32::from(lead) - 0xD800) << 10) + (u32::from(trail) - 0xDC00)
 }
@@ -924,6 +1246,15 @@ fn digits_less(a: &[u16], b: &[u16]) -> bool {
     let trim = |d: &[u16]| -> usize { d.iter().take_while(|&&u| u == unit(b'0')).count() };
     let (a, b) = (&a[trim(a)..], &b[trim(b)..]);
     (a.len(), a) < (b.len(), b)
+}
+
+/// Decimal digits as a number, saturating at `u64::MAX`.
+fn saturating_count(digits: &[u16]) -> u64 {
+    digits.iter().fold(0u64, |value, &d| {
+        value
+            .saturating_mul(10)
+            .saturating_add(u64::from(d - unit(b'0')))
+    })
 }
 
 /// A repetition count for the engine: the count itself up to `u32::MAX`.

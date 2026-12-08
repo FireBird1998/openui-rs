@@ -71,7 +71,8 @@ impl UnitSet {
         UnitSet { ranges }
     }
 
-    #[cfg(test)]
+    /// Whether `unit` is in the set: a binary search, at most 15 halvings
+    /// (a set holds at most 32,768 disjoint, non-adjacent ranges).
     pub(super) fn contains(&self, unit: u16) -> bool {
         self.ranges
             .binary_search_by(|&(first, last)| {

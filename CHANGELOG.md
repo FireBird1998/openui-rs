@@ -10,6 +10,17 @@
   two walks over such a default now grow the stack as the other walks over
   it already did. Evaluating a default still cuts it at the depth limit.
 
+- The core answers lang-core's `pattern` rule for every valid pattern
+  (#272). Lookahead, lookbehind, backreferences and `^`/`$` inside
+  `(?m:…)` run on the core's own counted matcher over UTF-16 units: every
+  instruction, inside a lookaround too, is a step against the budget, and a
+  push cap bounds its memory. `PatternLimits::new` takes the push cap as a
+  third argument, with no default. `PatternOutcome::NeedsFallback` and
+  `NeedsFallback` are gone: `pattern_rule` returns the message, and
+  `pattern_cost` says why there is no cost with `NoCost`. `pattern_usage`
+  gives the steps and entries a match used. Still behind the `form-rules`
+  feature, so the WebAssembly package doesn't change.
+
 - Removed the Swift package OpenUINative (with SwiftTestSupport), the viewer
   in `tools/viewer/`, the chat app in `tools/chat/`, their scripts and the
   `viewer` CI job, so the repository is Rust and WebAssembly only. Native
