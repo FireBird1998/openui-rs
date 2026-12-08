@@ -1,0 +1,2 @@
+root = PieChart(["A", "B", "C"], $vals)
+$vals = [1, "bad", 9]

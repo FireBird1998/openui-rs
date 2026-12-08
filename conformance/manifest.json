@@ -1332,6 +1332,60 @@
    "source": "hand-written"
   },
   {
+   "name": "hand/252-bar-chart-literal-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/252-bar-chart-literal-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/253-bar-chart-state-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/253-bar-chart-state-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/254-bar-chart-query-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/254-bar-chart-query-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/255-line-chart-literal-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/255-line-chart-literal-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/256-line-chart-state-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/256-line-chart-state-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/257-line-chart-query-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/257-line-chart-query-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/258-pie-chart-literal-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/258-pie-chart-literal-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/259-pie-chart-state-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/259-pie-chart-state-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/260-pie-chart-query-bad-item",
+   "schema": "react-ui",
+   "file": "cases/hand/260-pie-chart-query-bad-item.oui",
+   "source": "hand-written"
+  },
+  {
    "name": "parser/dynamic-true-static",
    "schema": "parser-box",
    "file": "cases/parser/dynamic-true-static.oui",

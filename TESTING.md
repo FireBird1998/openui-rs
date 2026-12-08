@@ -666,7 +666,7 @@ and the cloud config, both with default options and with the package's options.
 `react_ui_matches_upstream_byte_for_byte` checks those outputs for the
 defined library, including all 82 components. A schema or spec difference
 names its first differing entry. `react_ui_parses_the_whole_corpus_as_json`
-compares all 976 programs one-shot, after each five-character push and at
+compares all 985 programs one-shot, after each five-character push and at
 finish. Both tests run from the checked-in data with
 `cargo test -p openui-lang --test library_definition react_ui_`.
 
