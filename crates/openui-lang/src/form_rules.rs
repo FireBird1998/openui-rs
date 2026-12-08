@@ -45,8 +45,14 @@
 //! semantics: a capture forgotten at the start of each repetition, a
 //! reference to an unset group matching empty, lookbehind matched right to
 //! left, case-insensitive references by the same non-Unicode Canonicalize.
-//! The parser builds its tree within the size limit (the tree's bytes plus
-//! the case-folding work). It counts as it runs: every instruction is a
+//! The parser builds its tree within the size limit: the tree's bytes, the
+//! case-folding work, and what each part of the tree will cost the compile
+//! (its instructions, sets, labels and registers, and twice its compile
+//! tasks), so the limit holds the compiled program and the compile's own
+//! work, not only the tree. A reference to a name that several groups bear
+//! (ES2025 lets a name repeat in different alternatives) reads one register,
+//! the last of those groups to close, so it costs one step and no memory
+//! per group. It counts as it runs: every instruction is a
 //! step, inside a lookaround's body as anywhere else, as is every entry
 //! pushed onto or popped off its backtracking stack, so the steps bound its
 //! time; one over [`PatternLimits::steps`] gives `OverBudget`. Its memory is

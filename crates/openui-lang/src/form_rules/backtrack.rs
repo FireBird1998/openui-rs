@@ -101,6 +101,119 @@ pub(super) struct Tree {
     pub(super) root: usize,
     pub(super) groups: usize,
     pub(super) named: Vec<Vec<usize>>,
+    /// What the parser charged the size limit for this tree: its own bytes
+    /// and, from [`Charge`], everything [`compile`] and [`run`] will hold
+    /// for it.
+    /// Tests compare it with what the program holds.
+    #[cfg(test)]
+    pub(super) bytes: usize,
+    /// The compile's exact sizes, reserved before it starts.
+    pub(super) charge: Charge,
+}
+
+/// What one part of a tree costs the compile and the matcher: instructions,
+/// sets, compile tasks, labels and registers. The parser adds each part's
+/// charge as it builds it, so the size limit holds the program, its
+/// registers and the compile's own work too, not only the tree. [`compile`]
+/// reserves the instructions, sets and labels exactly; its task stack holds
+/// only what is left to compile and grows to at most twice the tasks charged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Charge {
+    pub(super) insts: usize,
+    pub(super) sets: usize,
+    pub(super) tasks: usize,
+    pub(super) labels: usize,
+    pub(super) registers: usize,
+}
+
+impl Charge {
+    /// A set, an assertion or a reference: one instruction.
+    pub(super) const ATOM: Charge = Charge {
+        insts: 1,
+        sets: 0,
+        tasks: 2,
+        labels: 0,
+        registers: 0,
+    };
+    /// A set's own charge on top of [`Charge::ATOM`].
+    pub(super) const SET: Charge = Charge {
+        insts: 0,
+        sets: 1,
+        tasks: 0,
+        labels: 0,
+        registers: 0,
+    };
+    /// Each `|`: a choice, a jump past the rest and a label.
+    pub(super) const ALTERNATIVE: Charge = Charge {
+        insts: 2,
+        sets: 0,
+        tasks: 3,
+        labels: 1,
+        registers: 0,
+    };
+    /// A repetition: four instructions, two labels, a count and a start.
+    pub(super) const REPEAT: Charge = Charge {
+        insts: 4,
+        sets: 0,
+        tasks: 7,
+        labels: 2,
+        registers: 2,
+    };
+    /// A name's register, the last group of that name to close.
+    pub(super) const NAME: Charge = Charge {
+        insts: 0,
+        sets: 0,
+        tasks: 0,
+        labels: 0,
+        registers: 1,
+    };
+    /// The whole pattern: its group and the final match.
+    pub(super) const ROOT: Charge = Charge {
+        insts: 1,
+        sets: 0,
+        tasks: 3,
+        labels: 1,
+        registers: 0,
+    };
+
+    /// A group of `kind`, apart from its `|`s.
+    pub(super) fn group(kind: GroupKind) -> Charge {
+        let (insts, labels, registers) = match kind {
+            GroupKind::Plain => (0, 1, 0),
+            GroupKind::Capture(_) => (2, 1, 3),
+            GroupKind::Look { .. } => (2, 2, 0),
+        };
+        Charge {
+            insts,
+            sets: 0,
+            tasks: 1 + insts + labels,
+            labels,
+            registers,
+        }
+    }
+
+    pub(super) fn add(&mut self, other: Charge) {
+        self.insts = self.insts.saturating_add(other.insts);
+        self.sets = self.sets.saturating_add(other.sets);
+        self.tasks = self.tasks.saturating_add(other.tasks);
+        self.labels = self.labels.saturating_add(other.labels);
+        self.registers = self.registers.saturating_add(other.registers);
+    }
+
+    /// The bytes this charge stands for. Tasks count twice: a node's tasks
+    /// sit in a short list before they join the compile's stack.
+    pub(super) fn bytes(self) -> usize {
+        let each = [
+            (self.insts, std::mem::size_of::<Inst>()),
+            (self.sets, std::mem::size_of::<UnitSet>()),
+            (self.tasks, 2 * std::mem::size_of::<Task>()),
+            (self.labels, std::mem::size_of::<u32>()),
+            (self.registers, std::mem::size_of::<u64>()),
+        ];
+        each.iter().fold(0usize, |sum, &(n, size)| {
+            sum.saturating_add(n.saturating_mul(size))
+        })
+    }
 }
 
 /// What a match came to.
@@ -136,9 +249,12 @@ enum Inst {
         backward: bool,
     },
     Assert(Assertion),
-    /// Match the text of whichever group in `refs` is set (none: match empty).
+    /// Match the text `group` holds; with `by_name`, `group` is a name's
+    /// register, which holds the last group of that name to close. A group
+    /// not set, or no group, matches empty.
     Backref {
-        refs: u32,
+        group: u32,
+        by_name: bool,
         ignore_case: bool,
         backward: bool,
     },
@@ -151,10 +267,12 @@ enum Inst {
     Open {
         group: u32,
     },
-    /// Set group `group` from where it was entered to here.
+    /// Set group `group` from where it was entered to here, and, if it is
+    /// named, the name's register `name` to it (`u32::MAX`: no name).
     Close {
         group: u32,
         backward: bool,
+        name: u32,
     },
     /// Start a repetition at count 0.
     LoopInit {
@@ -209,7 +327,6 @@ enum Entry {
 pub(super) struct Program {
     insts: Vec<Inst>,
     sets: Vec<UnitSet>,
-    refs: Vec<Vec<u32>>,
     registers: usize,
 }
 
@@ -244,22 +361,40 @@ pub(super) fn compile(tree: Tree) -> Option<Program> {
         root,
         groups,
         named,
+        #[cfg(test)]
+            bytes: _,
+        charge,
     } = tree;
-    let mut program = Program {
-        insts: Vec::new(),
-        sets: Vec::new(),
-        refs: Vec::new(),
-        registers: groups.checked_mul(3)?,
-    };
-    let mut labels = Labels(Vec::new());
     let small = |n: usize| u32::try_from(n).ok();
-    let mut tasks = vec![
+    // Each name's register follows the groups' registers; each named group
+    // knows its name's.
+    let first_name = groups.checked_mul(3)?;
+    let mut name_of = vec![u32::MAX; groups.checked_add(1)?];
+    for (id, bearers) in named.iter().enumerate() {
+        let register = small(first_name.checked_add(id)?)?;
+        for &group in bearers {
+            if let Some(slot) = name_of.get_mut(group) {
+                *slot = register;
+            }
+        }
+    }
+    let mut program = Program {
+        insts: Vec::with_capacity(charge.insts),
+        sets: Vec::with_capacity(charge.sets),
+        registers: first_name.checked_add(named.len())?,
+    };
+    drop(named);
+    let mut labels = Labels(Vec::with_capacity(charge.labels));
+    // The task stack holds only what is still to compile, so it grows on
+    // demand: by doubling, to at most twice the tasks charged for it.
+    let mut tasks = Vec::new();
+    tasks.extend([
         Task::Emit(Inst::Match),
         Task::Node {
             id: root,
             backward: false,
         },
-    ];
+    ]);
     while let Some(task) = tasks.pop() {
         let (id, backward) = match task {
             Task::Emit(inst) => {
@@ -288,24 +423,27 @@ pub(super) fn compile(tree: Tree) -> Option<Program> {
                 reference,
                 ignore_case,
             } => {
-                let groups: Vec<u32> = match reference {
-                    // The parser makes `\N` a reference only for a group the
-                    // pattern has; any other would match empty.
+                // The parser makes `\N` a reference only for a group the
+                // pattern has, and `\k<name>` only for a name it has; any
+                // other (group 0, or no register) matches empty.
+                let (group, by_name) = match reference {
                     Reference::Number(group) if (1..=groups).contains(&group) => {
-                        vec![small(group)?]
+                        (small(group)?, false)
                     }
-                    Reference::Number(_) => Vec::new(),
-                    Reference::Name(name) => named
-                        .get(name)
-                        .map_or(&[][..], Vec::as_slice)
-                        .iter()
-                        .map(|&group| small(group))
-                        .collect::<Option<_>>()?,
+                    Reference::Number(_) => (0, false),
+                    Reference::Name(name) => {
+                        match first_name
+                            .checked_add(name)
+                            .filter(|&r| r < program.registers)
+                        {
+                            Some(register) => (small(register)?, true),
+                            None => (0, false),
+                        }
+                    }
                 };
-                let refs = small(program.refs.len())?;
-                program.refs.push(groups);
                 sequence.push(Task::Emit(Inst::Backref {
-                    refs,
+                    group,
+                    by_name,
                     ignore_case,
                     backward,
                 }));
@@ -361,6 +499,7 @@ pub(super) fn compile(tree: Tree) -> Option<Program> {
                     GroupKind::Capture(group) => sequence.push(Task::Emit(Inst::Close {
                         group: small(group)?,
                         backward,
+                        name: name_of.get(group).copied().unwrap_or(u32::MAX),
                     })),
                     GroupKind::Look { .. } => {
                         sequence.push(Task::Emit(Inst::LookEnd));
@@ -431,6 +570,28 @@ impl Default for Node {
 
 /// The matcher hit one of its limits.
 struct Over;
+
+#[cfg(test)]
+thread_local! {
+    /// Groups the matcher has looked at, to show each step's work is bounded.
+    static EXAMINED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+impl Program {
+    /// The heap the program holds: its instructions, sets, references and
+    /// registers (one `u64` each, held by the matcher).
+    #[cfg(test)]
+    fn heap_bytes(&self) -> usize {
+        self.insts.capacity() * std::mem::size_of::<Inst>()
+            + self
+                .sets
+                .iter()
+                .map(|set| std::mem::size_of_val(set.ranges()))
+                .sum::<usize>()
+            + self.sets.capacity() * std::mem::size_of::<UnitSet>()
+            + self.registers * 8
+    }
+}
 
 struct Vm<'a> {
     program: &'a Program,
@@ -514,9 +675,11 @@ impl Vm<'_> {
         Ok(())
     }
 
-    /// The text group `group` (1-based) holds, if it is set.
+    /// The text group `group` (1-based) holds, if it is set (group 0: none).
     fn captured(&self, group: u32) -> Option<(usize, usize)> {
-        let base = 3 * (group as usize - 1);
+        #[cfg(test)]
+        EXAMINED.with(|examined| examined.set(examined.get() + 1));
+        let base = 3 * (group as usize).checked_sub(1)?;
         let (start, end) = (self.regs[base], self.regs[base + 1]);
         (start != NONE && end != NONE).then_some((start as usize, end as usize))
     }
@@ -608,14 +771,18 @@ impl Vm<'_> {
                 }
             }
             Inst::Backref {
-                refs,
+                group,
+                by_name,
                 ignore_case,
                 backward,
             } => {
-                let set = program.refs[refs as usize]
-                    .iter()
-                    .find_map(|&group| self.captured(group));
-                if let Some((start, end)) = set {
+                // One group looked at: a name's register says which.
+                let group = if by_name {
+                    u32::try_from(self.regs[group as usize]).unwrap_or(0)
+                } else {
+                    group
+                };
+                if let Some((start, end)) = self.captured(group) {
                     let len = end - start;
                     let at = if backward {
                         match pos.checked_sub(len) {
@@ -647,7 +814,11 @@ impl Vm<'_> {
                 return Ok(true);
             }
             Inst::Open { group } => self.write(3 * (group - 1) + 2, *pos as u64)?,
-            Inst::Close { group, backward } => {
+            Inst::Close {
+                group,
+                backward,
+                name,
+            } => {
                 let base = 3 * (group - 1);
                 let entered = self.regs[base as usize + 2];
                 let here = *pos as u64;
@@ -658,6 +829,9 @@ impl Vm<'_> {
                 };
                 self.write(base, start)?;
                 self.write(base + 1, end)?;
+                if name != u32::MAX {
+                    self.write(name, u64::from(group))?;
+                }
             }
             Inst::LoopInit { count } => self.write(count, 0)?,
             Inst::LoopHead {
@@ -770,6 +944,68 @@ impl Vm<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::form_rules::pattern::{Built, build};
+
+    fn tree(pattern: &str, allowance: usize) -> Tree {
+        let units: Vec<u16> = pattern.encode_utf16().collect();
+        match build(&units, allowance) {
+            Built::Tree(tree) => tree,
+            other => panic!("{pattern:?}: {other:?}"),
+        }
+    }
+
+    /// Groups looked at, and steps counted, matching `pattern` on `value`.
+    fn examined(pattern: &str, value: &str) -> (u64, u64) {
+        let program = compile(tree(pattern, usize::MAX)).unwrap();
+        let input: Vec<u16> = value.encode_utf16().collect();
+        EXAMINED.with(|examined| examined.set(0));
+        let (ran, used) = run(&program, &input, u64::MAX, u64::MAX);
+        assert_eq!(ran, Ran::Matches, "{pattern:?}");
+        (EXAMINED.with(std::cell::Cell::get), used.steps)
+    }
+
+    /// Review #478 B1: a reference to a name that many groups bear looked at
+    /// every one of them in a single step.
+    #[test]
+    fn a_reference_to_a_repeated_name_looks_at_one_group_a_step() {
+        let value = "x".repeat(1_000);
+        for groups in [1usize, 2, 700] {
+            let names = vec!["(?<a>)"; groups].join("|");
+            let pattern = format!("(?:{names})??(?:\\k<a>x)*$");
+            let (examined, steps) = examined(&pattern, &value);
+            assert!(
+                examined <= steps,
+                "{groups} groups named a: {examined} groups looked at in {steps} steps"
+            );
+        }
+    }
+
+    /// Review #478 B1 and F1: what the compiled program holds stays within
+    /// what the parser charged the size limit, however many references there
+    /// are to a name many groups bear.
+    #[test]
+    fn the_program_stays_within_what_the_tree_was_charged() {
+        let names = vec!["(?<a>x)"; 2_000].join("|");
+        let references = "\\k<a>".repeat(2_000);
+        for pattern in [
+            format!("(?:{names}){references}"),
+            format!("(?=){}", "a*".repeat(20_000)),
+            format!("(?=){}", "(?:a|b|c)".repeat(5_000)),
+            format!("(?=){}", "(a)".repeat(5_000)),
+            format!("(?=){}", "(?<=(?!a)b)".repeat(5_000)),
+            "^(?=.*[A-Za-z])(?=.*\\d).+$".to_string(),
+        ] {
+            let tree = tree(&pattern, usize::MAX);
+            let charged = tree.bytes;
+            let held = compile(tree).unwrap().heap_bytes();
+            assert!(
+                held <= charged,
+                "{}…: the program holds {held} bytes, the tree was charged {charged}",
+                &pattern[..20.min(pattern.len())]
+            );
+        }
+    }
 
     #[test]
     fn an_entry_is_sixteen_bytes_on_64_bit_targets() {
