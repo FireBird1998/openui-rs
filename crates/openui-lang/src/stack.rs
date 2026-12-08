@@ -300,14 +300,14 @@ pub(crate) mod testing {
             "self.current_result" => return, // Pinned as a complete result below.
             "join" => "()",
             "walk" | "replay" => "false",
-            "holds_expression" | "has_runtime" | "contains_dynamic_value" => "true",
+            "holds_expression" | "has_runtime" => "true",
             "loose_eq" | "validate_schema_value" => "false",
             "literal_value" | "substitute" => "None",
             "to_value" => "None",
             "filter" => "Null",
             "to_string" | "merge" => "\"\"",
-            "self.expr" | "materialize_value" | "to_literal_ast" | "materialize_expr"
-            | "state_default" | "from_value" | "evaluate" | "literal" | "elementwise" => "Null",
+            "self.expr" | "materialize_value" | "materialize_expr" | "state_default"
+            | "from_value" | "evaluate" | "literal" | "elementwise" => "Null",
             _ => panic!("missing cut expectation: {walk}"),
         };
         assert_eq!(format!("{value:?}"), expected, "exact cut node in {walk}");
@@ -594,9 +594,7 @@ mod tests {
             "materialize_value(",
             "replay(",
             "literal_value(",
-            "to_literal_ast(",
             "materialize_expr(",
-            "contains_dynamic_value(",
             "validate_schema_value(",
             "holds_expression(",
             "has_runtime(",

@@ -442,6 +442,145 @@ fn a_deep_prop_default_is_applied_on_a_small_stack() {
     });
 }
 
+/// `levels` arrays around `"leaf"`, built in Rust: deeper than any host text
+/// the core reads.
+fn deep_default(levels: usize) -> Json {
+    (0..levels).fold(Json::from("leaf"), |inner, _| Json::Array(vec![inner]))
+}
+
+/// Whether `value` is `levels` arrays around `"leaf"`, checked with a loop.
+fn is_deep_default(mut value: &openui_lang::Value, levels: usize) -> bool {
+    for _ in 0..levels {
+        let openui_lang::Value::Arr(items) = value else {
+            return false;
+        };
+        let [inner] = items.as_slice() else {
+            return false;
+        };
+        value = inner;
+    }
+    matches!(value, openui_lang::Value::Str(s) if s == "leaf")
+}
+
+/// #219: every place the parser writes a component's library default, with
+/// a default built in Rust 100,000 levels deep. Before the fix the walk
+/// deciding whether a prop is dynamic reached the grown-stack ceiling here
+/// at opt-level 0 (somewhere past 60,000 levels), and a debug build panicked
+/// naming it. A library's default is the library's, not the program's, so it
+/// is written whole, as upstream writes it, and as #215 already wrote it at
+/// 2,000 levels.
+#[test]
+fn a_prop_default_100_000_levels_deep_is_applied_whole() {
+    use openui_lang::{Limits, Value, parse_with_limits};
+
+    const LEVELS: usize = 100_000;
+    // (where the default is written, the prop's schema, the program, the
+    // field of the prop whose schema holds the default)
+    let cases = [
+        ("a missing required prop", json!({}), "root = A()", None),
+        (
+            "an invalid prop",
+            json!({"type": "string"}),
+            "root = A(5)",
+            None,
+        ),
+        (
+            "an invalid field of a prop",
+            json!({"type": "object", "properties": {"x": {"type": "string"}}}),
+            "root = A({x: 5})",
+            Some("x"),
+        ),
+    ];
+    for (site, schema, program, field) in cases {
+        on_small_stack(move || {
+            let mut prop = schema;
+            match field {
+                Some(field) => prop["properties"][field]["default"] = deep_default(LEVELS),
+                None => prop["default"] = deep_default(LEVELS),
+            }
+            let mut schema =
+                json!({"$defs": {"A": {"properties": {"value": {}}, "required": ["value"]}}});
+            schema["$defs"]["A"]["properties"]["value"] = prop;
+            let library = Library::from_json_schema(&schema);
+            free_json(schema);
+            // Room for the default's 200,000 bytes of JSON.
+            let limits = Limits::default().with_result_size(1 << 20);
+            let result = parse_with_limits(program, &library, None, limits);
+            assert!(!result.size_limited, "{site}: size_limited");
+            assert!(!result.depth_limited, "{site}: depth_limited");
+            let root = result.root.as_ref().expect(site);
+            assert!(!root.has_dynamic_props, "{site}: a plain default is static");
+            let mut value = root.props.get("value").expect(site);
+            if let Some(field) = field {
+                let Value::Obj(fields) = value else {
+                    panic!("{site}: expected an object");
+                };
+                value = fields.get(field).expect(site);
+            }
+            assert!(
+                is_deep_default(value, LEVELS),
+                "{site}: the default is whole"
+            );
+            // Written out, and the same from a stream fed a chunk at a time.
+            let json = result.to_json();
+            let mut stream = StreamParser::with_limits(Arc::new(library), None, limits);
+            let half = program.len() / 2;
+            stream.push(&program[..half]);
+            stream.push(&program[half..]);
+            assert_eq!(stream.finish().to_json(), json, "{site}: streamed");
+        });
+    }
+}
+
+/// #219's other default: a library function's param default, written as
+/// literal nodes in the call's args when the arg is invalid. The walk writing
+/// those nodes reached the same ceiling: a debug build panicked, and a release
+/// build cut the result and flagged it `size_limited`. (An action step with an invalid arg
+/// becomes `Action([])`, and a missing arg's default is left to the runtime,
+/// so no other call default is written while parsing.)
+#[test]
+fn a_function_param_default_100_000_levels_deep_is_written_whole() {
+    use openui_lang::{Ast, Limits, Value, parse_with_limits};
+
+    const LEVELS: usize = 100_000;
+    on_small_stack(|| {
+        let mut params = json!({"properties": {"x": {"type": "string"}}, "required": ["x"]});
+        params["properties"]["x"]["default"] = deep_default(LEVELS);
+        let mut schema = json!({"$defs": {"A": {"properties": {"value": {}}}}, "functions": {}});
+        // Moved in, not through `json!`, which would copy it recursively.
+        schema["functions"]["F"] = json!({});
+        schema["functions"]["F"]["params"] = params;
+        let library = Library::from_json_schema(&schema);
+        free_json(schema);
+        // A literal node writes each level in more than two bytes.
+        let limits = Limits::default().with_result_size(16 << 20);
+        let result = parse_with_limits("root = A(@F(5))", &library, None, limits);
+        assert!(!result.size_limited && !result.depth_limited);
+        let root = result.root.as_ref().unwrap();
+        let Some(Value::Ast(call)) = root.props.get("value") else {
+            panic!("expected the call");
+        };
+        let Ast::Comp {
+            mapped_props: Some(mapped),
+            ..
+        } = &**call
+        else {
+            panic!("expected a mapped call");
+        };
+        let mut node = mapped.get("x").unwrap();
+        for _ in 0..LEVELS {
+            let Ast::Arr(items) = node else {
+                panic!("expected another array in the default");
+            };
+            let [inner] = items.as_slice() else {
+                panic!("expected a single array item");
+            };
+            node = inner;
+        }
+        assert!(matches!(node, Ast::Str(s) if s == "leaf"));
+    });
+}
+
 /// A prop schema nested to the core JSON reader's limit (800 levels at the
 /// default depth limit), of objects and of arrays: read, compiled, parsed
 /// with a value as deep, and dropped on a 64 KiB thread. Before #140 the

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The parser writes a library default built in Rust whole at any depth
+  (#219). A component prop default, or a function param default written into
+  a call, tens of thousands of levels deep reached the grown-stack ceiling:
+  debug builds panicked, and release builds cut the result and flagged it
+  `size_limited` (a function param default 100,000 levels deep was cut). The
+  two walks over such a default now grow the stack as the other walks over
+  it already did. Evaluating a default still cuts it at the depth limit.
+
 - Removed the Swift package OpenUINative (with SwiftTestSupport), the viewer
   in `tools/viewer/`, the chat app in `tools/chat/`, their scripts and the
   `viewer` CI job, so the repository is Rust and WebAssembly only. Native
