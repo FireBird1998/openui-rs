@@ -910,8 +910,8 @@ impl RuntimeSession {
     }
 
     /// Replace, project, initialize and draw as one transaction. Refusal keeps
-    /// the existing session and capabilities. native_view checks Swift's
-    /// existing element-root/JSON-depth requirements before commit.
+    /// the existing session and capabilities. native_view checks the
+    /// element-root/JSON-depth requirements of a native decoder before commit.
     pub fn replace_program(
         &self,
         program: Arc<ParsedProgram>,

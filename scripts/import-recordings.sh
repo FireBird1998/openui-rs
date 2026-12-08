@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Import the viewer's recordings into the corpus: copies each
+# Import stream recordings into the corpus: copies each
 # *.recording.json from the folder into conformance/recordings/, turns every
 # recording there into cases (reference/import-recordings.ts), and regenerates
 # the goldens. Needs Bun.
 #
 #   scripts/import-recordings.sh [<folder>]
 #
-# The folder defaults to the viewer's own, in Application Support. With no
-# new recordings it rebuilds the cases from those already in the corpus.
+# The folder defaults to the one the viewer (removed on 2026-12-09) saved
+# them in, in Application Support. With no new recordings it rebuilds the
+# cases from those already in the corpus.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 folder="${1:-$HOME/Library/Application Support/dev.openui-rs.viewer/Recordings}"

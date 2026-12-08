@@ -212,12 +212,6 @@ for doc, names in [("docs/runtime-binding-api.md", ["fromSchemaWithLimits", "fro
         assert re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text), (doc, name)
 print(f"Source: {len(native_methods)} native and {len(methods) + 3} wasm session methods, library schemas and definitions, opaque capabilities, errors and limits checked")
 
-error_cases = ["ReferenceConflict", "ForeignHandle", "ConsumedHandle", "EvictedHandle",
-               "Evaluation", "QueriesPaused", "InvalidAttribute"]
-
-def check_error_case(source, declaration, error):
-    assert re.search(rf"\b{declaration} {error}\b", source), (declaration, error)
-
 if sys.argv[1:2] == ["--self-test"]:
     import unittest
 
@@ -243,11 +237,6 @@ if sys.argv[1:2] == ["--self-test"]:
         def test_wasm_message_error(self):
             self.assert_rejects_drift(lambda s: check_message_attribute(s, "wasm"), wasm_messages,
                                       "OpenUiError::InvalidAttribute", "OpenUiError::InvalidJson")
-
-        def test_swift_case_requires_whole_name(self):
-            self.assert_rejects_drift(lambda s: check_error_case(s, "case", "InvalidAttribute"),
-                                      "    case InvalidAttribute(reason: String)",
-                                      "InvalidAttribute", "InvalidAttributeX")
 
     unittest.main(argv=[sys.argv[0], *sys.argv[2:]])
 if len(sys.argv) == 1:
@@ -314,61 +303,4 @@ if len(sys.argv) == 3 and sys.argv[1] == "--wasm":
             assert plain or (re.search(r"^\s*get " + field + r"\(", body, re.M) and re.search(r"^\s*set " + field + r"\(", body, re.M)), record_name + "." + field
     print("wasm-bindgen declarations checked")
     sys.exit(0)
-if len(sys.argv) != 2:
-    sys.exit("usage: check-runtime-binding-api.py [--self-test | --wasm TS_FILE | SWIFT_FILE]")
-swift = pathlib.Path(sys.argv[1]).read_text()
-for function in reader_functions:
-    assert re.search(r"^public func " + function + r"\([^\n]*\)\s*throws\s*->\s*String", swift, re.M), function
-api = re.search(r"public protocol RuntimeSessionProtocol[^\{]*\{(.*?)\n\}", swift, re.S)
-assert api, "missing Swift RuntimeSession protocol"
-for method in native_methods:
-    assert re.search(r"func\s+" + method + r"\(", api[1]), method
-    if method != "dispose":
-        assert re.search(r"func\s+" + method + r"\([^\n]*\)\s*throws", api[1]), method
-for name, kind in [("action", "ActionHandle?"), ("continuation", "ContinuationHandle"),
-                   ("evaluation", "EvaluationHandle"), ("program", "ParsedProgram")]:
-    assert f"{name}: {kind}" in api[1]
-assert re.search(r"func evaluate\(\) throws\s*-> EvaluationOutput", api[1])
-assert re.search(r"func replaceProgram\(program: ParsedProgram, persisted: String\?, projected: String\?, nativeView: Bool\) throws\s*-> ReplacementOutput", api[1])
-assert re.search(r"func takeQueryUpdate\(\) throws\s*-> QueryEffects", api[1])
-assert re.search(r"func completeToolCall\(call: WantedToolCall, outcomeJson: String\) throws[ \t]*$", api[1], re.M)
-assert re.search(r"func finishToolCall\(call: WantedToolCall, outcomeJson: String\) throws[ \t]*$", api[1], re.M)
-assert "querySnapshotJson: String? = nil, queryEvaluationError: OpenUiError? = nil" in swift
-assert "public init(streaming: Bool = false, isBundle: Bool = false, complete: Bool = true, error: String? = nil, scripts: [String] = [], scriptRevision: String? = nil)" in swift
-assert re.search(r"func evaluateWithResponse\(responseState: ResponseState\) throws\s*-> EvaluationOutput", api[1])
-assert re.search(r"func replaceProgramWithResponse\([^\n]*responseState: ResponseState\) throws\s*-> ReplacementOutput", api[1])
-assert re.search(r"func run\(action: ActionHandle\?, message: String, form: String\?\) throws\s*-> ActionOutput", api[1])
-assert re.search(r"func runLegacy\(json: String, message: String, form: String\?\) throws\s*-> ActionOutput", api[1])
-assert "func setQueryExtraValues(toolName: String, valuesJson: String) throws" in api[1]
-assert "isQueryLoading: Bool = false, parserErrorJson: String? = nil" in swift
-assert re.search(r"public var blocked: Bool\b", swift) and "blocked: Bool = false" in swift, "Swift blocked flag drift"
-assert "nextRefreshDueMs: UInt64? = nil" in swift
-assert "func resumeQueriesAt(nowMs: UInt64) throws" in api[1]
-assert "func attachToolProviderAt(nowMs: UInt64, minimumMs: UInt64) throws" in api[1]
-assert "func advanceQueryClock(nowMs: UInt64) throws" in api[1]
-assert "func attachToolProviderWithMinimum(minimumMs: UInt64) throws" in api[1]
-assert "actions: [ActionOutput] = []" in swift
-assert "public var calls: [WantedToolCall]" in swift
-assert "evaluationError: OpenUiError?, actions: [ActionOutput] = [], nextRefreshDueMs: UInt64? = nil, readerRoundsLimited: Bool = false)" in swift
-assert "public var referencePreparation: ParseLimits" in swift
-assert "maxActionPathBytes: UInt64? = nil" in swift, "new Swift limit must stay opt-in"
-assert "maxCacheBytes: UInt64? = nil" in swift, "the Swift cache cap must stay opt-in"
-assert "peakMemory: UInt64? = nil" in swift, "memory limit must stay optional in Swift"
-assert re.search(r"public\s+protocol LibraryFunction", swift)
-assert re.search(r"func\s+call\(argumentsJson: String\)\s*throws\s*->\s*String\?", swift), "Swift callback signature drift"
-assert "case Thrown(reason: String" in swift
-assert re.search(r"public func extractMcpToolResult\(responseJson: String, limits: ParseLimits\)\s*throws\s*->\s*String", swift), "Swift MCP helper signature drift"
-assert "public var maxPlans:" not in swift
-assert "compile_fail" not in swift, "rustdoc-only snippet leaked to Swift"
-for error in error_cases:
-    check_error_case(swift, "case", error)
-library = re.search(r"public protocol ComponentLibraryProtocol[^\{]*\{(.*?)\n\}", swift, re.S)
-assert library, "missing Swift ComponentLibrary protocol"
-for method in [r"componentNames\(\)\s*->\s*\[String\]", r"jsonSchema\(\)\s*->\s*String\?", r"promptSpec\(\)\s*->\s*String\?",
-               r"prompt\(options: String\?\)\s*throws\s*->\s*String\?",
-               r"cloudConfig\(options: String\?, instructions: String\?\)\s*throws\s*->\s*String\?"]:
-    assert re.search(r"func\s+" + method, library[1]), method
-assert re.search(r"public static func fromSchemaWithLimits\(schema: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromSchemaWithLimits drift"
-assert re.search(r"public static func fromDefinition\(definition: String\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinition drift"
-assert re.search(r"public static func fromDefinitionWithLimits\(definition: String, limits: RuntimeLimits\)\s*throws\s*-> ComponentLibrary", swift), "Swift fromDefinitionWithLimits drift"
-print(f"Swift: {len(native_methods)} session methods, opaque objects, typed errors and current limits checked")
+sys.exit("usage: check-runtime-binding-api.py [--self-test | --wasm TS_FILE]")

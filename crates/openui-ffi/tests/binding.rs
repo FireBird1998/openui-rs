@@ -1,4 +1,4 @@
-//! The binding hands Swift exactly what the core produces, for every case.
+//! The binding hands a host exactly what the core produces, for every case.
 
 #[path = "../../openui-lang/tests/common/mod.rs"]
 mod common;

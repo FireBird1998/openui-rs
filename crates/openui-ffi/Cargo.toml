@@ -1,7 +1,7 @@
 [package]
 name = "openui-ffi"
 version = "0.1.1"
-description = "UniFFI bindings for openui-lang: Swift for the viewer, Kotlin later"
+description = "UniFFI bindings for openui-lang, for native apps"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ publish = false
 
 [lib]
 name = "openui_ffi"
-# staticlib for the viewer to link; cdylib for uniffi-bindgen to read the
+# staticlib for a native app to link; cdylib for uniffi-bindgen to read the
 # interface from; lib for Rust tests.
 crate-type = ["lib", "staticlib", "cdylib"]
 
@@ -32,7 +32,7 @@ uniffi = { version = "0.32", default-features = false }
 [dev-dependencies]
 # The pattern rule's differential golden (tests/pattern_golden.rs) runs here
 # because no proptest is in this crate's test graph, so regex-syntax builds
-# without its Unicode tables, as in release (#271). Not exported to Swift or Kotlin.
+# without its Unicode tables, as in release (#271). Not exported through the binding.
 openui-lang = { path = "../openui-lang", features = ["form-rules"] }
 # Only to prove, in that test, that regex-syntax has no Unicode tables.
 regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax"] }
