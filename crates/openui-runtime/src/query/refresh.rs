@@ -147,6 +147,11 @@ impl QueryManager {
         self.clock.minimum_ms
     }
 
+    /// The timers installed, the length of a walk of them.
+    pub(super) fn timer_count(&self) -> usize {
+        self.clock.timers.len()
+    }
+
     /// Earliest absolute deadline, in milliseconds on the supplied clock.
     pub fn next_refresh_due_ms(&self) -> Option<u64> {
         self.clock.timers.iter().map(|t| t.due).min()

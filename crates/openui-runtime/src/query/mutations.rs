@@ -55,29 +55,56 @@ fn result(status: &str, data: Option<Value>, error: Option<Value>) -> Value {
 impl QueryManager {
     /// Register a program's mutation statements, evaluating only their tool names.
     /// An empty program removes the registrations.
+    ///
+    /// The registration is staged on a copy and committed only when it is
+    /// published, so a refusal leaves the manager exactly as it was; every
+    /// walk is charged to the work limit before it runs (#457).
     pub fn register_mutations(
         &mut self,
         input: &TreeInput<'_>,
         store: &Store,
     ) -> Result<QueryUpdate, QueryCommandError> {
-        let previous = self.mutations.hidden_results();
-        self.register_mutation_statements(input, store)?;
-        Ok(QueryUpdate {
-            next_refresh_due_ms: self.next_refresh_due_ms(),
+        let limits = self.limits;
+        let mut book = work::Allowance::new(limits);
+        book.charge_walk("copy", limits, self.copy_walk())?;
+        let mut candidate = self.candidate();
+        candidate.register_mutation_statements(input, store, &mut book)?;
+        book.charge_walk("projection", limits, candidate.projection_walk())?;
+        let mut snapshot = candidate.project_snapshot();
+        let changed = snapshot.changed(&self.snapshot, limits, &mut book, true)?;
+        candidate.snapshot = Arc::new(snapshot);
+        let hidden_change =
+            candidate
+                .mutations
+                .hidden_changed_in(&self.mutations, limits, &mut book)?;
+        book.charge_walk("diagnostics", limits, candidate.timer_count())?;
+        let update = QueryUpdate {
+            next_refresh_due_ms: candidate.next_refresh_due_ms(),
             calls: Vec::new(),
-            changed: self.rebuild_snapshot(),
-            hidden_change: self.mutations.hidden_changed(&previous),
+            changed,
+            hidden_change,
             ..QueryUpdate::default()
-        })
+        };
+        *self = candidate;
+        Ok(update)
     }
 
     pub(super) fn register_mutation_statements(
         &mut self,
         input: &TreeInput<'_>,
         store: &Store,
+        book: &mut work::Allowance,
     ) -> Result<(), QueryCommandError> {
         let statements = &input.result.mutation_statements;
+        // Replacing the registrations walks the old ones: their order, and
+        // their table to remove or drop entries (#457).
+        let walk = self
+            .mutations
+            .order
+            .len()
+            .saturating_add(self.mutations.entries.capacity());
         if statements.is_empty() {
+            book.charge_walk("registrations", self.limits, walk)?;
             self.mutations = Mutations::default();
             return Ok(());
         }
@@ -101,12 +128,15 @@ impl QueryManager {
                 Ok(nodes)
             })?;
         let active: HashSet<_> = nodes.iter().map(|(id, _, _)| *id).collect();
+        book.charge_walk("registrations", self.limits, walk)?;
         self.mutations
             .order
             .retain(|id| active.contains(id.as_str()));
         self.mutations
             .entries
             .retain(|id, _| active.contains(id.as_str()));
+        // Walks are charged by capacity: let it follow the entries down.
+        shrink_after_removal(&mut self.mutations.entries);
         for (id, tool, raw) in nodes {
             if let Some(entry) = self.mutations.entries.get_mut(id) {
                 // JavaScript strict equality differs from Object.is for signed zero and NaN.
@@ -249,19 +279,22 @@ impl Mutations {
         })
     }
 
+    /// Whether a hidden registration's result changed, a registration added
+    /// or removed included, comparing on `work`.
     pub(super) fn hidden_changed_in(
         &self,
         previous: &Self,
         limits: Limits,
         work: &mut work::Allowance,
     ) -> Result<bool, QueryCommandError> {
-        // Deliveries keep the registrations. Only their result can change.
-        let pairs = HIDDEN_NAMES.iter().filter_map(|id| {
-            Some((
-                &self.entries.get(*id)?.result,
-                &previous.entries.get(*id)?.result,
-            ))
-        });
+        let mut pairs = Vec::new();
+        for id in HIDDEN_NAMES {
+            match (self.entries.get(id), previous.entries.get(id)) {
+                (None, None) => {}
+                (Some(a), Some(b)) => pairs.push((&a.result, &b.result)),
+                _ => return Ok(true),
+            }
+        }
         snapshot::different_values(pairs, limits, work)
     }
 
@@ -299,6 +332,14 @@ impl Mutations {
             }
         }
     }
+    /// The buckets a walk of the registrations visits.
+    pub(super) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+    /// The registrations in order, the length of a walk of them.
+    pub(super) fn order_len(&self) -> usize {
+        self.order.len()
+    }
     /// The data the registrations hold, charged to the cache cap.
     pub(super) fn data_bytes(&self) -> usize {
         self.entries
@@ -330,27 +371,34 @@ impl Mutations {
         (cap, held): (usize, usize),
         work: &mut work::Allowance,
     ) -> Result<(bool, Option<ResultLimit>), QueryCommandError> {
-        // The other registrations' data stays; this one's is replaced.
-        let others = self
+        if !self
             .entries
-            .iter()
-            .filter(|(id, _)| **id != call.statement)
-            .fold(0usize, |sum, (_, entry)| sum.saturating_add(entry.bytes));
-        let Some(entry) = self
-            .entries
-            .get_mut(&call.statement)
-            .filter(|entry| call.belongs_to(entry))
-        else {
+            .get(&call.statement)
+            .is_some_and(|entry| call.belongs_to(entry))
+        {
             return Ok((false, None));
-        };
-        let tool = &entry.tool;
+        }
         // The common staging path already bounded provider failure text.
         // A refusal message is generated by the manager itself.
         // Data is admitted as a query result is, by the same function (#90).
-        // A missing result has no data and charges nothing.
-        let admitted = results::admit(&outcome, limits, false, cap, work, |bytes| {
-            held.saturating_add(others).saturating_add(bytes) <= cap
+        // A missing result has no data and charges nothing. The other
+        // registrations' data stays and this one's is replaced: summing it
+        // walks the registrations, charged before it runs (#457).
+        let entries = &self.entries;
+        let admitted = results::admit(&outcome, limits, false, cap, work, |bytes, walk| {
+            if !walk("mutation data", entries.capacity()) {
+                return None;
+            }
+            let others = entries
+                .iter()
+                .filter(|(id, _)| **id != call.statement)
+                .fold(0usize, |sum, (_, entry)| sum.saturating_add(entry.bytes));
+            Some(held.saturating_add(others).saturating_add(bytes) <= cap)
         })?;
+        let Some(entry) = self.entries.get_mut(&call.statement) else {
+            return Ok((false, None));
+        };
+        let tool = &entry.tool;
         let refused = match admitted {
             Some(Admitted::Data(data, bytes)) => {
                 entry.result = result("success", Some(data), None);

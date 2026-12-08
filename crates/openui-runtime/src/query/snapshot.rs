@@ -4,9 +4,9 @@ use std::sync::OnceLock;
 
 #[derive(Default)]
 pub(super) struct Snapshot {
-    fields: JsObject<Arc<Value>>,
-    values: OnceLock<Arc<JsObject<Value>>>,
-    json: Arc<OnceLock<String>>,
+    pub(super) fields: JsObject<Arc<Value>>,
+    pub(super) values: OnceLock<Arc<JsObject<Value>>>,
+    pub(super) json: Arc<OnceLock<String>>,
 }
 
 impl Snapshot {
@@ -28,15 +28,21 @@ impl Snapshot {
     // The changed flag is required even when no work is left to flatten the
     // snapshot. Compare the small status lists and shared bodies first; only
     // genuinely distinct data with an ambiguous projection needs a byte scan.
+    // Each list is charged before it is walked (#457). With `share`, an
+    // unchanged snapshot takes the previous one's JSON view; without it,
+    // nothing of `previous` is built, read lazily or shared, as when the
+    // host's read can still refuse this snapshot (#284 review).
     pub(super) fn changed(
         &mut self,
         previous: &Self,
         limits: Limits,
         work: &mut work::Allowance,
+        share: bool,
     ) -> Result<bool, QueryCommandError> {
         if self.fields.len() != previous.fields.len() {
             return Ok(true);
         }
+        work.charge_walk("compare", limits, self.fields.len())?;
         let mut ambiguous = Vec::new();
         for ((id, a), (old_id, b)) in self.fields.iter().zip(previous.fields.iter()) {
             if id != old_id {
@@ -46,6 +52,9 @@ impl Snapshot {
                 continue;
             }
             if matches!(id.as_str(), "__openui_loading" | "__openui_refetching") {
+                if let Value::Arr(list) = a.as_ref() {
+                    work.charge_walk("compare", limits, list.len())?;
+                }
                 if a != b {
                     return Ok(true);
                 }
@@ -56,6 +65,7 @@ impl Snapshot {
                 if a.len() != b.len() {
                     return Ok(true);
                 }
+                work.charge_walk("compare", limits, a.len())?;
                 for (a, b) in a.iter().zip(b.iter()) {
                     if !shared_value(a, b) {
                         ambiguous.push((a, b));
@@ -66,24 +76,11 @@ impl Snapshot {
             }
         }
         let changed = different_values(ambiguous, limits, work)?;
-        if !changed {
+        if !changed && share {
             // The raw view can still differ (for example, -0 and +0).
             self.json = previous.json.clone();
         }
         Ok(changed)
-    }
-
-    // Eager serialization is optional. Keep the shared projection on a cut;
-    // the first external read can still materialize the exact same snapshot.
-    pub(super) fn prepare_json(&self, limits: Limits, work: &mut work::Allowance) {
-        let (fits, flags) = work.phase(limits, |eval| {
-            self.fields
-                .iter_unordered()
-                .all(|(_, value)| eval.reserve_value(value))
-        });
-        if fits && check_cuts(flags).is_ok() {
-            self.json();
-        }
     }
 }
 
@@ -157,6 +154,7 @@ impl QueryManager {
         });
     }
 
+    /// The caller charges [`Self::projection_walk`] first (#457).
     pub(super) fn project_snapshot(&self) -> Snapshot {
         let pending = self.pending_queries();
         let mut loading = Vec::new();
