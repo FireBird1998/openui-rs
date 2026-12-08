@@ -11,7 +11,8 @@ categories = ["parser-implementations"]
 
 [features]
 query-audit = []
-# lang-core's form rules (`form_rules`): the `pattern` rule's linear engine.
+# lang-core's form rules (`form_rules`): the `pattern` rule's linear engine and
+# its counted matcher (#271, #272).
 # Off by default, so the WebAssembly package, which leaves it off, keeps its
 # size (#271). Nothing in a binding calls it yet.
 form-rules = ["dep:regex-automata", "dep:regex-syntax"]
@@ -51,4 +52,9 @@ required-features = ["form-rules"]
 # Times the pattern rule's linear engine per counted step (#271); run it in release.
 [[example]]
 name = "pattern_cost"
+required-features = ["form-rules"]
+
+# Times the counted matcher per step and measures its memory (#272); run it in release.
+[[example]]
+name = "pattern_steps"
 required-features = ["form-rules"]

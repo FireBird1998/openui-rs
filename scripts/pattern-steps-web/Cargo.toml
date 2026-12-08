@@ -1,0 +1,22 @@
+# The counted matcher's measurement cases (#272) as a plain WebAssembly
+# module, timed from JavaScript by run.mjs. A package of its own, outside the
+# workspace, so a wasm32 build doesn't pull in openui-lang's dev-dependencies
+# (proptest's getrandom has no wasm32-unknown-unknown backend).
+[package]
+name = "pattern-steps-web"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+openui-lang = { path = "../../crates/openui-lang", features = ["form-rules"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[workspace]
+members = ["."]
