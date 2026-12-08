@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Removed the Swift package OpenUINative (with SwiftTestSupport), the viewer
+  in `tools/viewer/`, the chat app in `tools/chat/`, their scripts and the
+  `viewer` CI job, so the repository is Rust and WebAssembly only. Native
+  drawing will be planned again later. The UniFFI binding
+  (`crates/openui-ffi`) and its bindings generator stay; the binding checker
+  no longer takes a generated Swift file.
+
 - Removed the Swift Intelligent UI library (the `OpenUIIntelligentUI`
   target, its tests, its Lucide artwork and the script that made it) and the
   component gallery in `tools/gallery/`, its only app. Upstream's

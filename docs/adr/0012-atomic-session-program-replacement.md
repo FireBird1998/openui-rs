@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-09: the Swift binding package (OpenUINative), whose show this replaced, was removed pending a later plan; the session's atomic replacement stays.
+
 # Replace a session program in one atomic operation
 
 A refused Swift show used to restore its drawing after setProgram had already

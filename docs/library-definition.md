@@ -11,89 +11,10 @@ declaration, byte for byte (ADR 0017). The authoritative reference is the
 `openui_lang::library_definition` module documentation; this page is the
 host's view of it.
 
-## Define and draw a component in Swift
-
-`OpenUINative` pairs each component declaration with a SwiftUI view. The
-view receives the evaluated element and its path. Props are positional in
-declaration order. For example, this program draws “Ready”.
-
-```swift
-import OpenUINative
-import SwiftUI
-
-@MainActor func badgeView() async throws -> ElementView {
-    let badge = defineComponent(name: "Badge", description: "A short label.",
-                                props: [.init("label", .string)]) { element, _ in
-        if case let .scalar(.string(label))? = element.props.first?.value {
-            Text(label)
-        }
-    }
-    let library = try await Core().createLibrary(components: [badge], root: badge.name)
-    let live = try LiveProgram(library: library)
-    try await live.show(response: #"root = Badge("Ready")"#, streaming: false)
-    return ElementView(live: live)
-}
-```
-
-Use the optional `groups` argument of `createLibrary` to supply an ordered
-array of `ComponentGroup` values for the prompt. The declared root also supplies the
-parser's default root component. An explicit root argument overrides it.
-`try await library.promptSpec()` returns the core's generated spec.
-
-An app's `ElementDrawing.component` can override a declared view. A
-declaration without a view uses the existing fallback, including when it
-shares a built-in component's name. Use `ElementView(element: child)` in
-a defined view to draw children in the same live program.
-
-## Define functions and actions in Swift
-
-Use an ordered array of `FieldDefinition` for parameters. The function closure
-receives one `JSONValue` object with the checked arguments under their declared
-names. In the `badgeView()` example above, this library setup displays “Day 3”.
-
-```swift
-let label = defineFunction(name: "Label", description: "Number a label.", params: [
-    .init("prefix", .string), .init("n", .number)
-], returns: .string) { args in
-    guard let prefix = args["prefix"]?.string, let n = args["n"]?.number else { return .null }
-    return .string(prefix + " " + JSONValue.format(n))
-}
-let copy = defineAction(name: "Copy", description: "Copy text.", params: [.init("text", .string)])
-let library = try await Core().createLibrary(components: [badge], functions: [label], actions: [copy])
-let live = try LiveProgram(library: library)
-try await live.show(response: #"root = Badge(@Label("Day", 3))"#, streaming: false)
-```
-
-The synchronous `@Sendable` closure runs on the session's callback thread.
-It must not wait synchronously on the main actor (`DispatchQueue.main.sync`,
-`MainActor.assumeIsolated`): `LiveProgram` waits on the main thread while it
-evaluates, so doing so deadlocks or traps.
-Don't rely on how often a function is called. Give the same answer for the
-same arguments, and put effects the app depends on in an action. A call can
-run again with the same arguments (each evaluation, a preview's own session),
-or not run again where an earlier value is reused (an action run evaluates
-query defaults at most once). The counts differ from upstream's renderer:
-recorded call counts describe the test harness's policy, not a contract
-(CONFORMANCE.md, "What's checked" and "Reproducing").
-A NaN or infinite number in a result reaches the program as null, as
-`JSON.stringify` writes it.
-A rejected argument or return value, or a thrown Swift error, gives null and
-a diagnostic. A declaration can omit its implementation while a library is in
-development. Its calls then give null and use no registration slots.
-`LiveProgram` registers implementations when it creates a complete or preview
-session. More than 256 implementations cause initialization to throw
-`OpenUIError(.limitExceeded, "function registration limit")`.
-
-Use `.action(copy.name)` for a prop that accepts the declared action. When the
-program runs `@Copy("Day 3")`, its `onHostEvent` handler receives an event with
-type `"Copy"` and `event.params["text"] == .string("Day 3")`.
-
-Upstream's Intelligent UI library in Swift is upstream's `intelligent-ui-swift`
-package in thesysdev/openui; this repository no longer carries its own.
-
 ## Entry points
 
-Swift (`import OpenUIFFI`) and JavaScript (the WebAssembly package):
+The native binding (`crates/openui-ffi`, as UniFFI writes it in Swift) and
+JavaScript (the WebAssembly package):
 
 ```swift
 static func fromDefinition(definition: String) throws -> ComponentLibrary
@@ -145,7 +66,6 @@ Using a defined library:
   `{"library": <promptSpec()>, "promptOptions": ...}` gives the same prompt.
 - **Functions:** a function's implementation never enters the core. Register
   it with the session's `registerFunction` under the function's name.
-  OpenUINative's `LiveProgram` does this for functions supplied to `createLibrary`.
 
 ## Limits and errors
 

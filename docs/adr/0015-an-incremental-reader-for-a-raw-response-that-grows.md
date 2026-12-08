@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-09: the Swift driver (OpenUINative's `LiveProgram`) was removed pending a later plan; the reader and the WebAssembly driver stay.
+
 # An incremental reader for a raw response that grows
 
 Both raw-response drivers (`RuntimeSession.setResponse` in the WebAssembly

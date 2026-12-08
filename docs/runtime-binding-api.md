@@ -1,6 +1,8 @@
 # Runtime binding application interface
 
-Taken from UniFFI 0.32.2 output. Generated converters, unsafe/testing
+Taken from UniFFI 0.32.2's Swift output, which the bindings generator in
+`crates/openui-ffi` still writes; the Swift package that used it was removed
+on 2026-12-09. Generated converters, unsafe/testing
 constructors and native-object cleanup machinery are omitted. Capabilities
 are objects: ParsedProgram, EvaluationHandle, ActionHandle, ContinuationHandle and WantedToolCall.
 They have no application constructor or numeric slot. See [session semantics
