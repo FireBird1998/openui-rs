@@ -1,0 +1,2 @@
+root = BarChart(["A", "B", "C"], [Series("Net", $vals)])
+$vals = [1, "bad", 9]

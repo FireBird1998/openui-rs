@@ -1,0 +1,1 @@
+root = LineChart(["A", "B", "C"], [Series("Net", [1, "bad", 9])])

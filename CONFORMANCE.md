@@ -16,14 +16,14 @@ Reference: `@openuidev/lang-core 1.1.0` at commit `47b9cae0d3b26a8c9d7514d5887a6
 
 | Compared with the reference | Cases | Checks | Cases by source |
 |---|---:|---:|---|
-| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 976 | 1,484,923 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 330 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
-| Stages on every prefix: preprocessing, tokens, statements and expression trees | 974 | 479,415 prefixes | the parse corpus, less its largest synthetic programs |
+| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 985 | 1,487,387 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 339 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
+| Stages on every prefix: preprocessing, tokens, statements and expression trees | 983 | 480,159 prefixes | the parse corpus, less its largest synthetic programs |
 | System prompts | 66 | 66 | |
 | Edit-mode merges | 3,269 | 3,269 | 3,179 generated, 53 hand-written, 31 recorded, 1 reference-test, 5 spec-fixture |
-| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 976 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
-| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 976 programs | lang-core pin |
-| Element trees back to source | 941 | 941 | 1 fuzz, 71 hand-written, 838 parse corpus root, 31 reference-test |
-| Enriched errors | 512 | 512 | every parse corpus case with errors |
+| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 985 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
+| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 985 programs | lang-core pin |
+| Element trees back to source | 950 | 950 | 1 fuzz, 71 hand-written, 847 parse corpus root, 31 reference-test |
+| Enriched errors | 515 | 515 | every parse corpus case with errors |
 
 Quirks recorded: 31.
 Not matched yet, listed in `conformance/pending/`: none.
@@ -31,6 +31,8 @@ Not matched yet, listed in `conformance/pending/`: none.
 
 
 Cases the core doesn't match yet would be listed in `conformance/pending/`, one list per test; the line above counts them. A listed case may fail, and one that matches again fails its test until it's taken off the list.
+
+A chart's data with an item that fails its schema is in the parse corpus, on react-ui's BarChart, LineChart and PieChart (`hand/252` to `hand/260`, #381). Written literally, `[1, "bad", 9]` loses its bad item: the values become `[1, 9]` and the parse reports `/values/1` "expects number but got string", so 9 moves under the second label, as upstream does. The same data from `$vals` or from a Query column is not validated and reaches the chart as `[1, "bad", 9]`, with no error. The parse goldens hold the literal cases; the element-tree goldens in `conformance/golden/runtime/hand/` hold all nine as drawn.
 
 Store: 25 sequences, 2411 steps, no pending sequences.
 `openui-runtime/tests/store_reference.rs` checks this count, snapshots and value
@@ -79,13 +81,13 @@ keeps the number through delivery and draws `"Max: Infinity"`.
 [Upstream draw](reference/tool-provider.test.ts) · [WebAssembly delivery](crates/openui-wasm/js/mcp-results.test.ts)
 
 <!-- runtime-counts -->
-Runtime trees: 1190 total, 1178 matching, 0 pending, 12 divergences.
+Runtime trees: 1199 total, 1187 matching, 0 pending, 12 divergences.
 
 Runtime pending: #34=0, #35=0, #36=0, #38=0.
 
-Runtime coverage: 551 dynamic, 184 reading state, 584 referencing statements, 80 with runtime errors; 1503222 streaming steps per scenario, 156648 differing observations, 14544 differing trees.
+Runtime coverage: 559 dynamic, 187 reading state, 587 referencing statements, 80 with runtime errors; 1505677 streaming steps per scenario, 157365 differing observations, 14832 differing trees.
 
-Original runtime coverage: 976 cases, 358 dynamic, 70 reading state, 509 referencing statements, 16 with runtime errors; recorded: 152 cases, 2 declaring state.
+Original runtime coverage: 985 cases, 366 dynamic, 73 reading state, 512 referencing statements, 16 with runtime errors; recorded: 152 cases, 2 declaring state.
 
 Runtime pending partial comparison: 0 one-shot observations, 0 props.
 

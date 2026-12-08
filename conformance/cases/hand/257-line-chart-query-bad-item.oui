@@ -1,0 +1,2 @@
+root = LineChart(["A", "B", "C"], [Series("Net", q.rows.v)])
+q = Query("rows", {}, {rows: [{v: 1}, {v: "bad"}, {v: 9}]})
