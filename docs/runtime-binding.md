@@ -1,4 +1,4 @@
-# Swift runtime sessions
+# Native runtime sessions
 
 The [generated application signatures](runtime-binding-api.md) list constructors,
 methods, records and typed errors. Create RuntimeSession for a ComponentLibrary;
@@ -12,7 +12,7 @@ functions; unregistered functions still return null. See the callback contract b
 
 Swift strings repair malformed native UTF-16. For intentionally preserved lone
 units, send ASCII JSON escapes, for example `session.set("$text", "\"\\ud800\"")`;
-the core's JSON reader preserves them. Native tests require Xcode.
+the core's JSON reader preserves them.
 
 Every parse/parseWithLimits and StreamSession output carries an opaque
 ParsedProgram containing the actual Arc<ParseResult>. setProgram shares it;
@@ -144,9 +144,7 @@ a retained-state cap, not a proof of bounded peak heap for all intermediate work
 
 Run cargo test --offline -p openui-ffi in debug and release. session_overhead
 measures dispatch without timing assertions. Binding generation in its own target
-dir works with CARGO_NET_OFFLINE=true and --metadata-no-deps. swift-binding.sh
-now checks the generated Swift application signatures. On Xcode rebuild with
-scripts/swift-binding.sh and run swift test in swift/OpenUINative. See [ADR 0006](adr/0006-native-runtime-sessions-own-a-worker-and-opaque-capabilities.md) for lifecycle decisions.
+dir works with CARGO_NET_OFFLINE=true and --metadata-no-deps. See [ADR 0006](adr/0006-native-runtime-sessions-own-a-worker-and-opaque-capabilities.md) for lifecycle decisions.
 
 ## Prompt depth
 
@@ -166,7 +164,8 @@ See the [WebAssembly application interface](wasm-runtime-binding-api.md) for
 camelCase methods, bigint limits, one-thread ownership, output/handle free,
 reentry, typed errors and UTF-16 differences. Native interface signatures and
 worker behavior above are unchanged. The source checker runs without arguments
-and checks both bindings; generated Swift checks remain supported.
+and checks both bindings' sources; with `--wasm` it also checks the generated
+WebAssembly declarations.
 
 JSON export retains the runtime's fallible signatures but uses its default
 compatibility serializers. No second size, work or depth quota applies to data
@@ -345,19 +344,19 @@ cut flags remain successful evaluations. Release notifications are drained after
 success, never by the new operation's refusal path. Callback delivery stays on
 the existing callback thread (ADR 0009); host effects cannot be rolled back.
 
-`nativeView: true` opts into OpenUINative's existing decoder admission before
-commit: a null/absent or exactly shaped element root and JSON values below depth
-512, including tree/snapshot envelopes. Wrong root shape throws Evaluation;
-excessive depth throws LimitExceeded. False admits general runtime output and
-adds no display restriction. This is not a new default evaluation limit. Swift
-show uses true and checks its generation before calling. The same encoded bytes
-are decoded after commit; there are no additional session calls or host-selected
-limits on that path. The old throwaway persisted pre-check is removed: JSON is
+`nativeView: true` opts into the admission OpenUINative's decoder needed
+(OpenUINative was removed on 2026-12-09) before commit: a null/absent or
+exactly shaped element root and JSON values below depth 512, including
+tree/snapshot envelopes. Wrong root shape throws Evaluation; excessive depth
+throws LimitExceeded. False admits general runtime output and adds no display
+restriction. This is not a new default evaluation limit. A host decodes the
+same encoded bytes after commit; there are no additional session calls or
+host-selected limits on that path. The old throwaway persisted pre-check is removed: JSON is
 admitted once using the actual session's prompt bindings and immutable limits.
 
 ## Driving queries
 
-Attach the capability with `attachToolProvider()`. In Swift use
+Attach the capability with `attachToolProvider()`. In the native binding use
 `evaluateWithResponse(responseState)` or
 `replaceProgramWithResponse(…, responseState)` for a response in progress.
 The original settled signatures remain callable through the generated Swift
@@ -379,7 +378,7 @@ Settling registers the current statements, including an empty list.
 change and the next successful draw, clicks and Retry obey the last draw's
 bundle gate.
 
-For a Swift `ResponseState`, UniFFI lifts the whole `scripts` list
+For a native `ResponseState`, UniFFI lifts the whole `scripts` list
 into Rust memory before the session can refuse it. The lift used about 200 MB
 for 8 Mi names (#201). The session charges each name's UTF-8 length plus
 four bytes against `maxJsonBytes`, so even empty names exhaust the default
@@ -405,7 +404,7 @@ scripts section, even once streaming ends. Upstream hands this value to its
 components as `isStreaming`. A draw without response state reports false:
 a native driver that redraws with `evaluate()` while its response bundle is
 still blocked reports not blocked, and the session takes clicks and Retry
-again, so pass the response state with every redraw (`LiveProgram` does).
+again, so pass the response state with every redraw.
 The flag only reports: the session ignores clicks and Retry for a blocked
 response bundle whether or not a control was disabled, and still takes a
 click on a streaming bare program, as upstream does
@@ -640,9 +639,8 @@ The reason is one of two fixed texts, and says what the session knows:
   provider, so the tool may have run; its outcome is ignored and the rest of
   the action did not run": a driver had taken the call. Whether the driver had
   invoked the provider yet, the session cannot know. The JavaScript driver
-  invokes the provider in the drain that takes the call; OpenUINative starts a
-  task that does not invoke it once cancelled by the pause. Either way the
-  late outcome is ignored and nothing of the plan runs.
+  invokes the provider in the drain that takes the call. Either way the late
+  outcome is ignored and nothing of the plan runs.
 
 A failure caused by pausing holds its continuation slot until the next drain. A managed
 submission is refused past `maxContinuations` (it fails at its mutation step
@@ -662,54 +660,6 @@ which refuses new calls at capacity in `dispatch_mutation`. Detach and pause
 remove provider-run slots, and only the private `SessionCore::output` can
 evict one.
 
-
-### The Swift driver
-
-Give `LiveProgram.show(response:streaming:)` the entire raw response so far. A potential marker line is held back while streaming. The last content section wins, and the scripts section is removed before parsing. The Swift preview keeps its existing interaction gate, including for a bare program. `live.isQueryLoading` includes a streaming response bundle that declares queries. Once streaming ends, an invalid scripts section still draws its program and exposes the session diagnostic in `live.parserError`. The next accepted step replaces the displayed response metadata. The session's `StreamSession` reads it with `readResponse(text:streaming:)`, which remembers how far it read: a response that only grows costs about what pushing it does, and any other edit is read afresh, with the same result ([ADR 0015](adr/0015-an-incremental-reader-for-a-raw-response-that-grows.md)). It returns `parseResponseBundle`'s JSON, `parseMessage`'s context and attributes (when the text has a marker) and the program's parse in one call; the parse is the session's own, so `finish`, `push` and `set` go on from it.
-
-A newer `show(response:streaming:)` or `showResponse(streaming:)` supersedes a
-raw response read in flight as soon as the new request starts. If the newer
-show is refused, the last accepted drawing stays on screen and the superseded
-read still cannot replace it.
-
-Pass one async closure to `LiveProgram.attachToolProvider`. It receives the tool
-name and optional `JSONValue` arguments and returns a `JSONValue`. Wanted calls
-run concurrently. Each completion updates the evaluated tree and the loading,
-refetching and error lists in `live.queries`. Its `values` object maps statement
-IDs to their current values, including query defaults and mutation status.
-Resumed host events go to the same `onHostEvent` handler as a click.
-
-| Provider outcome | Session outcome |
-| --- | --- |
-| Returned value | `value` |
-| `ToolProviderError.toolNotFound(availableTools:)` | `availableTools` in the given order |
-| `ToolProviderError.toolReported(_:)` | `error` |
-| `ToolProviderError.failed(_:)` or another thrown error | `failed` with the message |
-| Provider cancellation | `failed` with `cancelled by provider` |
-
-A refused oversized value is reported with the session's limit error.
-`retryFailedQueries()` delegates Retry to the session. The app's streaming
-request and stream previews defer new registrations. Outstanding calls and
-registered refresh intervals can continue while streaming. The live program
-registers settled arguments when it finishes or discards a preview and the
-app's streaming request is clear.
-
-The default clock is `ContinuousClock`. Pass a clock and an optional
-`minimumRefreshInterval` to `attachToolProvider(clock:minimumRefreshInterval:_:)`
-to drive time explicitly. The driver arms one timer at the session's deadline
-and reports the actual time when it wakes. The session chooses the next
-deadline. The driver applies no timeout.
-
-The last `ElementView(live:)` disappearing pauses queries. The first one
-returning resumes them unless the app called `pauseQueries()`. The app releases
-its pause with `resumeQueries()`. Pausing, detaching and releasing the live
-program cancel outstanding work. After a pause or detach, the session retires
-the outstanding calls. A late answer from one of those calls leaves the drawing
-and host events alone. Releasing the live program also releases its driver.
-A mutation dropped by the pause, clicked while paused or in flight when it came, is
-reported as an action failure in `live.failure`, as `Step N: ` and the
-`QueriesPaused` reason, the way other action failures are; its host events
-are never delivered.
 
 ## Next deliberate API break
 

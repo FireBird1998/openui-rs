@@ -13,17 +13,8 @@ scripts/check.sh
 The check runs formatting, the Python worker-supervisor tests, clippy, the docs and every Rust test, including the doc examples and this repository's README example. It then builds both WebAssembly packages and loads them through their guard (`scripts/wasm.sh`). Bun runs the package tests and `reference/tool-provider.test.ts`, which compares the pinned upstream observations. Last, the check builds the workspace on Rust 1.88.0, the oldest version the crates claim. The WebAssembly step needs the `wasm32-unknown-unknown` target, the wasm-bindgen CLI at the version `Cargo.lock` names (`scripts/wasm-bindgen-version.sh` prints it) and Bun; the old-Rust build needs that toolchain. Each is skipped, with one line saying what is missing, when its tools aren't installed; the check never installs one. With `OPENUI_REQUIRE_WASM=1`, as CI sets it, a missing WebAssembly tool fails the check instead. It takes a few minutes.
 
 ```bash
-scripts/check-viewer.sh                                   # OpenUINative's, the viewer's and the chat app's Swift tests (needs Xcode)
 cargo test -p openui-lang --test conformance              # one test file
 cargo test -p openui-lang --test conformance streaming_   # tests whose names match
-```
-
-For **any change to the native binding**, run the Swift tests too, with Xcode
-installed:
-
-```sh
-scripts/swift-binding.sh
-(cd swift/OpenUINative && swift test)
 ```
 
 The #65 native regressions use public session operations. The unit test
@@ -121,8 +112,6 @@ above. No parser path changes in #67/#72. Regenerate reference goldens into
 separate scratch
 destinations with `scripts/regen-golden.sh --into target/<fresh-name>` to keep
 `conformance/` unchanged, then compare with the checked-in goldens.
- Swift callback tests make no thread-identity
-assertion and need no source change.
 
 ## Allocation caps
 
@@ -296,9 +285,6 @@ a stream staying cut until `set`. Finished-tree walks remain uncapped.
 | `openui-ffi`'s `binding` | The binding returns exactly the core's output: one-shot, every streaming step, `set`, prompts, merges, and with limits given, merges and prompts included | A binding that changes what it hands on, or drops a limit |
 | `openui-ffi`'s `stack` | The deepest programs parse, stream and merge through the binding on a 64 KB thread stack, at the default depth limit and at 20,000 levels, and their results and sessions drop there too | A deep drop or walk on the caller's stack |
 | `openui-ffi`'s `prompt_specs` | A prompt spec nested to serde_json's bound (127 levels, of objects and of arrays, as a spec, `{library, promptOptions}` and a cloud request) gives the core's prompt on a 64 KiB thread, and the 128th level, a spec a million levels deep and malformed specs are refused with the messages they always had; a library's prompt options at the evaluation depth limit make a prompt and a cloud config there, and options deep in each field the generator reads give what they give with room to spare; text the core's reader refuses, or whose repeated key replaces a value, after a value at the limit frees it with a loop (#203). Run it unoptimised too: see [Host JSON on a small stack](#host-json-on-a-small-stack-203) | A host JSON read, copy or drop on the caller's stack |
-| OpenUINative's Swift tests | The package through its public interface: drawing with an app's own components, an evaluated element drawn at its own path, and live programs drawn in an off-screen window, clicked and typed in the way AppKit delivers a person's (state redraws in the mounted view, host events, bound inputs and their transforms, form fields written with no component type, an app's component given evaluated props, markers and plans; a click or write whose element or marker has changed, or comes from another program, doing nothing, while two clicks or keystrokes before a redraw on something unchanged both act; a button in a renamed form and a field drawn for another name refusing; forged plans running nothing, only the exact marker shape being a marker; mutations resumed, refused steps; events delivered when the redraw after an action fails, with the session disposed underneath; upstream's form validation, rule by rule; buttons ignored and inputs disabled while a response streams; table action cells and elements in cells; a select picked from the menu its pop-up opens); the typed prompt calls against every recorded prompt case their options can say, in full and cloud mode; each refusal the binding can produce, and each of the package's own, reaching Swift as an `OpenUIError` of its own kind; the generated binding directly | Package bugs (`scripts/check-viewer.sh`) |
-| the viewer's Swift tests | Decoding (lossless for every corpus parse result and evaluated tree, and for odd objects), playback with every step evaluated or, without a runtime session, its parse result, the store panel (its draft text when the value changes underneath), the inspector's tree being the drawn one under `@Each` and a ternary, the program streaming until the shown step has every chunk, host events kept to the newest with their continuations let go, the step cache counting more than JSON, goldens through the viewer, native drawing of every corpus case evaluated, live streaming against a stub server, recordings, edit mode | Viewer bugs (`scripts/check-viewer.sh`) |
-| the chat app's Swift tests | The Gateway client against recorded exchanges (a streamed answer split mid-line, an HTTP error, an error mid-stream, a lost connection, upstream's other error shapes), checking the exact request sent: endpoint, bearer key and body; no key means nothing is sent, and a shown message never holds the key; an overlong line and an error body past its limit are refused or cut, and an answer is read only as fast as the app takes it, with the request cancelled once it is let go. An endless answer ends when the session's response reader refuses it at the core's program-size limit: the app keeps only the text the session accepted, shows the session's refusal under the answer, and cancels the request. One thread end to end through that client: the answer drawn natively as it streams, the whole thread sent again with each answer's raw text, stop ending the request and keeping the partial answer drawn, an error shown in the callout with the person's message kept. The system message is the template's cloud config block, the bundled react-ui files are the corpus's, and Settings saves and removes the key through a store in memory. The recordings are shaped in OpenAI's format until a real run supplies real ones; no test touches the Keychain or the network | Chat app bugs (`scripts/check-viewer.sh`) |
 | the WebAssembly packages | `scripts/wasm.sh` builds the web and Node packages and loads each through the package guard ([ADR 0007](docs/adr/0007-share-session-policy-between-native-and-wasm.md)); `bun --no-install test crates/openui-wasm/js` drives the built package. Skipped, with a note, without the wasm tools or Bun. | A generated member the guard doesn't cover (the package then fails to load), a declaration that drifts from the API, a JavaScript driver bug |
 | compile time | The streaming parser, parse results and libraries can be shared between threads (`src/lib.rs`) | A change that stops embedders parsing off the UI thread |
 
@@ -318,7 +304,6 @@ Not in the check, because they need Bun, time or a screen:
 | `scripts/mutants.sh parsing\|rest\|runtime\|query` | Mutation testing (see [Mutation testing](#mutation-testing)) |
 | `scripts/import-recordings.sh` | Recorded streams into the corpus (see [Recorded streams](#recorded-streams)) |
 | `scripts/bench.sh` | Streaming speed against the reference |
-| `scripts/viewer-timing.sh` | The viewer's drawing speed |
 
 ### Query manager scenarios
 
@@ -637,7 +622,7 @@ Everything the tests compare is in `conformance/`:
 
   Every stream then ends: its last step is the result once the stream is complete, the reference's `getResult(true)` and the core's `StreamParser::finish()`.
 - **Goldens** are in `golden/`. Each case has `<case>.oneshot.json`, the reference's JSON, and `<case>.steps.json`, a fingerprint of every step under every chunking, plus stage goldens. A fingerprint is FNV-1a over the JSON's UTF-8.
-- **Other corpora:** `merge.json` (and its generated and imported siblings), `serialize.json`, and `prompts/`. Their goldens are in `golden/edits/` and `golden/prompts/`. Prompt specs for two libraries are written by the import: the spec fixtures' library, and upstream's react-ui library (`react-ui-schema`), which the viewer asks Claude with, plus react-ui's library and options in cloud mode (`react-ui-cloud`), as upstream's openui-cloud template asks for OpenUI Cloud's config block. The import loads react-ui with React and its other dependencies stubbed out (`reference/react-ui-stubs.ts`), so nothing gets installed.
+- **Other corpora:** `merge.json` (and its generated and imported siblings), `serialize.json`, and `prompts/`. Their goldens are in `golden/edits/` and `golden/prompts/`. Prompt specs for two libraries are written by the import: the spec fixtures' library, and upstream's react-ui library (`react-ui-schema`), which the viewer asked Claude with, plus react-ui's library and options in cloud mode (`react-ui-cloud`), as upstream's openui-cloud template asks for OpenUI Cloud's config block. The import loads react-ui with React and its other dependencies stubbed out (`reference/react-ui-stubs.ts`), so nothing gets installed.
 - **The reference's own oddities:**
   - `QUIRKS.md` lists behaviour the core reproduces on purpose;
   - `pending/` holds a list per golden test of the cases the core doesn't match yet: `parse`, the three stages (`tokens`, `statements`, `preprocess`), `merge`, `serialize`, `enrich` and `prompt`. A listed case may fail. One that matches again, or a listed name that isn't a case, fails its test, so the lists stay exact. Every list is empty today.
@@ -985,7 +970,7 @@ scripts/regen-pattern-golden.sh                                    # needs Bun a
 cargo run --release -p openui-lang --features form-rules --example pattern_cost
 ```
 
-The core's `form_rules` module (behind the `form-rules` feature, which the WebAssembly package leaves off) answers lang-core's `pattern` rule, `new RegExp(arg).test(value)`, on a PikeVM. `conformance/pattern-golden.tsv` records that call's result, or its throw, from Bun (JavaScriptCore) and Node (V8) for the recorded model patterns, the Swift form-validation cases, every construct row of #253's appendix A and addendum, and 640 generated patterns over values with astral characters, lone surrogates and line terminators; `reference/pattern-golden.mjs` makes it. Strings are ASCII JSON literals, so lone surrogates survive. Where the engines differ, Node 22's V8 throws on ES2025 syntax (`(?i:…)` modifiers, a group name repeated in different alternatives) and the test expects JavaScriptCore's answer; the file's header lists every such row by name. `tests/pattern_golden.rs` requires every row the linear engine answers to equal JavaScript, except the rows it names: one whose NFA no size limit holds (refused); two that show a genuine U+10F800+ character read as the lone surrogate it stands in for; four group names JavaScriptCore throws on where V8 and the specification accept, and one (U+2E2F, Pattern_Syntax) it accepts where they throw, all with V8 expected; and four case pairs added in Unicode 16, which the core (Rust's case data, Unicode 17) folds as V8 and the specification's Canonicalize do, and JavaScriptCore doesn't. V8's column shows a throw for those only because V8 12.4 lacks modifier syntax. Group names are judged by Unicode 16.0's ID_Start and ID_Continue, in `crates/openui-lang/src/form_rules/id_tables.rs`, which `scripts/gen-id-tables.py` generates from regex-syntax's tables in the cargo cache. Rows that need lookaround or a backreference are counted and left to #272.
+The core's `form_rules` module (behind the `form-rules` feature, which the WebAssembly package leaves off) answers lang-core's `pattern` rule, `new RegExp(arg).test(value)`, on a PikeVM. `conformance/pattern-golden.tsv` records that call's result, or its throw, from Bun (JavaScriptCore) and Node (V8) for the recorded model patterns, the removed Swift package's form-validation cases, every construct row of #253's appendix A and addendum, and 640 generated patterns over values with astral characters, lone surrogates and line terminators; `reference/pattern-golden.mjs` makes it. Strings are ASCII JSON literals, so lone surrogates survive. Where the engines differ, Node 22's V8 throws on ES2025 syntax (`(?i:…)` modifiers, a group name repeated in different alternatives) and the test expects JavaScriptCore's answer; the file's header lists every such row by name. `tests/pattern_golden.rs` requires every row the linear engine answers to equal JavaScript, except the rows it names: one whose NFA no size limit holds (refused); two that show a genuine U+10F800+ character read as the lone surrogate it stands in for; four group names JavaScriptCore throws on where V8 and the specification accept, and one (U+2E2F, Pattern_Syntax) it accepts where they throw, all with V8 expected; and four case pairs added in Unicode 16, which the core (Rust's case data, Unicode 17) folds as V8 and the specification's Canonicalize do, and JavaScriptCore doesn't. V8's column shows a throw for those only because V8 12.4 lacks modifier syntax. Group names are judged by Unicode 16.0's ID_Start and ID_Continue, in `crates/openui-lang/src/form_rules/id_tables.rs`, which `scripts/gen-id-tables.py` generates from regex-syntax's tables in the cargo cache. Rows that need lookaround or a backreference are counted and left to #272.
 
 The golden lives in `openui-ffi` because no proptest is in that crate's test graph, so regex-syntax has no Unicode tables there, as in a release build. `cargo test --all` turns them back on for the whole workspace, so `scripts/check.sh` runs the golden again on its own with `OPENUI_REQUIRE_NO_UNICODE_TABLES=1`, which makes it fail if the tables are present. A unit test (`the_translator_emits_only_its_own_small_grammar`) checks that every translated golden pattern stays inside the translator's output grammar, which needs no tables.
 
@@ -1196,37 +1181,16 @@ The fuzz build has no AddressSanitizer: the crate forbids unsafe code, and over 
 ## Recorded streams
 
 ```bash
-scripts/import-recordings.sh            # from the viewer's own folder
+scripts/import-recordings.sh            # from the viewer's old folder, if it is still there
 scripts/import-recordings.sh <folder>   # or any folder of *.recording.json
 ```
 
-The viewer saves each live request it streams from Claude as a recording (the format is documented on `Recording` in `tools/viewer/Sources/ViewerKit/Recording.swift`): the request, the models, the effort, the library, and each text delta as it arrived. The command copies new recordings into `conformance/recordings/`, turns every recording there into cases (`reference/import-recordings.ts`), and regenerates the goldens:
+The viewer, a Mac app removed on 2026-12-09, saved each live request it streamed from Claude as a recording: the request, the models, the effort, the library, and each text delta as it arrived. The command copies new recordings into `conformance/recordings/`, turns every recording there into cases (`reference/import-recordings.ts`), and regenerates the goldens:
 
 - **A fresh recording** becomes a parse case, `recorded/<file>`, in its library, with a **recorded chunking**: the text cut where the deltas arrived, in code points. The reference computes that chunking's golden alongside the corpus's others, and the conformance test checks it at every step.
 - **A follow-up** (an edit-mode request, which records the program it patched) becomes a merge case, that program with its text as the patch, and a parse case of the merged program, `recorded/<file>-merged`.
 
-The request, the models, the effort and when it was recorded stay with each case, in `recorded.json` and `merge-recorded.json`. Recordings never hold a key. `tests/recordings.rs` checks that every recording is in the corpus as the command puts it there, and that a recording has only the fields the viewer writes. The two recordings there now are hand-made, to prove the path; real ones come from the viewer.
-
-## OpenUINative's cost and the viewer's layout
-
-### The runtime session's cost
-
-`LiveProgram` calls its runtime session on the main actor and waits: every write or click evaluates the tree again and decodes it before it returns, so the drawing and a field being typed in never disagree. Measured on an M3 Pro (#59), the Swift package and the Rust library both built for release, 300 writes each, each forcing a full evaluation:
-
-| Program | Program text | Tree JSON | Write and redraw, median / p95 | Worker's evaluate | Swift's JSON parse |
-|---|---|---|---|---|---|
-| `bench/dashboard` | 3.5 KB | 8 KB | 0.21 / 0.44 ms | 0.06 ms | 0.08 ms |
-| `synthetic/dashboard-x2` | 7.4 KB | 17 KB | 0.39 / 0.77 ms | 0.10 ms | 0.15 ms |
-| `synthetic/dashboard-x4` | 15 KB | 33 KB | 0.72 / 0.90 ms | 0.19 ms | 0.31 ms |
-| `synthetic/dashboard-x8` | 30 KB | 66 KB | 1.43 / 1.65 ms | 0.39 ms | 0.63 ms |
-
-A single round trip (`isPristine`, `getField`) costs about 5 µs. The cost grows linearly, about 22 µs per KB of tree JSON, and about three quarters of it is Swift's: parsing the JSON and decoding it into elements. Half a 60 Hz frame (8 ms, leaving the rest to SwiftUI) is reached at about 350 KB of tree, roughly a 160 KB program shaped like the dashboard; the core caps programs at 1 MiB, about 50 ms. Models write programs of a few KB, so evaluation stays synchronous.
-
-Moving it off the main actor would need, to stay correct: each input keeping its own draft text, so keystrokes typed during an evaluation are never overwritten or lost; writes sent to the worker in order, each against the evaluation that was on screen, and a result that arrives after a newer write thrown away; a click resolved against the tree that was drawn when it happened, not the one that arrives later; and the decoding moved off the main actor too, since it is most of the cost. The session's own handles already go stale on every evaluation, so a stale click there runs nothing.
-
-### The viewer's layout loop
-
-On the commit before #43 (13e3ee0), the scripted run (`VIEWER_PLAY=bench/dashboard VIEWER_CHUNK=1`, release build) died with "more Update Constraints in Window passes than there are views in the window" for `bench/dashboard`, `synthetic/dashboard-x2` and `-x8` (not the gallery). The exception's stack runs through SwiftUI's split view child controller updating its minimum size: the drawing was the vertical split's pane itself, with a minimum height and no minimum width, so its minimum width followed what it drew, changed as text wrapped, and each change asked for another layout pass. #43 put the drawing in a horizontal split beside the store panel with `minWidth: 200`. Built from this branch with the drawing back as the vertical split's pane and no minimum width, the same runs died again; with either the minimum width or the horizontal split, they ran clean (three runs each). So #43 fixed it by giving the pane a minimum of its own, without meaning to; a comment at that frame in `PlaybackView` now says why it must stay. A test in the viewer's suite, hosting the same views in a window that size and playing one code point a chunk, did not reproduce the loop even with the old layout, so there's no regression test: the scripted run in `scripts/viewer-timing.sh` is what shows it.
+The request, the models, the effort and when it was recorded stay with each case, in `recorded.json` and `merge-recorded.json`. Recordings never hold a key. `tests/recordings.rs` checks that every recording is in the corpus as the command puts it there, and that a recording has only the fields the viewer wrote. The two recordings there now are hand-made, to prove the path; the viewer that made real ones was removed on 2026-12-09.
 
 ## iOS
 
@@ -1238,16 +1202,15 @@ Everyday CI is one workflow, `.github/workflows/ci.yml`, with one job a suite:
 
 | Job | Suite | Runs when a pull request changes |
 |---|---|---|
-| `check` | `scripts/check.sh` on Linux: the Rust workspace, conformance, WebAssembly | the core (`crates/`, `conformance/`, `fuzz/`, `reference/`, `Cargo.*`), `CONFORMANCE.md` or `README.md` (Rust tests read both) |
-| `viewer` | `scripts/check-viewer.sh` on macOS 27: the Swift packages, the viewer, the chat app | `swift/`, `tools/`, their scripts, or the core |
+| `check` | `scripts/check.sh` on Linux: the Rust workspace, conformance, WebAssembly | anything but the documents no test reads: the core (`crates/`, `conformance/`, `fuzz/`, `reference/`, `Cargo.*`), `CONFORMANCE.md` or `README.md` (Rust tests read both), a workflow, a script, or a path the script does not know |
 
-A pull request runs only the suites its changed files need. `scripts/ci-areas.py` decides and the `changes` job prints the list and the reason. The core is under everything, so a change to it runs both. So does a change to a workflow, a shared script, or a path the script does not know. A change to the other documents runs none. To see what a branch will run:
+A pull request runs only the suites its changed files need. `scripts/ci-areas.py` decides and the `changes` job prints the list and the reason. A change to the other documents runs none. To see what a branch will run:
 
 ```bash
 git diff --name-only origin/main...HEAD | scripts/ci-areas.py
 ```
 
-Run the same suites locally before opening the pull request, and no others. A push to `main` always runs both, so `main` is tested in full after every merge. Each commit on `main` keeps its own run: a later merge does not cancel an earlier merge's run. For a full run of a change before it merges, push it to a `ci/**` branch or start the workflow by hand (`gh workflow run ci.yml --ref <branch>`).
+Run the same suites locally before opening the pull request, and no others. A push to `main` always runs every suite, so `main` is tested in full after every merge. Each commit on `main` keeps its own run: a later merge does not cancel an earlier merge's run. For a full run of a change before it merges, push it to a `ci/**` branch or start the workflow by hand (`gh workflow run ci.yml --ref <branch>`).
 
 `gate` is the last job and the only check branch protection requires. It passes when every suite the change needs ran and passed. A needed suite that was skipped, cancelled or never started fails it, so a skipped job cannot let a pull request merge.
 
@@ -1267,15 +1230,6 @@ A job on GitHub's machines may run 6 hours, so each workflow splits its run:
 | `mutants.yml` | Each group's mutants across `shards` jobs (`--shard`), two at a time each | Each shard's `mutants.out/`, and the lists put together as `mutants`; the counts and the missed mutants are in the run's summary |
 | `fuzz-coverage.yml` | One job a target, for `seconds` (5 h 40 min at most). A full night is two runs: each target's corpus is kept in the Actions cache, and the next run starts from it. | Each target's log and finds, as `fuzz-<target>`. A find fails the target's job. |
 | `invariants.yml` | The programs into `shards` ranges of one seed (`--from`, `--count`), so it's the same run as one long one | Each range's findings folder; the totals by rule and every finding, with its replay command, are in the run's summary |
-
-
-## Manual checks and display limits
-
-Some things no automated run here can see. These are pending:
-
-- **The first click in a background window (#175).** Click once into an
-  Input in a background Chat window and confirm the cursor appears on that
-  first click. The maintainer does this check.
 
 ## Switches
 
@@ -1804,9 +1758,8 @@ test_alloc. Run these in debug and release.
 
 `cargo run --offline --release -p openui-ffi --example session_overhead` reports
 20,000 direct/worker version reads after warm-up; it has no timing assertions.
-Generated Swift signatures are checked by scripts/check-runtime-binding-api.py.
-Native tests live in OpenUINativeTests/RuntimeSessionTests.swift; compile/run
-them on a Mac, including native ill-formed UTF-16 conversion. See docs/runtime-binding.md.
+`scripts/check-runtime-binding-api.py` checks both bindings' sources, and with
+`--wasm` the generated WebAssembly declarations. See docs/runtime-binding.md.
 
 ### Ticket 41 independent-review regressions
 
@@ -1978,9 +1931,6 @@ Session callback and follow-up checks (#56–#60):
   compares owned/borrowed preparation bytes and flags under independent limits.
   The wasm follow-up test also bounds repeated-draw allocations with 2,000 unread
   references, detecting accidental remeasurement without wall-clock assertions.
-- Generate native bindings into a temporary directory, then run
-  `python3 scripts/check-runtime-binding-api.py SWIFT_FILE`.
-  Swift `RuntimeFunctionTests.swift` covers callbacks and data-backed actions.
 - With the wasm target and matching wasm-bindgen CLI installed, `scripts/check.sh`
   runs `scripts/wasm.sh` (both package load checks), then
   `bun --no-install test crates/openui-wasm/js`. `functions.test.ts` pins JSON,
@@ -2318,7 +2268,6 @@ No mutation or fuzz configuration was changed.
 meanings of `PreparedReferenceInput` and `SuppliedInput`. The crate's
 compile-fail import enforces that the old export remains absent.
 
-
 ## Substitution and binding refund regressions (#66, #68)
 
 `substitution_cost` uses a 64 MiB allocator cap and public expression sessions.
@@ -2356,470 +2305,6 @@ for each of 32 name/component-sharing combinations;
 the second fills all 512 bytes again after clearing an extracted configuration.
 Restoring the old refund, omitting component JSON escapes, or mutating before
 an insertion refusal fails these tests. No default quota is introduced.
-
-## Chat app preferences (#153)
-
-`ChatViewTests` mounts the welcome and composer, checks their accessible copy,
-and activates each starter. It also mounts the theme toggle in both system
-schemes, checks both flips and relaunches with the same preference store,
-and verifies the effective appearance in both the chat and Settings windows.
-`ChatPreferencesTests` pins the 17 grouped models and checks request model
-IDs across turns, threads and recreated preferences. It replays both HTTP and
-server-sent default-model refusals alongside unrelated and overlapping
-failures. It covers structured codes, code-less messages, mismatched model
-IDs, a redacted callout, and an HTTP error body that stays open at the existing
-64 KiB cap. It compares the decoded cloud and full system messages with the
-two react-ui goldens and checks that new preferences start in cloud mode
-while the original instance is still in full mode. `ChatThreadTests` checks
-that a failed composer send restores seeded history and leaves the next
-request free of the failed turn. The terminal-marker test holds the response
-open and counts the bytes pulled through `[DONE]`. Gateway calls use recorded
-exchanges and an in-memory key store. Preference tests use an in-memory store.
-
-## Swift issue #63 regressions
-
-From the repository root, run:
-
-```sh
-swift build --package-path swift/OpenUINative
-python3 scripts/check-swift-tests.py swift/OpenUINative
-python3 scripts/check-swift-tests.py tools/viewer
-scripts/check-viewer.sh
-```
-
-The Python command is the guarded `swift test` command for each package: it
-runs `swift test list` to discover the expected tests, then requires a completion
-or a named headless skip in Swift Testing's event stream for every declared test.
-Off GitHub Actions it probes for a screen. Without a screen the display tests
-must skip, naming the missing display; with one, none may. On GitHub Actions
-the display is not probed and no test may skip. The probe also prints whether
-the session's screen is locked, for the log only. The probe is a small Swift
-program the gate builds once per run (`swift --driver-mode=swiftc`, with its
-own 180 s budget) and then runs with a 30 s budget; the log gives the build
-time, each answer's time and, on standard error, the time of each stage the
-probe reached. A probe that fails to build or answer fails the gate.
-For OpenUINative the gate runs one `swift test` per test target, each filtered
-to its target, plus one per suite that runs on its own, in this order (`NATIVE_RUNS`
-in the script): `OpenUINativeTests` in parallel with `--skip` for
-`MainThreadStallTests`, then `MainThreadStallTests` alone, filtered to that
-suite, with `--no-parallel`, then `NativeTestWatchdogTests` alone, the same
-way. Each invocation has its own event stream, and the gate audits
-it against its own slice of the inventory, so a declared test that one
-invocation misses, or that runs in two, fails the gate. A test target the
-package declares without an entry in `NATIVE_RUNS` fails it too, and so does a
-suite named there that declares no tests. Each invocation must print one
-passing summary with its slice's declared count, and every runner must exit
-zero. A bare
-`swift test` exit status alone is insufficient: an early runner exit can be
-zero. Counts are discovered each run, including top-level and parameterized
-tests (cases are not separate declared tests). The guard rejects filters and
-parallelism options from its callers; only it filters, internally. The whole
-package shares one 15-minute budget (`GATE_TIMEOUT`): discovery, the display
-probe and all three invocations together. If it runs out, the gate names the
-invocation that was running and how long it had run. Each invocation also logs
-its own time and the package's share of the budget used so far, and once a
-package passes 80% (`BUDGET_WARNING_SHARE`) the gate prints a WARNING line,
-without failing, so drift shows before a run goes red.
-
-The budget comes from GitHub's runners. Main's run 46262285951 (fe30d550) went
-red at the old 10-minute budget while every test that ran passed. The slowest
-green OpenUINative gate on main had taken 567 s from discovery to its last
-summary (run 46250649907, 711e396e, the YouTube tests' merge), plus 22 s for the
-display probe, about 590 s, or 98% of the old budget. The red run ran the same
-tests 1.2 to 1.65 times slower on another runner. 1.5 × 590 s ≈ 885 s, so 900 s.
-The other green runs measured were 46215583386 (491 s), 46219488218 (470 s) and
-46252058544 (485 s). Each invocation's own limit (`RUN_TIMEOUT`) stays at
-10 minutes: none has come near it. These runs still included the Swift
-Intelligent UI library's tests, removed on 2026-12-06, so the budget is now
-generous. Redo this sum from the gate's per-invocation lines when the package
-grows.
-
-The viewer job's step that runs `scripts/check-viewer.sh` has a 50-minute
-timeout, by the same rule. The whole viewer job took 20.0, 21.5, 24.9 and
-20.7 minutes on those green runs. At 1.5 times, the worst case is about
-38 minutes:
-- about 10 minutes of Rust and binding build (24.9 minutes less the four
-  packages' 18.2 minutes, times 1.5);
-- OpenUINative's full 15 minutes;
-- 12.6 minutes for the viewer, chat and (since removed) gallery packages
-  (331 + 104 + 67 s, times 1.5).
-
-50 minutes adds about 30% over that for each package's build and discovery,
-which the log doesn't yet time separately.
-`scripts/check-viewer.sh` applies it to OpenUINative, the viewer and the chat
-app, and checks the other packages even if the native tests fail.
-
-`NativeTestWatchdogTests` (OpenUINativeTests) runs on its own (#254): the
-parallel `OpenUINativeTests` run skips both `MainThreadStallTests` and
-`NativeTestWatchdogTests`, and `NativeTestWatchdogTests` runs alone with
-`--no-parallel` after `MainThreadStallTests`. Eight of its nine tests are exit tests. Each one's
-parent holds one or two Swift concurrency threads in blocking reads of its
-child's output and back channel for 3-18 s. On GitHub's 3-core runner, two
-that overlapped could block the parallel run's whole pool, as the stall test
-did. Run serially on a development Mac, the suite took 82.6 s. That figure
-comes from this Mac, not the runner, and the 15-minute budget the package
-shares now includes it. The same audit applies: each test of the suite must
-finish in its own invocation and in no other.
-
-`python3 scripts/test-check-swift-tests.py` exercises the guard through its
-CLI with incomplete, failing and passing runners.
-
-No bound under test is measured from a case's start on a main-actor suite.
-A behaviour's own timing is checked with ticks, notifications, a controlled
-clock (`SwiftTestSupport`'s `ManualClock`), or stamps taken off the main
-actor. A `@MainActor` case waits for the main actor behind other tests, and
-`.timeLimit` counts that wait too, so the Swift suites use
-`NativeTestWatchdog` instead.
-
-Condition waits are not covered by that rule. They still use wall-clock
-deadlines (2 s to 5 s) as outer limits, measured across main-actor
-re-entries, so a single re-entry delayed past the budget fails them.
-
-`SwiftTestSupport` (with the C target `TestThreadBacktraces` it uses) is its
-own local package, `swift/SwiftTestSupport`. OpenUINative's test target,
-the viewer's and the chat app's test targets depend on it through path
-dependencies; no shipping package lists it as a product and no app or library
-target links it. Path packages are not pinned in `Package.resolved`. Attach
-`NativeTestWatchdog()` to a test or suite to give each case a fixed 60-second
-wall-clock deadline. It counts from the body's first line, not from when the
-case starts: the clock starts in a main-actor job queued just ahead of the
-body, so a `@MainActor` case is not charged for waiting behind other tests
-for the main actor. Once started, the clock never pauses, so later waits for
-the main actor after a suspension do count. A case queued behind a hung
-watchdogged test is covered by the hung test's own watchdog, which names the
-hung test. Nonisolated cases arm as soon as the main actor is free.
-
-Each case also has an outer limit, counted from when the case starts:
-180 s for the standard limit. It catches a case whose 60 s clock never
-starts, because the main actor is held by something with no watchdog of its
-own, and a nonisolated body whose arming waits for a busy main actor. Its
-message reads `outer limit: <test> did not finish within 180 s of starting;
-…`, saying whether the 60 s clock ever started, so it is not mistaken for a
-60 s overrun. The value comes from main-actor queue waits of up to about 57 s
-on GitHub's runner (run 46036129851): 60 + 57 ≈ 117 s, and 180 s is about
-1.5× that. It is a starting value, to be re-measured from the first runner
-runs after it lands.
-
-Cases that need longer than 60 s use a named limit,
-`NativeTestWatchdog(.name)`, declared in `NativeTestWatchdog.Limit` with
-the reason. The set is closed; nothing can change a limit at run time.
-`AppendedRawResponses.appendedPiecesDrawWhatWholeReadsDraw` uses 180 s
-(`appendedRawResponses`), the 3-minute `.timeLimit` it had since #246: it
-re-enters the main actor for each of about a hundred pieces. There is no
-runner sample of its body time yet; set it from runner logs.
-`MainThreadStallTests.largeToolResultDelivery` uses 180 s
-(`mainThreadStall`) for an exit-test child with its own 160 s deadline: the
-measurement took about 56 s in-process alone and 63.4 s in the full gate on
-a development Mac.
-That is provisional and says nothing about the runner; set it from the body
-times the test prints.
-Call `NativeTestWatchdog.waitingFor("…")` immediately before a
-potentially blocking operation. Helpers can pair `beginWaiting`
-and `finishedWaiting` to restore the caller's label on return. Labels do
-not affect the deadline. `ManualClock`, also in `SwiftTestSupport`, is a
-monotonic clock that moves only when a test advances it.
-
-A fired watchdog names the stalled case and operation in the log, then
-spends up to ten seconds capturing in-process backtraces and attempting
-`/usr/bin/sample` before exiting with failure. The reports contain test
-names and stacks. The viewer job sets `OPENUI_SWIFT_TEST_STACKS` on its
-50-minute test step and uploads the reports as `swift-test-stacks`.
-Locally the watchdog uses `swift-test-stacks` in the system temporary
-directory by default.
-
-The Swift gate has a single ten-minute deadline, including discovery,
-audit and cleanup. It reserves its final second for cleanup and exits
-with failure if cleanup itself stalls.
-
-An outer sandbox may require `--disable-sandbox` and writable
-`CLANG_MODULE_CACHE_PATH` / `SWIFTPM_MODULECACHE_OVERRIDE` directories. Append
-`--disable-sandbox` to the build, guarded-test and check-script commands when
-needed; the check script still enables warnings as errors.
-No dependencies need to be installed. The offline validation observations run from
-`reference/` as `bun --no-install ../tools/viewer/Checks/validation-reference.ts`.
-
-The public-interface regressions include:
-
-- `aSecondClickChecksTheCurrentFormBeforeAnyRedraw`: require a field, then send
-  without a UI redraw; no event is delivered.
-- `everyUpstreamFieldParticipatesInValidation` (seven component types),
-  `selectionDefaultsAndStoredShapesFollowUpstream`,
-  `aggregateValuePropsAreValidatedWithoutDiscardingTheirData`, and
-  `aCustomComponentsRegisteredValueIsValidated`: required fields, structured
-  values, selection defaults and an app's registered component.
-- `onlyTheVisibleTabIsValidatedIncludingAfterSwitching` and
-  `anAppsTabsValidateEveryContentWhenNoNativeSelectionIsRecorded`: native initial
-  selection and switching, and app-drawn Tabs with both contents visible.
-- `emptyNativeFieldsCannotUseInvisibleCompositeDefaults`: list and record defaults
-  in built-in Input and Select block Send without changing the store; a subsequent
-  scalar field value permits Send (four parameter cases).
-- `eachRule`: ignored list-form rules, ASCII digits, absolute end anchors, email
-  newlines, empty URL hosts, large ports and no-break-space prefixes.
-- `tableActionCellsValidateTheirCurrentForm`: the repository's action cells
-  refuse invalid forms without changing the store and send once valid.
-- `snapshotFieldReadsKeepObjectsWithoutAValueKey`,
-  `undefinedFieldWritesAndLookalikeDataMatchTheRuntimeGetter`, and
-  `identicalButtonsAndMarkersFromAnEarlierShowAreRefused`: data objects and
-  cross-show authority, including unchanged store version on refusal.
-- `parsingAndReleasingDeepJSONOnA512KBStackIsBounded`: arrays and objects at
-  depths 0, 250, 386 and 511 parse and release on a 512 KB thread; depths 512,
-  4,000 and 100,000 throw JSONError. This is a debug-build stack check, not a
-  wall-clock assertion. The old 4,000-level recursive allowance is replaced
-  by iterative parsing and a 512-level refusal boundary.
-- `enteringASelectsCurrentValueDoesNotApplyItsTransform` and
-  `selectingTheAlreadySelectedValueDoesNotApplyItsTransform`: public entry and
-  actual menu selection leave state/version/pristine status unchanged, while
-  a different selection applies the transform.
-- The old viewer `aFailedFinalParseStillClearsTheStreamingGate` checked flag
-  clearing only; #71 replaces it with complete-program restoration tests below.
-  The mounted
-  `aMountedStoreDraftKeepsEditsAndCommitsTheCurrentValue` edits a real text field,
-  changes its store underneath, presses Return and checks a subsequent update.
-
-Native UI suites share a serialized parent to keep their windows and focus from
-overlapping. Their redraw helpers, and the viewer's two mounted-view tests,
-suspend asynchronously instead of calling `RunLoop.main.run(until:)` from a test
-already running on the main executor.
-
-The package's runner used to exit with status 0 and no summary after the select
-tests on a Mac with a display. Swift's async `main` drains the main actor with
-a single `CFRunLoopRun()` and calls `exit(0)` when it returns. Traced in lldb,
-the old helper's menu (a Timer choosing the item and cancelling tracking with
-animation, inside a nested `RunLoop.main.run(until:)`) left HIToolbox's event
-thread queuing a `CFRunLoopStop` block on the main run loop for later
-window-server events (`PushToCGEventQueue`); one such block ran in that outer
-loop during a later test, and `swift_task_asyncMainDrainQueue` exited. The
-helper now chooses the item and cancels tracking without animation as soon as
-the menu begins tracking, and picks again in a fresh `Window`; traced again,
-every queued stop block is consumed inside the menu's own event wait. The
-completeness guard catches a recurrence.
-
-Five tests open a real AppKit Select menu through `Window.pick`. AppKit needs
-an `NSScreen` to position the popup. When `NSScreen.screens` is empty (as on
-the SSH worker), Swift Testing skips each of these with the reason “No macOS
-display is available”.
-
-- `pickingFromItsMenuWritesItsBinding()`
-- `pickingInAFormWritesItsField()`
-- `aSelectsRulesAreChecked()`
-- `selectingTheAlreadySelectedValueDoesNotApplyItsTransform()`
-- `everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked()`
-
-The gate probes AppKit independently and requires exactly one skip for each
-name on a headless Mac. All five run on a Mac with a display and in GitHub
-Actions' `viewer` job (`scripts/check-viewer.sh`). Both require zero skips.
-
-On a Mac with an available display, run the commands above, then repeat both
-complete suites ten times (from the repository root):
-
-```sh
-for run in {1..10}; do
-  python3 scripts/check-swift-tests.py swift/OpenUINative || exit 1
-  python3 scripts/check-swift-tests.py tools/viewer || exit 1
-done
-```
-
-The remaining #71 work and its tests are described below.
-
-## Swift issue #71 compatibility, controls and failure recovery
-
-The commands above still apply; rebuild `scripts/swift-binding.sh` first, then
-build both Swift packages. The two offline probes are documented in
-[tools/viewer/Checks/README.md](tools/viewer/Checks/README.md). Their committed JSON
-observations are read by the Swift public-interface tests. The field probe runs
-the pinned react-ui genui callbacks with inert React hooks/visuals and the
-vendored state-field resolver, rather than installing React or starting a browser.
-
-`upstreamValidationObservationsMatchNativeSendChecks` mounts forms and checks
-Send against every upstream observation: all six URLs, digit/word/space classes,
-word boundaries, flagless property escapes, the two named character classes,
-valid scoped modifiers and ignored invalid bare inline modifiers. `eachRule` also changes its old Unicode
-word expectation to JavaScript's ASCII answer. Pattern flags cannot be expressed
-by upstream's string-only rule. Remaining regex and URL differences are listed
-with the probes; this is not full ECMAScript or WHATWG conformance.
-
-Native `Issue71` uses the imported react-ui schema and prompt spec:
-
-- `everyNewControlWritesItsFormShapeAndUnblocksSend` covers all seven new types,
-  refuses a required empty Send without a store change, writes through the
-  public entry method, checks the event's exact value and component metadata,
-  and checks streaming refusal. Its expected values are the callback fixture.
-- `newStateFieldsWriteTheirBindingAndRefuseStaleElements` covers all five
-  upstream `value` bindings and rejects stale entry without a state/version change.
-- `aNewControlsDrawingChangesWithItsCurrentValue` compares a mounted control's
-  pixels before/after a stored-value update. It uses no machine-specific golden.
-  `anAppCanReplaceEveryNewControl` checks the public replacement hook for all seven.
-- `clickingAChoiceWritesItsNativeControl`, `typingInTheTextEditorWritesItsBinding`,
-  `movingTheSystemSliderWritesANumberArray`, `editingTheSystemDatePickerWritesAnISODate`,
-  and `dateRangesKeepFromAndToAsISOStrings` exercise the actual mounted system
-  controls, using mouse/text events or their standard AppKit target/action.
-- `selectionDefaultsHydrateMetadataAndSingleChoicesCanBeCleared`,
-  `aRequiredRadioDefaultCanBeChosenOnScreen`, and
-  `disabledSelectionItemsRefuseClicksWithoutChangingState` cover defaults,
-  undefined single selections, an already-selected sole radio option and
-  disabled options.
-  `visualDefaultsMatchTheirExplicitStoredValues` compares visual defaults with
-  explicit stored values for RadioGroup and both react-ui array / bench scalar
-  Slider defaults, then verifies a different value changes the pixels.
-  `invalidSliderBoundsRefuseBeforeConstructingASystemControl` covers reversed/equal
-  bounds, discrete zero/negative step, nonfinite
-  bounds/step/span. Large finite step-position counts now draw tickless rather
-  than being refused; Round 2 hosting tests cover these paths.
-  `duplicateCheckboxNamesShareTheLastDefaultAndOneStoredBoolean` checks the
-  source callback fixture for duplicate names; range editing checks key order
-  after changing an already-populated start date.
-
-`Session.push` and `Session.set` return preview steps; `finish` returns a complete
-step. Merge playback explicitly marks its intermediate steps as previews too.
-A `LiveProgram` keeps one extra preview session while streaming and retains its
-actual complete session. Only the disabled preview drawing uses projected JSON;
-that projection never replaces the complete store or its custom-action identity.
-Whole-program parser adapters are marked with `asStreamingPreview()` before
-presentation; `wholeProgramParserAdaptersCannotMakeIntermediateStepsClickable`
-checks their failure recovery. A complete result discards the preview; a parser
-failure calls `discardPreview`.
-The public version describes the displayed session and restores the complete
-version when a preview is discarded.
-
-- `documentedValidationRemaindersStayExplicit` pins four concrete remaining
-  engine/IDNA differences separately from the named compatibility cases.
-- `tabsCannotChangeTheCompleteFormsValidationWhileAPreviewIsDrawn` ensures a
-  preview's tab click cannot change which complete form fields are validated
-  after recovery.
-- `aStreamPushNeverBecomesClickableWhenTheAppClearsItsFlag` refuses clicks,
-  entry and marker writes from a preview, then accepts the finished result.
-- `discardingPreviewsRestoresCompleteFieldsPristineStateAndPendingMutations`
-  clicks before/during/after, checks exact state/version/pristine/form restoration,
-  refuses the retained preview and resumes an existing mutation afterward.
-- `discardingAPreviewPreservesStateHeldCustomActionAuthority` stores and sends
-  an actual custom action before and after discarding a preview.
-- `appEditsDuringPreviewSurviveCompletionEvenWhenEqualToTheOldDefault` checks
-  explicit app edits across subsequent chunks and completion.
-- `aPreviewShowThatThrowsRestoresTheCompleteProgram` throws from initialization
-  after setting the preview program, preserves complete state/version, and clicks
-  the original element afterward.
-- `refusedPersistedValuesLeaveThePreviousProgramClickableAndStateUnchanged`
-  preflights non-object and oversized persisted values without replacing the
-  complete runtime program. The old button continues to work after each refusal.
-
-Viewer `ViewerIssue71` uses an actor-controlled final parse suspension, not a
-wall-clock delay or nested run loop. `aFailedFinalParseRestoresTheCompleteProgramAndRefusesRetainedPreviews`
-clicks before, during and after failure; `aFailedReloadRestoresThePreviousSourceRuntimeAndClickableButton`
-checks source, position, runtime identity and store restoration across reloads.
-`aRejectedReplacementRestoresAnotherPlaybacksCompleteRuntime` exercises the public
-recovery method used when the viewer replaces the entire playback/library; the
-viewer restores the old program/inspector context and keeps a failed live
-request's status/draft available for recording. `automaticPlaybackStopsAfterAFailedFinalStep` awaits the parser's suspension and
-an observation of playback stopping. `aSourceFailureRemainsReportedAfterSuccessfulFinalEvaluation`
-preserves main's source-error reporting. The bench gallery now includes its five
-additional field types; Chips/OptionCards are exercised with the react-ui library.
-
-Issue #75 completes this transaction (below): the shared session core stages
-program/store/evaluation and checks native decoding admission before commit.
-The historical #71 tests above remain in force.
-
-The new tests run headlessly using the existing async helpers.
-
-## Swift issue #71, Round 2 allocation and request ownership
-
-`BoundedNativeControls` is a separate suite because removing a bound can abort
-inside SwiftUI before an assertion; the discovery/completion gate must report
-an incomplete run. `enormousSliderGridsDrawWithoutChangingStateAndStillWriteArrays`
-hosts both variants with range 1e15, step 1e-9 and fractional grids, asserts no
-drawing write, then clicks and checks the array/grid shape.
-`aThousandSliderValuesStayReadOnlyUntilReplacedWithABoundedValue` checks both
-large defaults and large stored arrays (including malformed entries) without truncation, then repairs the
-value through the app and clicks the resulting bounded control.
-`sixteenSliderValuesDrawAndAnEditKeepsAllThumbs` checks the interactive boundary;
-`continuousSlidersWithoutAProgramStepKeepFractionalPicks` checks absent-step input.
-`longOptionListsDrawLazilyAndFirstChoiceWritesItsShape` supplies 100,000 and 100,001
-distinct keys through the public native-view hook (independent of Rust parser
-byte limits), hosts all four option families, checks unchanged drawing state,
-and clicks the first option. Checkbox output contains one boolean per supplied key.
-`invalidSliderArithmeticDrawsFallbackWithoutChangingStoredValues` hosts reversed
-bounds, unsafe tiny spans, NaN/infinite/negative/zero steps and nonfinite defaults, then checks interaction after repair.
-`extremeTextRowsKeepTheirValueAndCanBeEdited` covers huge/negative/nonfinite rows.
-`LargeDataDrawing` checks that lists above the former Round 2 thresholds remain
-native and reachable (details below). `LongViewerDrawing` hosts 1,001/5,000
-fallback props/lists/records and scrolls to their final entry. The playback scrubber also has no SwiftUI step;
-its existing setter rounds to integer chunk positions.
-
-The range-driven bounds are at most 1,000 discrete SwiftUI positions and
-16 drawn slider thumbs. Fixed scalar controls and date ranges create one/two
-controls. TextArea rows affect only a 1...20-row viewport, never a loop.
-List-driven controls are bounded by the runtime’s limits on the data, not by
-a view-level cap. All supplied children, fields, buttons, tabs, options, rows,
-columns, cells and chart points remain admitted. Option lists use lazy viewports
-(240 points vertically or a 44-point horizontal row). Long viewer fallback
-collections are lazy; ordinary boxes retain their existing layout.
-
-`aRefusedEntryPreservesEveryObservableAndItsClickGate` snapshots every readable
-public LiveProgram observable, field/value/pristine readers and retained-root
-authority before refusing show (preview and complete), set, setField, write,
-enter, run and resume. It checks callback and custom-validation registrations
-through a mounted click, both with/without an app streaming request, and exposes
-any hidden store change on the subsequent redraw.
-`admittedAppWritesAreNotRefusedByAnOversizedPreview` fills a preview with 7 MiB,
-then writes 2 MiB to the complete store through both state/form routes. The call
-succeeds, reports a preview projection warning, and the admitted value and
-clickable complete program survive discarding the preview. A disposable mirror
-must not throw after its authoritative write already committed.
-`refusedShowsPreserveAnExistingPreviewAndTheAppsOwnRequest` starts from a preview,
-checks both refusals, then discards it and checks the app's request survives.
-`temporarySuspensionsReleaseOnlyTheirOwnGate` checks independent release scopes.
-Viewer `finalParsingRestoresOnlyTheViewersGate` covers success/failure with both
-app requests; `changingTheAppsRequestWhileFinalParsingIsSuspendedSurvivesItsFailure`
-changes that request during an actor-controlled suspension. No nested run loop
-or machine-speed assertion is used.
-
-`pickingADayStoresLocalMidnightInANonUTCTimeZone` edits a real NSDatePicker with a
-hidden afternoon time under Asia/Kolkata, then compares its stored ISO UTC value
-with the saved upstream local-midnight observation. Earlier UTC date/range tests
-now explicitly set a UTC environment rather than assuming the machine's zone.
-The validation fixture adds upstream answers for `http://a.+4` and
-`http://xn--a.com`; the existing public Send observation test consumes both.
-
-Issue #75 implements the deferred complete-show Rust transaction (below).
-Accepted actions whose redraw fails retain main's existing event-delivery/error
-semantics (`stillDeliversTheActionsHostEvents`); they are not pre-admission
-refusals. Round 2's report describes the observable failed-replacement boundary.
-
-
-## Swift issue #71, Round 3 list compatibility
-
-`LargeDataDrawing.everyChildOfALargeContainerRemainsNativeAndReachable` hosts
-Stack and Card with 1,001 and 5,000 distinct children, scrolls to every unrealized
-child, and requires every path to be realized and the last child to be visible.
-`tablesKeepEveryCellNativeAndTheirLastRowReachable` checks every cell path in
-200x6 and 2,000x3 tables and scrolls to the last cell. Both check unchanged state
-and version. There is no assertion about machine speed or a nested run loop.
-`allTwelveHundredChartPointsReachTheChartDomain` asks the public Charts proxy
-for every supplied label's position; `aFifteenHundredOptionSelectStillDrawsNatively`
-hosts the large picker without changing state. The real menu test
-`everyOptionOfALongSelectIsInItsMenuAndTheLastCanBePicked` requires all 1,500
-choices in order and checks the last choice writes its binding. Like the other
-Select menu tests, it requires an available macOS display.
-
-`LongViewerDrawing.everyFallbackCollectionKeepsItsLastEntryReachable` checks
-both 1,001 and 5,000 props, list elements and record fields by scrolling to the
-last entry. The four lazy field-option families are also hosted with 100,000
-and 100,001 distinct choices; a click writes the full upstream value shape.
-The 256-entry switch in fallback stacks chooses an eager or lazy layout, never
-refuses, omits or truncates entries. No list-derived allocation limits remain,
-except the explicitly retained 16-thumb read-only slider presentation.
-
-Run the offline main/current text and native-acceptance differential with
-`python3 tools/viewer/Checks/compare-native-rendering.py`. It enumerates every
-program in the viewer's five corpus manifests and the timing samples, plus both
-galleries, in parsed and evaluated form. Its method, acceptance exceptions and
-saved outputs are documented in [Checks/README.md](tools/viewer/Checks/README.md).
-`RenderingCompatibility.everyCorpusAndBenchmarkProgramPreservesMainDrawing`
-also runs it in the viewer suite (about 45 seconds here, without a speed
-assertion). Process completion uses an async termination handler, no nested
-run loop. The suite needs the local `main` ref and the already-built binding.
-The standalone command accepts `--baseline` with a local ref or commit.
-Neither downloads anything.
-
 
 ## Opt-in evaluation-memory allowance (#55, #74)
 
@@ -2905,7 +2390,7 @@ version stay unchanged, and removing the setting permits construction.
 `scripts/check.sh` runs it (`scripts/wasm.sh` followed by
 `bun --no-install test crates/openui-wasm/js`) where the wasm tools are installed.
 
-## Swift issue #75: atomic replacement and local controls
+## Atomic replacement (#75)
 
 `openui-session/tests/replacement.rs` exercises program/JSON admission,
 post-initialization evaluation refusal, native depth admission, old action
@@ -2916,24 +2401,6 @@ untouched control after refusal, including events, flags, failures and state.
 `runtime_replacement` tests in ffi/wasm exercise their public adapters; native
 also checks callback thread identity and subsequent app state/form writes.
 
-Swift `refusedShowsKeepBothSessionsAndLaterAppWritesOnTheOldProgram` fails
-initialization and post-evaluation display admission in complete and existing
-preview sessions; subsequent set/setField must still draw OLD. Existing
-`aRefusedEntryPreservesEveryObservableAndItsClickGate` and
-`refusedShowsPreserveAnExistingPreviewAndTheAppsOwnRequest` cover observable
-snapshots and app request ownership. `unsetDatesDrawAnEmptySystemFieldAndWriteThroughTheBinding`
-checks the empty native date field and real editing for bound/unbound values.
-`tabSwitchesDuringStreamingAreLocalAndNeverWriteOrRun` switches actual segmented
-controls during app streaming and previews, checks unchanged store/version and
-no host event, and checks complete validation after preview recovery. The older
-`tabsCannotChangeTheCompleteFormsValidationWhileAPreviewIsDrawn` remains in force.
-`invalidSliderArithmeticDrawsFallbackWithoutChangingStoredValues` now includes
-Double.leastNonzeroMagnitude for both slider variants. Existing step-rounding,
-local-midnight and native rendering differentials still apply.
-
-Regex validation has no execution-time bound. No worker, timer or length cap
-was added; a pathological ICU pattern/subject can block main-actor validation.
-Existing upstream-observation tests pin compatibility, without time assertions.
 The persisted-value throwaway session is gone: replacement admits it in the
 real session under its actual prompt bindings and limits.
 
@@ -2949,9 +2416,7 @@ with the same session authority. `a_refused_candidate_cannot_mint_custom_authori
 checks refused versus committed custom marks. `a_refused_replacement_does_not_drain_abandoned_continuations`
 checks release bookkeeping, and `persisted_admission_keeps_swift_shows_error_precedence`
 pins malformed persisted data before program-size refusal, matching Swift's
-former pre-check. `persistedValuesUseTheRealPromptAnnotatedSessionsAdmission`
-checks persisted state and a retained prompt-derived marker through refusal.
-
+former pre-check.
 
 ## Runtime missed mutants, first batch (#40), and review follow-ups (#76/#77)
 
@@ -3003,14 +2468,6 @@ and continuation counts. The existing suspended-work test also refuses after
 evaluation at the 2,000/4,000/100,000 work settings and compares the control
 resumes, retaining their cut/completion edges. Staging remains outside evaluation memory as specified
 in ADR 0011 and clarified in ADR 0012; no new limit is introduced.
-
-Swift `Issue75.endingAPreviewRestoresTheCompleteTabsSelectionAndValidation`
-mounts the real segmented control, selects the invalid preview tab, and ends
-that preview both by discarding and by showing the complete program with
-identical props. It requires the original complete selection to reappear,
-unchanged state/version and no events, then checks validation follows complete
-tab switches. Both parameter cases run on the headless worker.
-
 
 ## Runtime missed mutants, final batch (#40)
 
@@ -3093,184 +2550,10 @@ and require identical output, review the fixture diff, then run both binaries
 without regeneration enabled. Neither writer is part of the normal mutation
 suite; neither invokes Bun or updates conformance goldens.
 
-## Scripted tool outcomes in the Viewer
-
-`ScriptedToolOutcomes` in `tools/viewer/Tests/ViewerKitTests/ToolScriptTests.swift` runs with the same controllable clock for the Swift driver and the tool provider. Its tests check script validation, overlapping calls, the repeated final outcome, ordered missing-tool hints, first registration after a preview, and fresh outcomes on reload. A failed mutation leaves its action tail unrun. A mutation that finishes during a reload keeps its host event with the original runtime, including after rollback. The bundled News Desk files run through the Viewer's normal open and playback path. The tests inspect the query snapshot, store rows and evaluated buttons, run Retry, advance the refresh interval, and use SwiftUI's image renderer to observe the resulting native text drawing without opening a window.
-
-Since #285 each wait in these tests wakes on the event it waits for: a change to an observed property its condition reads, or a sleeper starting or ending on the test clock. It counts no executor yields (it used to give up after 20,000). `NativeTestWatchdog` bounds the wait and names it on a timeout. With the provider's cursor planted never to advance, `concurrentCallsReserveOutcomesBeforeWaitingAndRepeatTheLast` timed out after 60 s "waiting for second call before the first returns". The suite passed five times in a row and once under CPU load. The mutation-during-reload test is now `aMutationOfAProgramNoViewDrawsFinishesDuringReloadAndKeepsItsHostEvent`, since no view draws either program. In the app one does, and `ViewerWindowTests/ScriptedToolOutcomesInAWindow` covers that path; it needs a screen. It mounts `PlaybackDrawing` in a window and reloads while the mutation's call is in flight. The original's view then disappears, its queries pause, its call is cancelled and its plan ends before `@ToAssistant` with the `QueriesPaused` failure (#117). Restoring the original draws it again, with `save` idle and no host event. The reload must give a distinct replacement runtime, resumed mid-stream at the first step with a root, and each program's live view must be seen to mount: the test's element chrome records the `liveProgram` an element appears inside, which only `ElementView(live:)` sets. A replacement runtime that failed to start fails it, and so does a drawing that shows a blank placeholder or the parse result in place of the replacement's live view, even when it pauses the replacement's queries as it goes.
-
-## Chat actions and multi-turn history (#151)
-
-ChatKit's action tests drive the binding's real `LiveProgram.run` and
-`LiveProgram.enter` operations on responses streamed through the recorded
-HTTP transport. The offline exchange covers a button and an earlier
-answer's form. It compares all the message roles and the UTF-8 bytes of all
-user and assistant turns on the third request. The expected action turns
-come from the pinned react-ui helper and the vendored lang-core writer.
-The browser test observes the address at the app's opener seam. It covers
-both web schemes and rejects relative, scheme-relative, hostless and non-web
-destinations. Bubble tests check field filtering and open the rendered
-disclosure through its AppKit accessibility action to check the label,
-title, and visibility of field labels and values.
-
-HTTP, mid-stream, size and drawing failures preserve the pre-action turn
-IDs and raw history. Retrying the same action sends the same HTTP body.
-A parked transport releases its body at `[DONE]` and another action can
-send. Explicit Stop keeps the partial reply. The lone-surrogate test
-pins the replacement character's bytes on the wire. These tests use
-recorded or synthetic transports and an in-memory key store.
-
-## Raw responses in Swift
-
-`RawResponses` compares a bare response with stream set and finish, reads a regenerated message, and follows a Cloud script through a partial section, settlement and an edit. It checks the drawn text, provider calls, interaction and Retry gates, and the parser diagnostic after a store redraw. A size refusal and a discarded in-flight read preserve the accepted drawing and metadata. A provider-free session accepts clicks again after clearing the app’s streaming request or discarding a bundle preview. `ResponsePlayback` opens both bundled samples through the Viewer model and checks their raw source, drawn editions and cached final steps.
+## Blocked responses during an edit (#124)
 
 For #124, the session and WebAssembly tests replay `streaming-over-a-registered-program`
 and `replacing-a-program-while-queries-are-paused` from `session-blocked.json`.
 Each step compares the drawn tree, snapshot, flags, tool calls and host events
-with the pinned renderer. In OpenUINative,
-`blockedReplacementDisablesTheMutationButtonAndInputUntilSettlement`
-checks the built-in mutation button and input as B streams over A and while
-B has an invalid scripts section. Both controls work after B settles.
+with the pinned renderer.
 
-## Swift component library definitions (#138)
-
-`ComponentDefinitionTests` compares every Swift prop kind with its plain
-data and the core's signatures, exercises the default root through parsing
-and streaming, and checks refusal kinds and messages. SwiftUI's offscreen
-`ImageRenderer` exercises the documented example, evaluated props on a
-store redraw, and the fallback for a viewless declaration shadowing a
-built-in name. The defined input test drives its SwiftUI binding setter.
-
-## Swift function and action declarations (#139)
-
-`swift test --filter FunctionDefinitionTests` in `swift/OpenUINative` runs
-without a display. The suite checks the generated signatures, evaluated
-values and diagnostics, exact collision refusals, and custom action events.
-It replaces a registered callback to detect re-registration across shows,
-exercises separate preview and complete sessions, and checks both sides of
-the 256-implementation limit.
-
-## React-ui table and pie chart drawing (#149)
-
-`ReactUIDrawingTests` parses both the react-ui and bench shapes against their
-imported schemas. SwiftUI's offscreen renderer checks the grid, nested cell
-paths, chart dispatch and each documented placeholder label. The pie test
-also checks the ordered categories and values supplied to Swift Charts.
-`lastPageKeepsItsNestedButtonsAction()` advances a mounted table and clicks
-the final row's button through its original path.
-
-`pieDrawsSliceLabelsLikeBenchSlices` (#333) checks the ordered categories
-and values and compares the full offscreen drawing with the bench `slices`
-form, once with `values` absent and once with it empty. The test library
-admits Slice elements in `labels`, which the pinned react-ui schema
-declares as `string[]`.
-
-The replay reads every react-ui case from `conformance/recorded.json` and
-shows its final parse result in a live program. It checks native dispatch
-throughout the evaluated tree, including offscreen pages and inactive tabs.
-A parent that draws a part directly (such as a table column) accounts for
-that part. The replay also renders each qualifying program and checks the
-fallback hook. The test prints the count and pins it at 18 of 152.
-
-## Swift core Button variant drawing (#331)
-
-`ReactUIDrawingTests` runs `root = Button("        ", null, "ghost")` and
-`root = Button("        ", null, "unknown")` with the permissive test
-schema so both variant strings reach drawing. It compares their intrinsic
-sizes and surface pixels with the same programs using `tertiary` and
-`primary`. The space-only label leaves the surface pixels free of glyphs.
-The two tertiary drawings must paint no pixels, and the unknown drawing
-must match the filled primary bitmap. AppKit captures the test's own
-offscreen hosting view with padding around the button, without a display.
-
-## React-ui LineChart and BarChart defaults (#335)
-
-`SeriesChartDrawingTests` draws variant-less programs through `ElementView`
-against the imported react-ui schema. It uses the full Swift Charts plot frame
-to measure the monotone-X curve and 2-point stroke, grouped bars sharing zero,
-the 4-point radius at positive and negative tips, and a short bar's square
-tip. It also records horizontal grid paint and both legend swatches, and
-checks that an explicit stacked bar still stacks. All measurements run
-offscreen.
-
-For #334, `semiCircularPieRecordsItsFrameAndSliceAngles` renders the parsed pie
-and donut programs offscreen at 240 points in light and dark. The plot measures
-240 by 130 points with a center at (120, 120) and a 108-point radius. Pixel samples check
-both ends of the half-circle, the unequal shares, the donut's gap and inner
-track, and the legend's swatches below the plot.
-`semiCircularPieMovesItsLegendBesideThePlotAtFourHundredPoints` checks the
-296-point row and the plot and legend positions at the breakpoint.
-The image includes space around the whole chart to expose overflowing paint.
-
-## Mac chat thread storage (#152)
-
-`ConversationsTests` drives the production HTTP client through recorded
-token minting and refresh, list and failed list, create, paged item reads,
-rename, delete and append. It checks authorization, scope and wire bodies,
-and checks the typed host-input error on an oversized response.
-
-`ChatThreadsTests` restores a recorded conversation in a fresh workspace,
-runs an actual restored button through `LiveProgram.run`, and compares the
-append body byte for byte with the recorded request and pinned action
-golden. The tests exercise refused reads and deletes during generation,
-successful and refused deletes with a pending save, and deletion while an
-append is already in flight. They check replay and storage after a refused
-create, Gateway error, refused append, cleanup failure or ambiguous append.
-The oversized stored-answer fixture checks that failed admission preserves
-the active thread. A switching in-memory key store verifies that generation
-and append use the same validated credential. These tests use offline
-exchanges and made-up credentials.
-Default-model refusals in HTTP and SSE are also replayed against a reopened
-stored thread. The tests check that the failed turn stays out of storage and
-the next request uses the saved fallback and the full prompt.
-
-## Chat app MCP connections (#154)
-
-`MCPTests` runs a Streamable HTTP server and synthetic OAuth provider
-inside the test process on 127.0.0.1. It exercises paging (including a POST
-with an SSE reply), the optional GET returning 405, browser hand-back
-with PKCE and state checks, registration reuse, refresh token rotation,
-failed refresh followed by retry, tool-name collisions, persistent
-switches and the response byte limit. The tests use in-memory credentials
-and preferences and only reach the loopback interface.
-
-`scripts/check-viewer.sh` also checks Chat's executable linker map, dynamic
-libraries, package pins, and sandbox entitlements. The chat app README
-has the account-specific Notion sign-in checklist.
-
-## Swift number text and non-finite numbers (#281)
-
-`swift test --filter "RuleMessageNumbers|NonFiniteJSON|NonFiniteLiveWrites|ADeepStateValue"`
-in `swift/OpenUINative` runs without a display. `RuleMessageNumbers` compares
-every `min`, `max`, `minLength` and `maxLength` message with upstream's own,
-recorded by `reference/validation-messages.ts` (run by
-`scripts/regen-golden.sh`, or alone from `reference/` with
-`bun --no-install validation-messages.ts`) into
-`conformance/golden/validation-messages.json`: 30 bounds, each as its
-float64 bits, including `1e-7`, `1e15`, `1e16`, `1e21`, the signed zeros
-and the non-finite ones. `NonFiniteJSON` and `NonFiniteLiveWrites` write
-NaN and both infinities through `compact`, `buildMessage` (against
-upstream's text), `buildActionUserMessage`, the prompt calls, `set`, a
-binding write, a form field, a persisted value, a function result and a
-tool-provider result, and expect `null` (or the same outcome as JSON null).
-`ADeepStateValue` pins what a state value 600 levels deep (past
-`JSONValue.parse`'s 512, within the core's 800) does today: a `set` throws
-after the store took it and every later `set` and `show` fails until it is
-replaced, while a persisted one is refused whole. It changes when the
-maintainer decides the decoder's depth.
-
-## Swift app-built deep values (#346)
-
-`swift test --filter DeepEditedValueTests` in `swift/OpenUINative` runs each
-case in an exit-test child, so a stack overflow fails that case alone and
-shows its signal. The `elementView` case hands `ElementView` its only
-reference to an element edited 100,000 levels deep, checks that the view
-refused it for its depth, then drops the view. The view must release the
-element without a call frame per level.
-
-The deep values are built on the cooperative pool. A task keeps a copy of
-its result until the task is freed, and that copy is freed level by level
-if it goes last, so returning the value from `Task.detached { … }.value`
-made the case flaky. The task instead leaves the value in a handoff it
-holds weakly. After the task finishes, `isKnownUniquelyReferenced` shows
-the test holds the handoff alone, and the value is taken out of it.

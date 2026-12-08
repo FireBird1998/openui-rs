@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-09: the chat app was removed with the Swift binding package and the viewer, pending a later plan.
+
 # The chat app is SwiftUI on the Swift binding
 
 Decided by the maintainer in spec #129 (2026-11-21), built from #150. This

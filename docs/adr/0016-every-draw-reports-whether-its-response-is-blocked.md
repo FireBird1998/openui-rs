@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> 2026-12-09: OpenUINative was removed pending a later plan; the session's `blocked` flag stays.
+
 # Every draw reports whether its response is blocked
 
 Until #118 the session ignored clicks and Retry while a response bundle had

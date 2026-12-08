@@ -67,14 +67,8 @@ repeated numbers, empty arrays, or objects in an ignored field.
 The MCP fixture now has 73 cases, including a raw U+D800 in a response
 text part that upstream keeps, the Rust helper stores
 as U+10F800, the native export writes as `\ud800`, and the WebAssembly
-helper replaces with U+FFFD at its UTF-8 boundary. Swift has no raw case,
-because a Swift `String` can't hold a lone UTF-16 unit.
+helper replaces with U+FFFD at its UTF-8 boundary.
 [Recorded case](conformance/golden/mcp-results.jsonl) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
-
-Swift's `extractMcpToolResult` returns U+FFFD for a JSON-escaped lone
-surrogate in a value or tool-reported error because Swift `String` cannot
-represent a lone UTF-16 unit.
-[Swift test](swift/OpenUINative/Tests/OpenUINativeTests/MessageTests.swift#L39) · [Decision](https://github.com/FireBird1998/openui-rs/issues/102#issuecomment-7247737207)
 
 For `{"structuredContent":1e400}`, lang-core delivers `Infinity`. A program
 that concatenates `"Max: "` with the query result draws `"Max: Infinity"`.
@@ -620,7 +614,7 @@ clears; at version exhaustion the version stays at its maximum.
 `cargo test` runs all of it without Bun or the network: the reference's outputs are committed as goldens in `conformance/golden/` (full JSON for one-shot results, prompts and edits; an FNV-1a fingerprint per streaming step and per prefix). On a mismatch, the test prints the case, the step and its chunk sizes, and, if Bun is installed, a diff against the reference's JSON.
 
 - **Chunkings:** sizes 1, 2, 3, 4, 7 and 16 code points, two seeded random ones (1 to 16), and two resync sequences that call `set` with growing, rewound and edited text.
-- **Sources:** hand-written edge cases; streams recorded from Claude in the viewer, with their chunks as they arrived; every program the reference's own test suites parse, merge and serialize, captured live while they run; the 7 benchmark samples (real GPT output); programs from the upstream docs and examples; fuzz-found cases; synthetic programs up to 30 KB; generated edit patches over every corpus program with a root; and every corpus parse result serialized back to source.
+- **Sources:** hand-written edge cases; streams recorded from Claude in the viewer (since removed), with their chunks as they arrived; every program the reference's own test suites parse, merge and serialize, captured live while they run; the 7 benchmark samples (real GPT output); programs from the upstream docs and examples; fuzz-found cases; synthetic programs up to 30 KB; generated edit patches over every corpus program with a root; and every corpus parse result serialized back to source.
 - **Stages:** preprocessing, tokens, statements and expression trees are compared on every prefix of every case, so a mismatch points at the stage that diverged.
 - **Invariants:** rules a result should keep, checked on the core and the reference alike over a million generated programs; a rule both parsers break is a candidate quirk (TESTING.md, "Invariants").
 - **Rust-only checks:** no input panics, and the deepest shapes run on a 64 KB stack (fixed-seed property tests and `tests/depth.rs`); a streamed program ends where its one-shot parse does, except where the reference itself doesn't (quirks 4, 5, 11 and 19); streaming cost stays linear (`tests/streaming_cost.rs`); results that double at every level are cut at the result-size limit (`tests/size.rs`).
@@ -664,59 +658,19 @@ nested container first gives `MessageError::ContextDepth`, even if a later token
 makes the context invalid JSON. For example, 801 opening brackets followed
 by `oops` are refused here and returned as text upstream.
 
-OpenUINative's `Core.buildActionUserMessage` is checked against the chat
-helper from react-ui at the #129 pin. The [reference harness](reference/action-messages.ts)
-calls it with the vendored lang-core message writer. Swift compares the
-[recorded message bytes](conformance/golden/action-messages.json) for labels
-(including marker lines and an empty label), form state, and action context
-(including zero and null). A context without form state reserves an empty
-object for the form.
+The [recorded action message bytes](conformance/golden/action-messages.json)
+come from the chat helper in react-ui at the #129 pin: the
+[reference harness](reference/action-messages.ts) calls it with the vendored
+lang-core message writer, for labels (including marker lines and an empty
+label), form state, and action context (including zero and null). A context
+without form state reserves an empty object for the form. OpenUINative's
+`Core.buildActionUserMessage` was checked against them until the Swift package
+was removed on 2026-12-09.
 
-The Mac chat app (#151) sends those action message bytes as the next user
-turn and preserves each assistant turn's raw streamed text in request
-history, as #151 requires. The pinned browser template rebuilds stored
-assistant content after form edits. Native history retains the original
-markers and surrounding prose. Its tests replay a button click and a form
-submission in an earlier answer and compare every message in the final
-request with the [offline exchange](tools/chat/Tests/ChatKitTests/Recordings/action-thread-request.json).
-The bubble follows react-ui's `GenUIUserMessage` for new action turns. It
-displays the content as the label and the first form-state object's nonempty
-fields in a collapsed disclosure. Native `open_url` hands absolute HTTP
-and HTTPS addresses to the default browser. The pinned browser dispatch
-also accepts relative URLs.
-
-Swift converts a lone surrogate in a host action's context to U+FFFD when
-it decodes the event into a Swift string. The browser writer emits the
-JSON escape `\ud800` for a lone high surrogate U+D800. The chat test
-`loneSurrogateInActionContextMatchesPinnedWire` pins the replacement
-character's UTF-8 bytes in the outgoing request.
-
-OpenUINative writes a NaN or infinite number as `null` in every JSON it
-hands the core (#281), as `JSON.stringify` does. A
-message context that is a bare non-finite number gives the context line
-`null`, as upstream's writer does, not the omitted context JSON null gives.
-`NumberTextTests.swift` pins upstream's message text and each Swift entry
-point that writes JSON. Form rule messages spell their bound in the core's
-number text, checked against upstream's own messages for 30 bounds under
-each of the four rules that print one
-([recorded messages](conformance/golden/validation-messages.json),
+Form rule messages spell their bound in the core's number text, checked
+against upstream's own messages for 30 bounds under each of the four rules
+that print one ([recorded messages](conformance/golden/validation-messages.json),
 [reference](reference/validation-messages.ts)).
-
-The native Gateway client ends a reply at `[DONE]` and releases the body,
-even when the transport stays open. The pinned react-headless OpenAI adapter
-skips the marker and reads until the body closes. The native tests check both
-composer and action replies, including the exact byte where the composer
-reply stops reading.
-
-## Chat app preferences (#153)
-
-| Behaviour | openui-cloud at the #129 pin | Chat app |
-|---|---|---|
-| Welcome and composer | Template title, three starter labels and prompts, and the composer placeholder. A starter sends a user message immediately. | The mounted SwiftUI welcome and composer expose the same copy, and each recorded request carries the template's starter prompt verbatim. |
-| Model switcher | Sixteen models in four ordered groups, with a global remembered selection. The default is `google/gemini-3.6-flash-free`. | The same catalog and order, with `anthropic/claude-sonnet-5.5` added as the initial selection. An explicit refusal of that model selects and remembers the template's default for the next send. |
-| System message | The template uses the cloud config block for its react-ui spec and prompt options. | Cloud prompt mode sends the same block byte for byte. Full prompt mode sends the core's full system prompt for that spec and options, byte for byte against the react-ui full prompt golden. |
-| Theme | Uses the system mode until the toggle is pressed, then remembers the chosen mode. | Native SwiftUI follows macOS until the toolbar toggle pins the other mode. The preference applies to chat windows and Settings. |
-| Request failure | Shows an error callout and keeps the failed user message. | Shows the error callout and restores the committed turns after a failed composer or action request. The next send carries the committed history and the new message. In the stored workspace, Stop saves a nonempty partial answer that drew successfully. |
 
 ## Response bundle reader
 
@@ -831,15 +785,9 @@ which `ComponentLibrary::new` refuses when it reads the schema back as text.
 
 | Upstream | Port | Evidence |
 | --- | --- | --- |
-| `defineComponent`, `createLibrary`, and zod-derived schemas and signatures | The core builds the schema and spec from plain data. Swift authors supply typed props, groups and a root. | [Definition goldens](conformance/golden/library-definitions.json), [Swift declaration and drawing tests](swift/OpenUINative/Tests/OpenUINativeTests/ComponentDefinitionTests.swift) |
-| `defineFunction`, `defineAction` and renderer registration | Swift declarations supply ordered parameters and an optional return type. Each live session registers the library's Swift closures. The evaluator checks function calls, and the app receives declared actions as host events. | [Swift function and action tests](swift/OpenUINative/Tests/OpenUINativeTests/FunctionDefinitionTests.swift) |
+| `defineComponent`, `createLibrary`, and zod-derived schemas and signatures | The core builds the schema and spec from plain data. | [Definition goldens](conformance/golden/library-definitions.json) |
+| `defineFunction`, `defineAction` and renderer registration | Definitions declare ordered parameters and an optional return type. A host registers each implementation with the session's `registerFunction`. The evaluator checks function calls, and the app receives declared actions as host events. | [Definition goldens](conformance/golden/library-definitions.json), [binding function tests](crates/openui-ffi/tests/runtime_functions.rs) |
 | Defaults, unknown values, array minima, refined props and string descriptions | The converter and core reproduce each shape's schema and prompt signature. | [Definition goldens](conformance/golden/library-definitions.json), [react-ui definition](conformance/real-libraries/react-ui.json) |
-| A component declaration carries its renderer | OpenUINative draws the declared SwiftUI view with the evaluated element through `ElementDrawing`. A viewless declaration uses its fallback. | [Binding example](docs/library-definition.md), [ADR 0017](docs/adr/0017-library-definition-lives-where-upstream-puts-it.md) |
-| react-ui column-oriented tables and label/value pie charts | OpenUINative draws both shapes and the bench shapes. 18 of 152 recorded react-ui programs draw throughout their evaluated trees. | [Swift replay](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift), [component coverage](swift/OpenUINative/README.md) |
-| react-ui Button variant mapping (#331) | `ghost` draws as tertiary, with no fill or visible border at rest. Unknown variants draw as primary. | [Swift drawing tests](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift), [upstream mapping](https://github.com/thesysdev/openui/blob/47b9cae0d3b26a8c9d7514d5887a6d6608801ac9/packages/react-ui/src/genui-lib/Button/index.tsx#L17-L37) |
-| react-ui's legacy `PieChart` fallback (#333) | When `values` is absent or empty, OpenUINative draws `Slice` elements that reach it in `labels`. The bench library's `slices` form still draws the same data. | [Swift drawing test](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift) |
-| react-ui LineChart and BarChart defaults (#335) | Line uses the `natural` monotone-X curve and a 2-point stroke. Bar groups each category's series and uses a 4-point corner radius. Both draw a horizontal grid and a series legend. | [Swift drawing tests](swift/OpenUINative/Tests/OpenUINativeTests/SeriesChartDrawingTests.swift) |
-| react-ui `PieChart` semicircular appearance (#334) | The base Swift renderer draws the upper half-circle with the center 10 points above the plot's bottom edge and an outer radius of 45% of its width. Donuts add a recessed track with the same gap between slices as the outer band. The stacked legend moves beside the plot at 400 points. | [Recorded Swift drawing tests](swift/OpenUINative/Tests/OpenUINativeTests/ReactUIDrawingTests.swift) |
 
 ## Deliberately not ported from lang-core
 
@@ -1648,22 +1596,6 @@ than adding a runtime-only variant to the parser's public enum.
 
 Outside the explicit divergence pins above, core entry-point errors where the reference throws compare only that it throws. The runtime `root-expression-throw` divergence also pins the exception's name and message. For system prompts, the reference's own error messages are compared exactly. Where it crashes inside the JavaScript engine instead (a `TypeError`, for a spec that's a JSON array, say), the core only has to return an error too.
 
-## Mac chat thread storage (#152)
-
-| Surface | Upstream at the chat app pin | Mac chat app |
-| --- | --- | --- |
-| Thread sidebar | The browser uses a frontend token for list, create, read, rename and delete. It uses the API's newest-first order for the first 100 threads. | The app mints a token with user ID `demo-user` and app ID `openui-mac-chat`. It sorts defensively by creation time and excludes rows explicitly marked with another app ID. |
-| Titles and tokens | The first message supplies the title, trimmed and cut to 60 UTF-16 units. The browser token manager coalesces concurrent mints. | Swift displays U+FFFD if the title cut splits a surrogate pair. The app caches an unexpired token and retries a 401 once. Concurrent operations can each mint a token. |
-| Turn storage | The server appends only the completed turn with bearer-key authorization. User and assistant text use `input_text` and `output_text` parts, with separate items for tool calls and results. | This ticket replays text messages. Action messages retain their marker bytes. A turn enters replay after a successful append or an item read that confirms it. The client discards successful append bodies and reads items after an ambiguous failure before attempting another write. A first turn publishes its row only after its items are confirmed. |
-| Stop and errors | The UI keeps a stopped answer on screen and uses the agent's completion hook for persistence. | The app saves a stopped reply if the session accepted and drew a nonempty partial answer. A stop before accepted text leaves storage alone. Failed generation or renderer admission rolls back the provisional turn. An append already in progress settles independently of Stop. |
-| Reopening | The browser clears its selection before fetching items in ascending order, using up to 50 pages. | The app needs a complete read and successful session admission before it switches selection. It refuses missing or repeated cursors when the API reports more items, and a result that still has more after 50 pages. Storage response reads share OpenUINative's host input byte limit and refusal. |
-| Delete and credentials | The browser waits for DELETE before clearing the active thread. In the template, a server supplies credentials. | The app waits for an in-flight append before deleting. A reply that finishes while DELETE is pending is saved on refusal and discarded on success. The app validates one credential for each turn and uses it for both Gateway and Conversations requests, including token refresh and read-back. |
-
-The matching wire sources are the pinned
-[thread adapter](https://github.com/thesysdev/openui/blob/7b7a51985814d37201e16ece44d28a996bdfa528/packages/react-headless/src/cloud/threadStorage.ts),
-[frontend token manager](https://github.com/thesysdev/openui/blob/7b7a51985814d37201e16ece44d28a996bdfa528/packages/react-headless/src/cloud/frontendTokenManager.ts)
-and [server item writer](https://github.com/thesysdev/openui/blob/7b7a51985814d37201e16ece44d28a996bdfa528/packages/server/src/openai/store-conversation-items.ts).
-
 ## Reproducing
 
 ```bash
@@ -2404,7 +2336,7 @@ session state; omitted settings keep existing behavior. The unused terminal
 state-defaults memory-account clear was removed: every evaluation entry that
 uses the account initializes its own account before reservations.
 
-## Swift issue #75
+## Native program replacement (#75)
 
 Native program replacement is atomic (ADR 0012). Successful shows retain the
 same initialization order, per-entry refusals, evaluated bytes and cut flags;
@@ -2414,22 +2346,6 @@ error; JSON beyond Swift's existing decoder depth refuses with LimitExceeded,
 before commit, rather than a post-replacement Swift decode error. Existing
 setProgram/initialize/evaluate are unchanged. The replacement's `nativeView`
 restriction is opt-in and adds no evaluation limit to other callers.
-
-Tabs can switch during streaming as local view state. Preview tab selections
-are separate from the complete form's selection and cannot run actions or write
-state. Unset native dates use an empty system formatter-backed field until a
-valid date is entered, then the normal date picker. Writes still normalize to
-local midnight and follow the existing binding/form path. Sliders now refuse a
-positive step when `(max-min)/step` is nonfinite, including `5e-324` over 0...1;
-these use the existing unusable-props fallback instead of snapping to max.
-This intentional native refusal prevents an infinite snapping quotient from
-turning a midpoint pick into max. Finite large grids keep their tickless native
-path; the corpus/galleries gain no fallback.
-
-Regex validation still has no execution-time bound or pattern/subject length
-cap. ICU compatibility remainders and invalid-pattern behavior are unchanged;
-see the README and TESTING. A length-only cap would not bound backtracking time
-and would change valid upstream patterns without solving that problem.
 
 The first runtime missed-mutant batch (#40) adds public-interface checks for
 Store and export refusal text, descriptor binding authority, undeclared prepared

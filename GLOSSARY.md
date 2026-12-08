@@ -117,7 +117,7 @@ One request to a tool, with its name and arguments, and its outcome: a result or
 _Avoid_: fetch, request, invocation
 
 **Tool-reported error**:
-A tool call that ran and answered with an error, as an MCP response with `isError` does. The MCP result helper calls it `ToolReported`, Swift's provider `toolReported`; the query manager reports it as `mcp-error`.
+A tool call that ran and answered with an error, as an MCP response with `isError` does. The MCP result helper calls it `ToolReported`; the query manager reports it as `mcp-error`.
 _Avoid_: tool error (that is a call failure)
 
 **Call failure**:
@@ -223,22 +223,6 @@ _Avoid_: engine, renderer, core (when meaning the runtime)
 
 **Dynamic News**:
 The showcase Android app whose story screens are written by an LLM, parsed by the core on the phone, and drawn with Jetpack Compose.
-
-**OpenUINative**:
-The Swift package that draws programs as native SwiftUI views, for any Mac app: a live program's evaluated tree, or a bare parse result. It holds the core's Swift binding.
-_Avoid_: the Mac binding (the binding is one part of it), UI kit, renderer
-
-**Live program**:
-In OpenUINative, a program kept live by a runtime session (`LiveProgram`): the app sets and reads state, `ElementView` draws the evaluated tree and redraws when the store changes, built-in buttons run their action plans (a primary button in a form first checks its fields' rules, as upstream's does), built-in inputs write through binding markers or form fields, and one handler receives the host events. A click or a keystroke acts only while what it was drawn from is still what the tree holds there. While the response on screen is blocked (the app says it is streaming, or the session says a response bundle has not settled), buttons and inputs are disabled.
-_Avoid_: state runtime (its name before the runtime existed), runtime (that's the crate)
-
-**Viewer**:
-The Mac app that plays a program as a stream, evaluates every step and draws it natively beside its store and parse result: a development tool for the core and the runtime, built on OpenUINative, and a rehearsal for Dynamic News's binding.
-_Avoid_: playground, inspector, demo app, Mac app
-
-**Chat app**:
-The sandboxed Mac app in `tools/chat/` that sends a thread to the Thesys Gateway with the person's own key, kept in the Keychain, and draws each answer natively as it streams: a real product built on OpenUINative's public interface, to prove the Swift binding is complete.
-_Avoid_: demo, Mac app (the Viewer is a Mac app too)
 
 **Story screen**:
 The screen for one news story, whose layout is a program generated for that story.
