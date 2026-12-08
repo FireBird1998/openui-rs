@@ -689,7 +689,10 @@ a default:
   matcher counts as it runs: every instruction is a step, inside a
   lookaround's body too, as is every entry it pushes or pops.
 - **Size.** The translated pattern, or the counted matcher's tree, plus
-  the case-folding work, and the NFA's builder.
+  the case-folding work, and the NFA's builder. For the counted matcher it
+  also holds what the tree compiles to: its instructions, sets, labels,
+  registers and compile tasks. The recorded password pattern needs 5,068
+  bytes of it.
 - **Pushes.** The most entries the counted matcher's backtracking stack
   holds at once, 16 bytes each on a 64-bit target. This bounds its memory
   apart from the steps.
@@ -717,6 +720,11 @@ recorded from JavaScriptCore and V8, equals JavaScript, except:
 `(?ims-ims:…)` modifiers and a group name repeated in different alternatives
 follow ES2025, as JavaScriptCore and current browsers do; Node 22's V8
 throws on them.
+
+A count past what any budget can reach gives `OverBudget` where JavaScript
+answers or throws: `(?=)(?:){18446744073709551615}` (2^64 − 1 empty
+repetitions) is true in V8, throws in JavaScriptCore, and is over any step
+budget here.
 
 ## Response bundle reader
 

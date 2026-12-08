@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 
-use super::backtrack::{Assertion, GroupKind as TreeGroup, Node, Reference, Tree};
+use super::backtrack::{Assertion, Charge, GroupKind as TreeGroup, Node, Reference, Tree};
 use super::id_tables::{ID_CONTINUE, ID_START};
 use super::units::UnitSet;
 
@@ -1045,8 +1045,10 @@ struct Builder {
     /// `\k<name>` nodes, with their names, to resolve once every group is known.
     pending: Vec<(usize, Vec<u32>)>,
     /// The tree's bytes so far: its nodes, the terms listing them, its sets'
-    /// ranges and its pending names.
+    /// ranges, its pending names, and what its parts charge the compile.
     bytes: usize,
+    /// The compile's sizes so far (see [`Charge`]).
+    charge: Charge,
 }
 
 struct OpenGroup {
@@ -1070,8 +1072,21 @@ impl Builder {
             groups: 0,
             named: Vec::new(),
             pending: Vec::new(),
-            bytes: 0,
+            bytes: Charge::ROOT.bytes()
+                + Charge::group(TreeGroup::Plain).bytes()
+                + std::mem::size_of::<Node>(),
+            charge: {
+                let mut charge = Charge::ROOT;
+                charge.add(Charge::group(TreeGroup::Plain));
+                charge
+            },
         }
+    }
+
+    /// Add what a part of the tree charges the compile.
+    fn charge(&mut self, charge: Charge) {
+        self.charge.add(charge);
+        self.bytes = self.bytes.saturating_add(charge.bytes());
     }
 
     fn term(&mut self, node: Node) {
@@ -1079,6 +1094,17 @@ impl Builder {
             Node::Set(set) => std::mem::size_of_val(set.ranges()),
             _ => 0,
         };
+        let charge = match &node {
+            Node::Set(_) => {
+                let mut charge = Charge::ATOM;
+                charge.add(Charge::SET);
+                charge
+            }
+            Node::Assert(_) | Node::Backref { .. } => Charge::ATOM,
+            Node::Group { kind, .. } => Charge::group(*kind),
+            Node::Repeat { .. } => Charge::REPEAT,
+        };
+        self.charge(charge);
         self.bytes = self
             .bytes
             .saturating_add(std::mem::size_of::<Node>() + std::mem::size_of::<usize>() + extra);
@@ -1091,6 +1117,7 @@ impl Builder {
 
     fn alternative(&mut self) {
         self.bytes = self.bytes.saturating_add(std::mem::size_of::<Vec<usize>>());
+        self.charge(Charge::ALTERNATIVE);
         if let Some(group) = self.open.last_mut() {
             let current = std::mem::take(&mut group.current);
             group.alternatives.push(current);
@@ -1111,6 +1138,9 @@ impl Builder {
                     self.named.resize_with(id + 1, Vec::new);
                 }
                 self.named[id].push(self.groups);
+                // Its place in the name's list, and (at most) its name's register.
+                self.bytes = self.bytes.saturating_add(std::mem::size_of::<usize>());
+                self.charge(Charge::NAME);
                 TreeGroup::Capture(self.groups)
             }
             GroupKind::Lookahead { negate } => TreeGroup::Look {
@@ -1204,6 +1234,9 @@ impl Builder {
             root,
             groups: self.groups,
             named: self.named,
+            #[cfg(test)]
+            bytes: self.bytes,
+            charge: self.charge,
         }
     }
 }

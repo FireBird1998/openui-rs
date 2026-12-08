@@ -619,26 +619,16 @@ fn deep_patterns_need_no_native_stack_in_the_counted_matcher() {
         .stack_size(64 * 1024)
         .spawn(|| {
             let n = 100_000;
+            // Room for 100,000 nodes: the size limit charges each its program.
+            let deep = PatternLimits::new(u64::MAX, 1 << 30, u64::MAX);
             let looks = format!("{}a{}", "(?=".repeat(n), ")".repeat(n));
-            assert_eq!(
-                test_pattern(&looks, "a", unbounded()),
-                PatternOutcome::Matches
-            );
+            assert_eq!(test_pattern(&looks, "a", deep), PatternOutcome::Matches);
             let groups = format!("{}a{}\\1", "(".repeat(n), ")".repeat(n));
-            assert_eq!(
-                test_pattern(&groups, "aa", unbounded()),
-                PatternOutcome::Matches
-            );
+            assert_eq!(test_pattern(&groups, "aa", deep), PatternOutcome::Matches);
             let behind = format!("{}a{}b", "(?<=".repeat(n), ")".repeat(n));
-            assert_eq!(
-                test_pattern(&behind, "ab", unbounded()),
-                PatternOutcome::Matches
-            );
+            assert_eq!(test_pattern(&behind, "ab", deep), PatternOutcome::Matches);
             let repeats = format!("{}(?=a)a{}", "(?:".repeat(n), ")?".repeat(n));
-            assert_eq!(
-                test_pattern(&repeats, "a", unbounded()),
-                PatternOutcome::Matches
-            );
+            assert_eq!(test_pattern(&repeats, "a", deep), PatternOutcome::Matches);
         })
         .unwrap()
         .join()
@@ -675,6 +665,105 @@ fn the_counted_matchers_tree_is_held_to_the_size_limit() {
             "a!",
             PatternLimits::new(u64::MAX, fit - 1, u64::MAX)
         ),
+        PatternOutcome::OverBudget
+    );
+}
+
+/// `(?:(?<a>…)|(?<a>…)|…)??(?:\k<a>x)*$`: a reference to a name `groups`
+/// groups bear (ES2025 lets a name repeat in different alternatives).
+fn repeated_name(groups: usize, body: &str) -> String {
+    let names = vec![format!("(?<a>{body})"); groups].join("|");
+    format!("(?:{names})??(?:\\k<a>x)*$")
+}
+
+/// Review #478 B1: the reference looked at every group bearing the name in
+/// one step. It now reads one register, the last of them to close, so the
+/// steps are the same however many groups bear the name, and the step budget
+/// stops it after as much work.
+#[test]
+fn a_reference_to_a_repeated_name_costs_what_a_single_name_costs() {
+    let value = "x".repeat(1_000);
+    let (_, one) = pattern_usage(&repeated_name(1, ""), &value, unbounded());
+    for groups in [2, 700] {
+        let (outcome, used) = pattern_usage(&repeated_name(groups, ""), &value, unbounded());
+        assert_eq!(outcome, PatternOutcome::Matches);
+        assert_eq!(used.steps, one.steps, "{groups} groups named a");
+    }
+    // The review's first reproducer: at 64 KiB its 700 groups are now over
+    // the size limit before any step; with room, the budget stops it.
+    let value = "x".repeat(200_000);
+    let small = PatternLimits::new(1_000_000, 64 << 10, 1_000_000);
+    assert_eq!(
+        pattern_usage(&repeated_name(700, ""), &value, small),
+        (PatternOutcome::OverBudget, Default::default())
+    );
+    let limits = PatternLimits::new(1_000_000, 16 << 20, 1_000_000);
+    let (outcome, used) = pattern_usage(&repeated_name(700, ""), &value, limits);
+    assert_eq!(outcome, PatternOutcome::OverBudget);
+    assert_eq!(used.steps, 1_000_001);
+    // Which group the reference reads: the one of that name that matched.
+    use PatternOutcome::{Matches, NoMatch};
+    for (pattern, value, want) in [
+        ("^(?:(?:(?<a>x)|(?<a>y))\\k<a>)+$", "xxyy", Matches),
+        ("^(?:(?:(?<a>x)|(?<a>y))\\k<a>)+$", "xxyx", NoMatch),
+        ("^(?:(?<a>x)|(?<a>y))+\\k<a>$", "xyy", Matches),
+        ("^(?:(?<a>x)|(?<a>y))+\\k<a>$", "xyx", NoMatch),
+        ("^(?:(?<a>x)|y(?<a>z)?)\\k<a>$", "y", Matches),
+    ] {
+        assert_eq!(
+            test_pattern(pattern, value, unbounded()),
+            want,
+            "{pattern:?} on {value:?}"
+        );
+    }
+}
+
+/// Review #478 B1 and F1: the size limit holds what the compile builds as
+/// well as the tree, so these are refused before compiling or matching.
+#[test]
+fn the_size_limit_holds_the_compiled_program() {
+    // 10,000 groups named a and 10,000 references to a: each reference used
+    // to copy the whole list of groups (400 MB).
+    let names = vec!["(?<a>x)"; 10_000].join("|");
+    let pattern = format!("(?:{names}){}", "\\k<a>".repeat(10_000));
+    let limits = PatternLimits::new(1_000, 4 << 20, u64::MAX);
+    assert_eq!(
+        pattern_usage(&pattern, "x", limits),
+        (PatternOutcome::OverBudget, Default::default()),
+        "refused by the size limit, before any step"
+    );
+    // Many small terms: their instructions, registers and compile tasks count.
+    let stars = format!("(?=){}", "a*".repeat(200_000));
+    let limits = PatternLimits::new(u64::MAX, 30 << 20, u64::MAX);
+    assert_eq!(
+        pattern_usage(&stars, "a", limits),
+        (PatternOutcome::OverBudget, Default::default())
+    );
+    // The recorded password pattern still fits well inside 64 KiB.
+    let fits = |limit: usize| {
+        test_pattern(
+            PASSWORD,
+            "a1",
+            PatternLimits::new(u64::MAX, limit, u64::MAX),
+        ) == PatternOutcome::Matches
+    };
+    let (mut refused, mut fit) = (0usize, 64 << 10);
+    assert!(fits(fit));
+    while fit - refused > 1 {
+        let mid = refused + (fit - refused) / 2;
+        if fits(mid) { fit = mid } else { refused = mid }
+    }
+    eprintln!("the password pattern needs a size limit of {fit} bytes");
+    assert!(fit < 16 << 10, "{fit} bytes for the password pattern");
+}
+
+/// Review #478 F4, recorded in CONFORMANCE.md: 2^64 − 1 empty repetitions
+/// are past any budget here, where V8 says true and JavaScriptCore throws.
+#[test]
+fn a_count_past_any_budget_is_over_budget() {
+    let limits = PatternLimits::new(1_000_000, ROOMY, u64::MAX);
+    assert_eq!(
+        test_pattern("(?=)(?:){18446744073709551615}", "", limits),
         PatternOutcome::OverBudget
     );
 }

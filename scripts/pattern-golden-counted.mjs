@@ -129,6 +129,24 @@ for (let i = 0; i < 640; i++) {
   add(`H${i}`, generated(), Array.from({ length: 5 }, value));
 }
 
+// A name borne by groups in different alternatives (ES2025): a reference
+// reads the one that matched (review of #478).
+add('D last of a name in a loop', '^(?:(?:(?<a>x)|(?<a>y))\\k<a>)+$', ['xxyy', 'xxyx', 'yyxx', '']);
+add('D name after a loop', '^(?:(?<a>x)|(?<a>y))+\\k<a>$', ['xyy', 'xyx', 'yxx', 'x']);
+add('D optional bearer', '^(?:(?<a>x)|y(?<a>z)?)\\k<a>$', ['y', 'yzz', 'xx', 'yz']);
+add('D many bearers', `^(?:${['p', 'q', 'r', 's', 't', 'u', 'v', 'w'].map((c) => `(?<a>${c})`).join('|')})\\k<a>$`, ['pp', 'ww', 'pw', 'tt']);
+add('D lazy bearers', '(?:(?<a>)|(?<a>)|(?<a>))??(?:\\k<a>x)*$', ['xxx', '']);
+add('D fold bearer', '(?:(?<a>\u00e9)|(?<a>k))(?i:\\k<a>)', ['\u00e9\u00c9', 'kK', 'k\u212a']);
+add('D bearer in lookbehind', '(?<=(?:(?<a>x)|(?<a>y))\\k<a>)z', ['xxz', 'yyz', 'xyz']);
+add('D reference before bearers', '\\k<a>(?:(?<a>x)|(?<a>y))', ['x', 'y']);
+const bearers = ['(?<d>a)', '(?<d>b)?', '(?<d>a|b)', '(?<d>\\w)'];
+const dTerm = () => (random() < 0.4 ? '\\k<d>' : pick(atoms)) + pick(quantifiers);
+const dSequence = () => Array.from({ length: 1 + Math.floor(random() * 3) }, dTerm).join('');
+for (let i = 0; i < 160; i++) {
+  const alternatives = Array.from({ length: 2 + Math.floor(random() * 3) }, () => pick(bearers) + dSequence());
+  add(`D${i}`, `${dSequence()}(?:${alternatives.join('|')})${pick(quantifiers)}${dSequence()}`, Array.from({ length: 5 }, value));
+}
+
 const outcome = (pattern, value) => {
   let re;
   try {
