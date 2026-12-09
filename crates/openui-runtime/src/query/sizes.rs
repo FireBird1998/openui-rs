@@ -117,7 +117,7 @@ pub(super) fn admit(
         .filter(|known| known.depth == limits.depth());
     if known.is_some() {
         // Every body is visited below: its identity probed and remembered.
-        work.charge_walk("body visits", limits, bodies.len())?;
+        work.retirement_walk("body visits", limits, bodies.len())?;
         #[cfg(test)]
         walk_tests::walking("body visits", bodies.len());
     }

@@ -41,7 +41,7 @@ impl QueryRequests {
             return Ok(Vec::new());
         }
         if let Some(work) = work {
-            work.charge_walk("dispatch", manager.limits, manager.queries.capacity())?;
+            work.retirement_walk("dispatch", manager.limits, manager.queries.capacity())?;
         }
         #[cfg(test)]
         walk_tests::walking("dispatch", manager.queries.capacity());
@@ -276,22 +276,21 @@ impl QueryManager {
     /// forgotten, and a later completion of the identity is refused as
     /// already completed. False, and nothing changes, for a mutation call,
     /// another manager's, a completed identity, a call the manager no longer
-    /// holds, or a key still current. Looking for a current holder walks the
-    /// registrations, charged to the work limit first: false, and nothing
-    /// changes, when the limit cannot pay for that walk (#457).
+    /// holds, or a key still current. It decides at any work limit: looking
+    /// for a current holder is one walk of the registrations, and goes
+    /// unpaid as a retirement's walk does (#457, ADR 0013, note of
+    /// 2026-12-09).
     pub fn abandon_unperformed_call(&mut self, id: &ToolCallId) -> bool {
         let Some(pending) = self.unperformed(id) else {
             return false;
         };
+        // Abandoning retires a call that admits no data: its walk of the
+        // registrations goes unpaid (ADR 0013, note of 2026-12-09).
         let mut work = work::Allowance::new(self.limits);
-        if work
-            .charge_walk("holders", self.limits, self.queries.capacity())
-            .is_err()
-        {
-            return false;
-        }
+        work.retire_unpaid();
+        let _ = work.retirement_walk("abandon holders", self.limits, self.queries.capacity());
         #[cfg(test)]
-        walk_tests::walking("holders", self.queries.capacity());
+        walk_tests::walking("abandon holders", self.queries.capacity());
         if self
             .queries
             .values()
@@ -311,13 +310,11 @@ impl QueryManager {
     /// the queries (#125 item 18). Ending a call changes no query's key, so
     /// each call is decided as it would be alone.
     ///
-    /// Everything is charged to the work limit before it runs (#457): the
-    /// walk of the registrations, then four units per call decided, for its
-    /// decision and the at most three moves that removing calls makes of it.
-    /// Calls are decided from the end of the list, so removing one moves
-    /// only decided calls; the calls the limit leaves undecided, at the
-    /// front, are neither looked at nor moved. Nothing is decided when the
-    /// limit cannot pay for the walk of the registrations.
+    /// Every call is decided, whatever the work limit: abandoning retires
+    /// calls that admit no data, so its one walk of the registrations and
+    /// its one pass over the calls go unpaid (#457, ADR 0013, note of
+    /// 2026-12-09). The calls are bounded by the registered program: each
+    /// is an entry's one pending call.
     #[doc(hidden)]
     pub fn abandon_unperformed_calls<T>(
         &mut self,
@@ -329,36 +326,21 @@ impl QueryManager {
         }
         let limits = self.limits;
         let mut work = work::Allowance::new(limits);
-        if work
-            .charge_walk("holders", limits, self.queries.capacity())
-            .is_err()
-        {
-            return;
-        }
-        let decided = calls.len().min(work.left() / 4);
-        if decided == 0
-            || work
-                .charge_walk("decided calls", limits, decided.saturating_mul(4))
-                .is_err()
-        {
-            return;
-        }
+        work.retire_unpaid();
+        let _ = work.retirement_walk("abandon holders", limits, self.queries.capacity());
+        // Each call is decided, and `retain` moves each kept one at most once.
+        let _ = work.retirement_walk("abandon calls", limits, calls.len().saturating_mul(2));
         #[cfg(test)]
-        walk_tests::walking("holders", self.queries.capacity());
+        walk_tests::walking("abandon holders", self.queries.capacity());
         let current: HashSet<CacheKey> = self
             .queries
             .values()
             .filter(|query| !query.suspended())
             .map(|query| query.key.clone())
             .collect();
-        // The decided calls are the last `decided`: taking them off the end
-        // moves no other call.
         #[cfg(test)]
-        walk_tests::walking_part("decided calls", decided);
-        let mut tail = calls.split_off(calls.len() - decided);
-        #[cfg(test)]
-        walk_tests::walking_part("decided calls", 2 * tail.len());
-        tail.retain(|call| {
+        walk_tests::walking("abandon calls", 2 * calls.len());
+        calls.retain(|call| {
             let id = id(call);
             match self.unperformed(id).filter(|p| !current.contains(&p.key)) {
                 Some(pending) => {
@@ -368,11 +350,6 @@ impl QueryManager {
                 None => true,
             }
         });
-        #[cfg(test)]
-        walk_tests::walking_part("decided calls", tail.len());
-        calls.append(&mut tail);
-        #[cfg(test)]
-        walk_tests::done("decided calls");
     }
 
     // The query call `id` names, if it is this manager's, not completed, and
@@ -439,10 +416,9 @@ mod tests {
     }
 
     // A manager with runs of `q` and `p` left on keys only previous slots
-    // hold, and those two runs' calls. Its work limit then pays for the walk
-    // of the registrations and `decisions` calls decided, four units each.
+    // hold, and those two runs' calls, then given a work limit of `work`.
     // Registration needs more work, so the limit is lowered afterwards.
-    fn two_abandonable_runs(decisions: usize) -> (QueryManager, Vec<ToolCall>) {
+    fn two_abandonable_runs(work: usize) -> (QueryManager, Vec<ToolCall>) {
         let source = "$f = 0\nq = Query(\"t\", {f: $f}, \"q\")\np = Query(\"u\", {f: $f}, \"p\")";
         let mut store = Store::default();
         store.set("$f", Some(Value::Num(0.0))).unwrap();
@@ -465,78 +441,48 @@ mod tests {
         assert_eq!(runs.len(), 2);
         store.set("$f", Some(Value::Num(1.0))).unwrap();
         evaluate(&mut manager, source, &store);
-        let work = manager.queries.capacity() + 4 * decisions;
         manager.limits = Limits::DEFAULT.with_work(work);
         (manager, runs)
     }
 
     #[test]
-    fn a_work_limit_for_one_decision_decides_the_last_supplied_call() {
-        // Review round 2 of #239: the batch walked every supplied call
-        // whatever the work limit. Each call decided costs four units: its
-        // decision and the moves removing calls makes of it. At a limit for
-        // one, the last call is decided and the first is kept, still
-        // pending, its entry left as it was.
-        let (mut batch, runs) = two_abandonable_runs(1);
-        let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
-        let looked = Cell::new(0usize);
-        batch.abandon_unperformed_calls(&mut calls, |id| {
-            looked.set(looked.get() + 1);
-            id
-        });
-        assert_eq!(looked.get(), 1, "one call decided");
-        assert!(!runs[1].id.is_pending(), "the last run is ended");
-        assert_eq!(calls.len(), 1, "the first run is kept");
-        assert!(calls[0] == runs[0].id && runs[0].id.is_pending());
-        // The same manager as ending the last run alone.
-        let (mut alone, alone_runs) = two_abandonable_runs(1);
-        assert!(alone.abandon_unperformed_call(&alone_runs[1].id));
-        assert_eq!(batch.snapshot_json(), alone.snapshot_json());
-        assert_eq!(batch.cache_entry_count(), alone.cache_entry_count());
-        assert!(
-            batch.owned_call(&runs[0].id).is_some(),
-            "its entry still holds it"
-        );
-        // A later batch with the work decides the kept call.
-        batch.abandon_unperformed_calls(&mut calls, |id| id);
-        assert!(calls.is_empty() && !runs[0].id.is_pending());
+    fn every_supplied_call_is_decided_at_any_work_limit() {
+        // #457 review: abandoning must never leave a held call undecided,
+        // to be sent to the host, because of the work limit. Its walks are
+        // a retirement's and go unpaid, so even no work decides every call,
+        // and the batch leaves the manager as ending each call alone does.
+        for work in [0, 1, 4, 64] {
+            let (mut batch, runs) = two_abandonable_runs(work);
+            let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
+            let looked = Cell::new(0usize);
+            batch.abandon_unperformed_calls(&mut calls, |id| {
+                looked.set(looked.get() + 1);
+                id
+            });
+            assert_eq!(looked.get(), 2, "work {work}");
+            assert!(calls.is_empty(), "work {work}");
+            assert!(runs.iter().all(|call| !call.id.is_pending()), "work {work}");
+            let (mut alone, alone_runs) = two_abandonable_runs(work);
+            for run in &alone_runs {
+                assert!(alone.abandon_unperformed_call(&run.id));
+            }
+            assert_eq!(batch.snapshot_json(), alone.snapshot_json());
+            assert_eq!(batch.cache_entry_count(), alone.cache_entry_count());
+        }
     }
 
     #[test]
-    fn calls_the_limit_leaves_undecided_are_neither_looked_at_nor_moved() {
-        // Review round 3 of #239: when the one decided call ended, draining
-        // it from the front shifted the 99,999 calls behind it, uncharged.
-        // Calls are decided from the end, so ending one moves only decided
-        // calls: the undecided front is not looked at and keeps its order.
-        let (mut many, runs) = two_abandonable_runs(1);
+    fn a_hundred_thousand_supplied_calls_keep_their_order() {
+        // The two runs, listed 50,000 times each at no work: the first of
+        // each ends, every later listing is already ended and is kept, in
+        // order, as abandoning each alone keeps it.
+        let (mut many, runs) = two_abandonable_runs(0);
         let mut calls: Vec<(usize, ToolCallId)> = (0..100_000)
             .map(|at| (at, runs[at % 2].id.clone()))
             .collect();
-        let looked = Cell::new(0usize);
-        many.abandon_unperformed_calls(&mut calls, |(at, id)| {
-            assert_eq!(*at, 99_999, "only the last call is looked at");
-            looked.set(looked.get() + 1);
-            id
-        });
-        assert_eq!(looked.get(), 1);
-        assert_eq!(calls.len(), 99_999);
-        assert!(calls.iter().map(|(at, _)| *at).eq(0..99_999));
-        assert!(runs[0].id.is_pending() && !runs[1].id.is_pending());
-    }
-
-    #[test]
-    fn no_work_for_the_walk_of_the_registrations_decides_nothing() {
-        let (mut none, runs) = two_abandonable_runs(0);
-        none.limits = Limits::DEFAULT.with_work(none.queries.capacity() - 1);
-        let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
-        none.abandon_unperformed_calls(&mut calls, |_| unreachable!("no work to decide a call"));
-        assert_eq!(calls.len(), 2);
-        assert!(runs.iter().all(|call| call.id.is_pending()));
-        // The walk paid for, but nothing left for a decision: still none.
-        let (mut walk_only, runs) = two_abandonable_runs(0);
-        let mut calls: Vec<ToolCallId> = runs.iter().map(|call| call.id.clone()).collect();
-        walk_only
-            .abandon_unperformed_calls(&mut calls, |_| unreachable!("no work to decide a call"));
-        assert!(runs.iter().all(|call| call.id.is_pending()));
+        many.abandon_unperformed_calls(&mut calls, |(_, id)| id);
+        assert_eq!(calls.len(), 99_998);
+        assert!(calls.iter().map(|(at, _)| *at).eq(2..100_000));
+        assert!(runs.iter().all(|call| !call.id.is_pending()));
     }
 }

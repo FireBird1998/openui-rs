@@ -25,11 +25,43 @@ pub(super) struct Walk {
     pub(super) credit: usize,
     /// What the walk is about to visit, move or copy.
     pub(super) size: usize,
+    /// The credit was an unpaid retirement's exemption, not a charge.
+    pub(super) exempt: bool,
 }
+
+/// The walks an unpaid retirement may leave unpaid (#457, ADR 0013 note of
+/// 2026-12-09). An exemption anywhere else fails [`assert_paid`].
+pub(super) const RETIREMENT_SITES: [&str; 17] = [
+    "copy",
+    "current readers",
+    "cache admission",
+    "mutation data",
+    "snapshot admission",
+    "body visits",
+    "withhold",
+    "release",
+    "stale readers",
+    "remembered",
+    "suspension",
+    "dispatch",
+    "projection",
+    "compare",
+    "diagnostics",
+    "abandon holders",
+    "abandon calls",
+];
 
 thread_local! {
     static WALKS: RefCell<Vec<Walk>> = const { RefCell::new(Vec::new()) };
     static CREDIT: RefCell<HashMap<&'static str, usize>> = RefCell::new(HashMap::new());
+    static EXEMPT: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+}
+
+/// A walk of `units` at `site` an unpaid retirement leaves unpaid: it
+/// credits the site as a charge would, marked as an exemption.
+pub(super) fn exempt(site: &'static str, units: usize) {
+    EXEMPT.with_borrow_mut(|e| e.insert(site));
+    paid(site, units);
 }
 
 /// A charge of `units` taken for walks at `site`.
@@ -56,7 +88,15 @@ pub(super) fn walking_part(site: &'static str, size: usize) {
         *credit = before.saturating_sub(size);
         before
     });
-    WALKS.with_borrow_mut(|w| w.push(Walk { site, credit, size }));
+    let exempt = EXEMPT.with_borrow(|e| e.contains(site));
+    WALKS.with_borrow_mut(|w| {
+        w.push(Walk {
+            site,
+            credit,
+            size,
+            exempt,
+        })
+    });
 }
 
 /// The walks a charge at `site` paid for are over: its unspent part is gone.
@@ -64,11 +104,27 @@ pub(super) fn done(site: &'static str) {
     CREDIT.with_borrow_mut(|c| {
         c.remove(site);
     });
+    EXEMPT.with_borrow_mut(|e| {
+        e.remove(site);
+    });
 }
 
 pub(super) fn take() -> Vec<Walk> {
     CREDIT.with_borrow_mut(HashMap::clear);
+    EXEMPT.with_borrow_mut(HashSet::clear);
     WALKS.with_borrow_mut(std::mem::take)
+}
+
+/// Every walk paid for before it started, or left unpaid only by an unpaid
+/// retirement at one of [`RETIREMENT_SITES`].
+pub(super) fn assert_all_paid_or_retired(walks: &[Walk]) {
+    for walk in walks {
+        assert!(walk.credit >= walk.size, "unpaid walk {walk:?}");
+        assert!(
+            !walk.exempt || RETIREMENT_SITES.contains(&walk.site),
+            "a walk outside the retirement's exemption went unpaid: {walk:?}"
+        );
+    }
 }
 
 /// The walks at `site` that broke rule 1, and how many walks there were.
@@ -203,7 +259,13 @@ fn sweep(
             id,
             outcome: outcome.clone(),
         });
-        walks.extend(take());
+        let taken = take();
+        // A delivery that admits data is no retirement: nothing goes unpaid.
+        assert!(
+            taken.iter().all(|w| !w.exempt),
+            "a data delivery at {work} left walks unpaid"
+        );
+        walks.extend(taken);
         match result {
             Ok(_) => accepted += 1,
             Err(_) => {
@@ -218,6 +280,7 @@ fn sweep(
 }
 
 fn assert_paid(walks: &[Walk], sites: &[&str]) {
+    assert_all_paid_or_retired(walks);
     for site in sites {
         let (unpaid, count) = unpaid(walks, site);
         assert!(count > 0, "the scenario never walked at {site}");
@@ -501,10 +564,11 @@ fn setting_extra_key_values_pays_for_its_walk() {
     assert_eq!(tight.extra_keys.get("t").map(|extra| extra.bytes), before);
 }
 
-/// Row `abandon_unperformed_call`: it looks for a current holder by walking
-/// the registrations. At a work limit below that walk it must not walk.
+/// Row `abandon_unperformed_call`: abandoning retires a call that admits no
+/// data, so it decides at any work limit, even one below its walk of the
+/// registrations, which goes unpaid as a named retirement exemption.
 #[test]
-fn abandoning_an_unperformed_call_pays_for_its_walk() {
+fn abandoning_an_unperformed_call_decides_at_any_work_limit() {
     let mut store = Store::default();
     store.set("$f", Some(Value::Num(0.0))).unwrap();
     let fillers: String = (0..64).map(|i| format!("\nf{i}=Query(\"f\")")).collect();
@@ -526,18 +590,13 @@ fn abandoning_an_unperformed_call_pays_for_its_walk() {
         .remove(0);
     store.set("$f", Some(Value::Num(1.0))).unwrap();
     evaluate(&mut m, &source, &store);
-    let capacity = m.queries.capacity();
-    let mut tight = m.candidate();
-    tight.limits = Limits::DEFAULT.with_work(capacity - 1);
+    m.limits = Limits::DEFAULT.with_work(0);
     take();
-    assert!(
-        !tight.abandon_unperformed_call(&run.id),
-        "a walk of {capacity} buckets ran on {} units",
-        capacity - 1
-    );
-    assert!(run.id.is_pending());
     assert!(m.abandon_unperformed_call(&run.id));
-    assert_paid(&take(), &["holders"]);
+    assert!(!run.id.is_pending());
+    let walks = take();
+    assert_paid(&walks, &["abandon holders"]);
+    assert!(walks.iter().all(|w| w.exempt));
 }
 
 /// A manager holding a delivered result, so its size memo is not empty.
@@ -768,74 +827,155 @@ fn every_held_call_is_decided_at_a_limit_both_programs_registered_at() {
     }
 }
 
-/// #457 review B1, the conflict reported rather than resolved: at the least
-/// work limit at which a program registers, a refused completion of a call
-/// it owes must settle, as on main, yet every walk retiring it is charged by
-/// its container first. Ignored: it fails, and the numbers it prints are
-/// the conflict. Run with `--ignored --nocapture`.
-#[test]
-#[ignore = "#457 review B1: rule 1 and 'a refusal always settles' conflict at small limits"]
-fn a_refused_completion_settles_at_the_limit_its_program_registered_at() {
-    let mut stranded = Vec::new();
-    for n in [1usize, 10, 100, 1000] {
-        for mutation in [false, true] {
-            let text: Vec<_> = (0..n)
-                .map(|i| {
-                    if mutation {
-                        format!("m{i}=Mutation(\"t{i}\")")
-                    } else {
-                        format!("q{i}=Query(\"t{i}\")")
-                    }
-                })
-                .collect();
-            let program = openui_lang::parse(&text.join("\n"), &lib(), None);
-            let registers = |work: usize| {
-                let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(work));
-                let calls = if mutation {
-                    m.register_mutations(&TreeInput::new(&program), &Store::default())
-                        .ok()?;
-                    m.fire_mutation("m0", None).ok()?.calls
-                } else {
-                    m.apply(QueryCommand::Evaluate {
-                        program: &program,
-                        store: &Store::default(),
-                    })
-                    .ok()?
-                    .calls
-                };
-                Some((m, calls))
-            };
-            let (mut low, mut high) = (0, 4_000_000);
-            while low < high {
-                let mid = low + (high - low) / 2;
-                if registers(mid).is_some() {
-                    high = mid
-                } else {
-                    low = mid + 1
-                }
-            }
-            let (mut m, calls) = registers(low).unwrap();
-            let id = &calls[0].id;
-            let settled = m
-                .complete_tool_call_refused(id, ResultLimit::Size(1))
-                .is_ok();
-            // What retiring it walks, charged exactly, at default limits.
-            let (mut free, calls) = registers(usize::MAX / 2).unwrap();
-            free.limits = Limits::DEFAULT;
-            free.complete_tool_call_refused(&calls[0].id, ResultLimit::Size(1))
+/// The ways a completion admits no data.
+#[derive(Clone, Copy, Debug)]
+enum Retirement {
+    Refused,
+    MissingResult,
+    Disposed,
+    Discarded,
+}
+
+/// A registered program's manager and the call it owes, prepared at default
+/// limits. For `Discarded` the call's registration is gone (a query moved to
+/// another key, or the mutation removed), so its payload is discarded.
+fn owed_call(n: usize, mutation: bool, kind: Retirement) -> (QueryManager, ToolCall) {
+    let discarded = matches!(kind, Retirement::Discarded);
+    if mutation {
+        let text: Vec<_> = (0..n).map(|i| format!("m{i}=Mutation(\"t{i}\")")).collect();
+        let program = openui_lang::parse(&text.join("\n"), &lib(), None);
+        let mut m = QueryManager::default();
+        m.register_mutations(&TreeInput::new(&program), &Store::default())
+            .unwrap();
+        let call = m.fire_mutation("m0", None).unwrap().calls.remove(0);
+        if discarded {
+            let empty = openui_lang::parse("", &lib(), None);
+            m.register_mutations(&TreeInput::new(&empty), &Store::default())
                 .unwrap();
-            let work = free.last_delivery_work().unwrap();
-            eprintln!(
-                "{} n {n}: registers at {low}; a refused completion there settles: {settled}; \
-                 retiring walks {} units, holding {}",
-                if mutation { "mutations" } else { "queries" },
-                work.walks,
-                work.walks + work.returned
-            );
-            if !settled || id.is_pending() {
-                stranded.push((mutation, n, low, work.walks));
+        }
+        return (m, call);
+    }
+    let text: Vec<_> = (0..n)
+        .map(|i| format!("q{i}=Query(\"t{i}\",{{f:$f}})"))
+        .collect();
+    let program = openui_lang::parse(&format!("$f = 0\n{}", text.join("\n")), &lib(), None);
+    let mut store = Store::default();
+    store.set("$f", Some(Value::Num(0.0))).unwrap();
+    let mut m = QueryManager::default();
+    let calls = m
+        .apply(QueryCommand::Evaluate {
+            program: &program,
+            store: &store,
+        })
+        .unwrap()
+        .calls;
+    if discarded {
+        store.set("$f", Some(Value::Num(1.0))).unwrap();
+        m.apply(QueryCommand::Evaluate {
+            program: &program,
+            store: &store,
+        })
+        .unwrap();
+    }
+    let call = calls.into_iter().find(|c| c.tool_name == "t0").unwrap();
+    (m, call)
+}
+
+/// The least work limit at which the program `owed_call` registers would
+/// register on a fresh manager.
+fn registration_minimum(n: usize, mutation: bool) -> usize {
+    let text: Vec<_> = (0..n)
+        .map(|i| {
+            if mutation {
+                format!("m{i}=Mutation(\"t{i}\")")
+            } else {
+                format!("q{i}=Query(\"t{i}\",{{f:$f}})")
+            }
+        })
+        .collect();
+    let program = openui_lang::parse(&format!("$f = 0\n{}", text.join("\n")), &lib(), None);
+    let registers = |work: usize| {
+        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(work));
+        if mutation {
+            m.register_mutations(&TreeInput::new(&program), &Store::default())
+                .is_ok()
+        } else {
+            m.apply(QueryCommand::Evaluate {
+                program: &program,
+                store: &Store::default(),
+            })
+            .is_ok()
+        }
+    };
+    let (mut low, mut high) = (0, 4_000_000);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if registers(mid) {
+            high = mid
+        } else {
+            low = mid + 1
+        }
+    }
+    low
+}
+
+/// #457 review B1, and the maintainer's ruling: a completion that admits no
+/// data settles at every work limit its program registered at, as on main
+/// and upstream. Its bookkeeping walks go unpaid (ADR 0013, note of
+/// 2026-12-09), each recognised by the walk probes as a named retirement
+/// exemption; any other unpaid walk fails. Every work limit from the
+/// program's registration minimum up to the work round 2 held back for
+/// such a completion, for 1, 10, 100 and 1,000 queries and mutations and
+/// each kind: refused, missing result, disposed manager, discarded payload.
+#[test]
+fn a_refused_completion_settles_at_the_limit_its_program_registered_at() {
+    for mutation in [false, true] {
+        for n in [1usize, 10, 100, 1000] {
+            let minimum = registration_minimum(n, mutation);
+            for kind in [
+                Retirement::Refused,
+                Retirement::MissingResult,
+                Retirement::Disposed,
+                Retirement::Discarded,
+            ] {
+                let (base, call) = owed_call(n, mutation, kind);
+                // What round 2 held back, and then charged, for it.
+                let held = base.bookkeeping_walk() + base.copy_walk() + base.queries.capacity();
+                for work in minimum..=held.max(minimum) {
+                    let mut m = base.candidate();
+                    m.limits = Limits::DEFAULT.with_work(work);
+                    call.id.0.consumed.store(false, Ordering::Relaxed);
+                    if matches!(kind, Retirement::Disposed) {
+                        // Disposing has no work allowance (row N1); only the
+                        // completion after it is measured.
+                        m.apply(QueryCommand::Dispose).unwrap();
+                    }
+                    take();
+                    let settled = match kind {
+                        Retirement::Refused => {
+                            m.complete_tool_call_refused(&call.id, ResultLimit::Size(1))
+                        }
+                        Retirement::MissingResult => {
+                            m.complete_tool_call(&call.id, ToolCallOutcome::MissingResult)
+                        }
+                        Retirement::Disposed => m.complete_tool_call(
+                            &call.id,
+                            ToolCallOutcome::Result(Value::Str("data".into())),
+                        ),
+                        Retirement::Discarded => m.complete_tool_call(
+                            &call.id,
+                            ToolCallOutcome::Result(Value::Str("data".into())),
+                        ),
+                    };
+                    let what = format!(
+                        "{} n {n} {kind:?} at {work} (registers from {minimum})",
+                        if mutation { "mutations" } else { "queries" }
+                    );
+                    assert!(settled.is_ok(), "{what}: {settled:?}");
+                    assert!(!call.id.is_pending(), "{what}: still pending");
+                    assert_all_paid_or_retired(&take());
+                }
             }
         }
     }
-    assert!(stranded.is_empty(), "stranded calls: {stranded:?}");
 }
