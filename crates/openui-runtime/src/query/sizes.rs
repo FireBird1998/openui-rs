@@ -118,6 +118,8 @@ pub(super) fn admit(
     if known.is_some() {
         // Every body is visited below: its identity probed and remembered.
         work.charge_walk("body visits", limits, bodies.len())?;
+        #[cfg(test)]
+        walk_tests::walking("body visits", bodies.len());
     }
     let mut room = limits.result_size();
     let mut next = HashMap::with_capacity(if memoize { bodies.len() } else { 0 });

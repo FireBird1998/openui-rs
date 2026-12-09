@@ -5,8 +5,10 @@
 - The query runtime charges every walk and move of its containers, and does
   nothing before a refusal (#457, closing #239 and #284). Each walk is
   charged to the command's work allowance before it runs, by the container:
-  a table's capacity, a list's length, the entries a removal shifts. A
-  delivery holds back, when it starts, the work that settles an admitted
+  a table's capacity, a list's length, the entries a removal shifts or a
+  rehash moves, and for a copy of the manager the bytes of every string it
+  duplicates (statement ids, mutation tool names and values, extra-key
+  values). A delivery holds back, when it starts, the work that settles an admitted
   outcome (the readers' error rows, the retry, releasing entries, suspending
   readers after a cut, dispatch and publication), and returns what it does
   not use before publication, so an admitted result still survives a cut. A
@@ -23,7 +25,13 @@
   projects and pays one unit to visit it again, and a delivery no longer
   serializes the snapshot: its JSON is built on the first read. A small
   completion beside 1 KiB, 100 KiB or 8 MiB held spent 4,129, 409,633 and
-  33,554,465 units of work; it now spends 55 in each case. A registration
+  33,554,465 units of work; it now spends 77 in each case. What still grows
+  with the data held, uncounted: the first read of the published JSON (a
+  draw's `snapshot_json`) and the snapshot rebuilt by commands without a
+  work allowance (Dispose, Invalidate, AdvanceClock, `request_owed_calls`,
+  `fire_mutation`) serialize every held body, and preparing every result as
+  a reference for a reader the completion wakes is charged in proportion to
+  all held results. A registration
   the host's read refuses no longer builds the published snapshot's lazy
   views. The session ends the calls it held for another program's
   registrations in one walk of the queries, deciding calls from the end of

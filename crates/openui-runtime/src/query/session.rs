@@ -154,6 +154,8 @@ impl QueryManager {
     /// A copy to stage a command on. Callers charge [`Self::copy_walk`]
     /// first (#457).
     pub(super) fn candidate(&self) -> Self {
+        #[cfg(test)]
+        walk_tests::walking("copy", walk_tests::copy_size(self));
         Self {
             reader_limit: self.reader_limit,
             readers: self.readers.clone(),
@@ -178,6 +180,8 @@ impl QueryManager {
             cache_limit: self.cache_limit,
             cache_bytes: self.cache_bytes,
             sizes: self.sizes.clone(),
+            id_bytes: self.id_bytes,
+            extra_bytes: self.extra_bytes,
         }
     }
 
@@ -198,7 +202,7 @@ impl QueryManager {
         if let Some(sizes) = admitted {
             self.sizes = sizes;
         }
-        book.charge_walk("release", limits, self.cache.capacity())?;
+        book.charge_walk("release", limits, self.release_walk())?;
         self.release_unreferenced();
         book.charge_walk("projection", limits, self.projection_walk())?;
         let mut snapshot = self.project_snapshot();
@@ -218,6 +222,18 @@ impl QueryManager {
         changed: bool,
         hidden_change: bool,
     ) -> QueryUpdate {
+        #[cfg(test)]
+        walk_tests::walking(
+            "diagnostics",
+            self.readers
+                .as_ref()
+                .map_or(0, |p| walk_tests::nodes_size(&p.nodes))
+                + previous
+                    .readers
+                    .as_ref()
+                    .map_or(0, |p| walk_tests::nodes_size(&p.nodes))
+                + self.timer_count(),
+        );
         QueryUpdate {
             next_refresh_due_ms: self.next_refresh_due_ms(),
             calls,
@@ -242,6 +258,8 @@ impl QueryManager {
         round_tests::snapshot_pass();
         // Every registered query is visited: charge the table's walk first.
         work.charge_walk("snapshot admission", self.limits, self.queries.capacity())?;
+        #[cfg(test)]
+        walk_tests::walking("snapshot admission", self.queries.capacity());
         let mut bodies = Vec::with_capacity(self.queries.len().saturating_mul(2));
         // Suspended queries project null and their separately admitted error row.
         for q in self.queries.values().filter(|q| !q.suspended()) {
@@ -318,6 +336,8 @@ impl QueryManager {
                     return Ok((0, 0));
                 };
                 work.charge_walk("holders", self.limits, self.queries.capacity())?;
+                #[cfg(test)]
+                walk_tests::walking("holders", self.queries.capacity());
                 Ok((
                     self.queries
                         .values()
@@ -404,6 +424,8 @@ impl QueryManager {
                         return Err(QueryCommandError::Limit(crate::admission::size_error()));
                     }
                     work.charge_walk("outcome names", limits, names.len())?;
+                    #[cfg(test)]
+                    walk_tests::walking("outcome names", names.len());
                     ToolOutcome::ToolNotFound(names.iter().map(String::as_str).collect())
                 }
                 ToolCallOutcome::McpError(text) => ToolOutcome::McpError(text),

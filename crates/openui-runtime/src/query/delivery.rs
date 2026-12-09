@@ -51,6 +51,8 @@ impl ToolDelivery<'_> {
                 // Whether a query still reads the key walks the registrations.
                 let walk = self.candidate.queries.capacity();
                 self.work.pay("remembered", limits, walk)?;
+                #[cfg(test)]
+                walk_tests::walking("remembered", self.candidate.queries.capacity());
                 self.candidate.take_remembered(call.key.clone())
             }
             None => None,
@@ -136,7 +138,7 @@ impl ToolDelivery<'_> {
         #[cfg_attr(not(feature = "query-audit"), allow(unused_variables))]
         let released = self.work.release_held();
         let calls = requests.dispatch(&mut self.candidate, remembered, Some(&mut self.work))?;
-        let walk = self.candidate.cache.capacity();
+        let walk = self.candidate.release_walk();
         self.work.charge_walk("release", limits, walk)?;
         self.candidate.release_unreferenced();
         #[cfg(feature = "query-audit")]
@@ -212,6 +214,11 @@ impl QueryManager {
         allowance: &mut work::Allowance,
     ) -> Result<(), QueryCommandError> {
         allowance.pay("suspension", self.limits, self.suspension_walk())?;
+        #[cfg(test)]
+        walk_tests::walking(
+            "suspension",
+            2 * self.queries.capacity() + walk_tests::nodes_size(&plan.nodes),
+        );
         let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut work = Vec::new();
         for node in plan.nodes.iter() {
@@ -375,7 +382,7 @@ impl QueryManager {
             // A previous-only entry may still own its pending call.
             candidate.complete(id, ToolOutcome::Result(None), holders.0, &mut work)?;
         }
-        work.pay("release", limits, candidate.cache.capacity())?;
+        work.pay("release", limits, candidate.release_walk())?;
         candidate.release_unreferenced();
         let query = matches!(id.0.target, CallTarget::Query(_));
         if !discard
@@ -400,6 +407,8 @@ impl QueryManager {
         let stale_readers = match candidate.readers.as_ref().filter(|_| query && alive) {
             Some(plan) => {
                 work.pay("stale readers", limits, plan.walk)?;
+                #[cfg(test)]
+                walk_tests::walking("stale readers", walk_tests::nodes_size(&plan.nodes));
                 plan.nodes.iter().any(|n| candidate.stale(n))
             }
             None => false,

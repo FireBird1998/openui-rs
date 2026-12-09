@@ -27,6 +27,9 @@ struct Cost {
     allocated: usize,
     /// Bytes of results prepared as references for re-evaluated readers.
     prepared: usize,
+    /// Bytes allocated by the draw's first read of the published JSON after
+    /// the completion. It is not counted work: no command pays for it.
+    read_allocated: usize,
 }
 
 fn call_for(calls: &mut Vec<ToolCall>, tool: &str) -> ToolCall {
@@ -94,6 +97,12 @@ fn small_completion_of(held: usize, extra: usize, extra_held: usize, reader: &st
     assert!(update.changed);
     assert!(!small.id.is_pending());
     assert_eq!(update.calls.len(), usize::from(!reader.is_empty()));
+    // The draw reads the JSON next. Before #284 the delivery had built it,
+    // counted; now this read builds it, uncounted, from every held body.
+    let before = test_alloc::allocated_bytes();
+    let json_len = m.snapshot_json().len();
+    let read_allocated = test_alloc::allocated_bytes() - before;
+    assert!(json_len > 0);
     assert_eq!(m.snapshot().get("small"), Some(&value));
     // The published view is still exact after the cheaper publication.
     let json = m.snapshot_json();
@@ -105,6 +114,7 @@ fn small_completion_of(held: usize, extra: usize, extra_held: usize, reader: &st
         publication: work.publication,
         allocated,
         prepared: work.prepared_bytes,
+        read_allocated,
     }
 }
 
@@ -118,8 +128,9 @@ fn a_small_completion_beside_1_kb_100_kb_and_8_mib_held() {
     for held in [KB, 100 * KB, 8 * MIB] {
         let cost = small_completion(held);
         println!(
-            "held {held} bytes: work {} (publication {}), allocated {} bytes",
-            cost.work, cost.publication, cost.allocated
+            "held {held} bytes: work {} (publication {}), allocated {} bytes; \
+             the draw's first JSON read then allocates {} bytes, uncounted",
+            cost.work, cost.publication, cost.allocated, cost.read_allocated
         );
     }
 }

@@ -252,6 +252,12 @@ pub struct QueryManager {
     // Measured sizes of the bodies the snapshot projects, reused by a
     // delivery's admission while they stay projected (#284).
     sizes: sizes::BodySizes,
+    // The bytes of the registrations' statement ids, which copying the
+    // manager duplicates in the table and again in the order (#457).
+    id_bytes: usize,
+    // The JSON bytes of every extra-key member, at least what copying the
+    // extra keys duplicates (#457).
+    extra_bytes: usize,
 }
 
 // Hash the admitted key text once. Registrations and pending calls share the
@@ -412,6 +418,8 @@ impl QueryManager {
             cache_limit: limits.result_size(),
             cache_bytes: 0,
             sizes: sizes::BodySizes::default(),
+            id_bytes: 0,
+            extra_bytes: 0,
         };
         manager.rebuild_snapshot();
         manager
@@ -489,9 +497,14 @@ impl QueryManager {
         // before it runs (#457).
         let refused = || QueryCommandError::Limit(crate::admission::size_error());
         let budget = work::Budget::new(limits);
-        if !budget.charge("extra keys", self.extra_keys.capacity()) {
+        // A removal's shrink moves the entries left.
+        let table = self.extra_keys.capacity() + self.extra_keys.len();
+        if !budget.charge("extra keys", table) {
             return Err(refused());
         }
+        #[cfg(test)]
+        walk_tests::walking_part("extra keys", self.extra_keys.capacity());
+        let start = budget.left();
         // The other members, their separating commas and the outer braces.
         let (mut used, others) = self
             .extra_keys
@@ -525,17 +538,33 @@ impl QueryManager {
             bytes = bytes.saturating_add(host_json_bytes(value, limits, room, &charge)?);
             admitted.push((name, value));
         }
-        if admitted.is_empty() {
-            self.extra_keys.remove(tool_name);
-            return Ok(());
+        // Copying the admitted values walks them again: as much again as
+        // reading them took, charged first.
+        let read = start.saturating_sub(budget.left());
+        if !budget.charge("extra key copies", read) {
+            return Err(refused());
         }
-        // A repeated name is evaluated as a repeated object literal key.
-        let fields = admitted
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), json_ast(value)))
-            .collect();
-        self.extra_keys
-            .insert(tool_name.to_owned(), ExtraKey { fields, bytes });
+        #[cfg(test)]
+        walk_tests::walking("extra key copies", read);
+        let replaced = if admitted.is_empty() {
+            let removed = self.extra_keys.remove(tool_name);
+            shrink_after_removal("extra keys", &mut self.extra_keys);
+            removed
+        } else {
+            // A repeated name is evaluated as a repeated object literal key.
+            let fields = admitted
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), json_ast(value)))
+                .collect();
+            self.extra_bytes = self.extra_bytes.saturating_add(bytes);
+            self.extra_keys
+                .insert(tool_name.to_owned(), ExtraKey { fields, bytes })
+        };
+        if let Some(old) = replaced {
+            self.extra_bytes = self.extra_bytes.saturating_sub(old.bytes);
+        }
+        #[cfg(test)]
+        walk_tests::done("extra keys");
         Ok(())
     }
 
@@ -701,6 +730,8 @@ impl QueryManager {
         // Every query in order and every mutation is visited (#457).
         let walk = self.order.len().saturating_add(self.mutations.order_len());
         work.charge_walk("results", self.limits, walk)?;
+        #[cfg(test)]
+        walk_tests::walking("results", self.order.len() + self.mutations.order_len());
         let mut results = JsObject::new();
         for id in &self.order {
             if let Some(data) = self.queries.get(id).and_then(|query| self.data(query)) {
@@ -729,26 +760,43 @@ impl QueryManager {
         book: &mut work::Allowance,
     ) -> Result<runs::QueryRequests, QueryCommandError> {
         // Removing the registrations no longer in the program walks the
-        // order and the table, a retained limit is looked for in the order
-        // again, and the clock removes, then reinstalls, its timers (#457).
+        // order and the table, and shrinking the table moves its entries; a
+        // retained limit is looked for in the order again; the clock removes
+        // its timers, takes them out and reinstalls them with the nodes'
+        // (#457).
         let (order, timers) = (self.order.len(), self.timer_count());
         book.charge_walk(
             "registrations",
             self.limits,
-            [order, order, self.queries.capacity(), timers, timers]
-                .into_iter()
-                .fold(0, usize::saturating_add),
+            [
+                order,
+                order,
+                self.queries.capacity(),
+                self.queries.len(),
+                timers,
+                timers,
+                timers,
+                self.clock.ids(),
+                nodes.len(),
+            ]
+            .into_iter()
+            .fold(0, usize::saturating_add),
         )?;
         let active = program
             .query_statements
             .iter()
             .map(|statement| statement.statement_id.as_str())
             .collect::<HashSet<_>>();
+        #[cfg(test)]
+        walk_tests::walking_part("registrations", self.order.len());
         self.order.retain(|id| active.contains(id.as_str()));
+        #[cfg(test)]
+        walk_tests::walking_part("registrations", self.queries.capacity());
         self.queries.retain(|id, query| {
             if active.contains(id.as_str()) {
                 return true;
             }
+            self.id_bytes = self.id_bytes.saturating_sub(id.len());
             drop_reference(&mut self.cache, &query.key);
             if let Some(key) = &query.previous {
                 drop_reference(&mut self.cache, key);
@@ -757,8 +805,10 @@ impl QueryManager {
         });
         // Walks are charged by capacity, and `retain` keeps every bucket:
         // let the capacity follow the entries down (#284 review).
-        shrink_after_removal(&mut self.queries);
+        shrink_after_removal("registrations", &mut self.queries);
         if self.reader_limit.is_some() {
+            #[cfg(test)]
+            walk_tests::walking_part("registrations", self.order.len());
             // Retry only the registrations we evaluated. An incomplete id
             // keeps its last registration, including its reason for being idle.
             for node in nodes {
@@ -787,7 +837,11 @@ impl QueryManager {
                 intervals.push((node.id.as_str(), node.interval.clone()));
             }
         }
+        #[cfg(test)]
+        walk_tests::walking_part("registrations", 2 * self.timer_count() + intervals.len());
         self.clock.reconcile(&active, intervals);
+        #[cfg(test)]
+        walk_tests::done("registrations");
         Ok(requests)
     }
 
@@ -806,6 +860,7 @@ impl QueryManager {
         let query = self.queries.entry(node.id.clone()).or_insert_with(|| {
             acquire = true;
             self.order.push(node.id.clone());
+            self.id_bytes = self.id_bytes.saturating_add(node.id.len());
             Query {
                 suspension: None,
                 waiting_for_other: false,
@@ -925,6 +980,8 @@ impl QueryManager {
         // Settling the readers walks the registrations, paid from the work
         // the delivery held back for it.
         work.pay("current readers", self.limits, self.queries.capacity())?;
+        #[cfg(test)]
+        walk_tests::walking("current readers", self.queries.capacity());
         let readers = self
             .queries
             .iter_mut()
@@ -960,9 +1017,12 @@ impl QueryManager {
 }
 
 /// Release a table's spare buckets once it holds under half its capacity,
-/// so a walk charged by capacity stays in proportion to the entries.
-fn shrink_after_removal<K: Eq + Hash, V>(table: &mut HashMap<K, V>) {
+/// so a walk charged by capacity stays in proportion to the entries. The
+/// rehash moves every entry: callers charge the table's length for it.
+fn shrink_after_removal<K: Eq + Hash, V>(_site: &'static str, table: &mut HashMap<K, V>) {
     if table.capacity() > table.len().saturating_mul(2) {
+        #[cfg(test)]
+        walk_tests::walking_part(_site, table.len());
         table.shrink_to_fit();
     }
 }

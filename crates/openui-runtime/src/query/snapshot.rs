@@ -43,6 +43,8 @@ impl Snapshot {
             return Ok(true);
         }
         work.charge_walk("compare", limits, self.fields.len())?;
+        #[cfg(test)]
+        walk_tests::walking_part("compare", self.fields.len());
         let mut ambiguous = Vec::new();
         for ((id, a), (old_id, b)) in self.fields.iter().zip(previous.fields.iter()) {
             if id != old_id {
@@ -54,6 +56,8 @@ impl Snapshot {
             if matches!(id.as_str(), "__openui_loading" | "__openui_refetching") {
                 if let Value::Arr(list) = a.as_ref() {
                     work.charge_walk("compare", limits, list.len())?;
+                    #[cfg(test)]
+                    walk_tests::walking_part("compare", list.len());
                 }
                 if a != b {
                     return Ok(true);
@@ -66,6 +70,8 @@ impl Snapshot {
                     return Ok(true);
                 }
                 work.charge_walk("compare", limits, a.len())?;
+                #[cfg(test)]
+                walk_tests::walking_part("compare", a.len());
                 for (a, b) in a.iter().zip(b.iter()) {
                     if !shared_value(a, b) {
                         ambiguous.push((a, b));
@@ -75,6 +81,8 @@ impl Snapshot {
                 ambiguous.push((a.as_ref(), b.as_ref()));
             }
         }
+        #[cfg(test)]
+        walk_tests::done("compare");
         let changed = different_values(ambiguous, limits, work)?;
         if !changed && share {
             // The raw view can still differ (for example, -0 and +0).
@@ -156,6 +164,8 @@ impl QueryManager {
 
     /// The caller charges [`Self::projection_walk`] first (#457).
     pub(super) fn project_snapshot(&self) -> Snapshot {
+        #[cfg(test)]
+        walk_tests::walking("projection", walk_tests::projection_size(self));
         let pending = self.pending_queries();
         let mut loading = Vec::new();
         let mut refetching = Vec::new();

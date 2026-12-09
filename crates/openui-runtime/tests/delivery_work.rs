@@ -177,11 +177,13 @@ fn assert_within(o: &Outcome, limit: usize) {
 // preparation of read versions and
 // 570 of the statement results (0.54x), on top of the cut cascade's own 1x
 // and the snapshot admissions, each on a counter of its own. At 350 bytes the
-// charged name walks still allow the setup to reach the final delivery.
+// charged name walks still allowed the setup to reach the final delivery;
+// since #457 holds back each delivery's bookkeeping walks and charges the
+// strings a copy duplicates, 200 bytes is the largest that still does.
 #[test]
 fn a_small_limit_cuts_the_delivery_within_the_limit() {
     let limit = 10_000;
-    let o = run(12, 350, Limits::DEFAULT.with_work(limit), None);
+    let o = run(12, 200, Limits::DEFAULT.with_work(limit), None);
     assert_within(&o, limit);
 }
 
@@ -229,7 +231,7 @@ fn the_worst_total_of_one_delivery_is_at_most_the_limit() {
     let limit = 10_000;
     let mut worst = 0usize;
     for n in [1, 2, 4, 8, 12] {
-        for big in [10, 100, 200, 350] {
+        for big in [10, 100, 150, 200] {
             let o = run(n, big, Limits::DEFAULT.with_work(limit), None);
             assert!(o.work.spent <= limit, "n {n} big {big}: {}", o.work.spent);
             assert!(o.work.prepared_bytes <= o.work.spent);
@@ -348,7 +350,12 @@ fn the_only_charged_excess_over_w_is_the_suspended_readers_error_listing() {
             // The source's result admitted, as at the old limits.
             (m.snapshot().get("a") == Some(&value)).then_some(m)
         });
-        println!("n {n}: delivered from a work limit of {limit}");
+        // Pinned, so a rise in the delivery's cost fails here.
+        assert_eq!(
+            limit,
+            if n == 1 { 108 } else { 50_000 },
+            "n {n} delivered from {limit}"
+        );
         assert!(matches!(
             m.reader_diagnostic(),
             Some(ReaderDiagnostic::PropagationLimit(_))
@@ -439,6 +446,9 @@ fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
         run(count, limit).filter(|(m, _, _)| m.reader_diagnostic().is_none())
     });
     assert_eq!(work.spent - work.publication - work.walks, LIMIT);
+    // Pinned, so a rise in the delivery's cost fails here: 4B + 5 ordinary
+    // units and 7,214 for the walks and the work held back for them.
+    assert_eq!(limit, 72_755, "128 readers delivered uncut from {limit}");
     assert!(pending.iter().all(|c| c.id.is_pending()));
     drop(m);
     let (m, work, pending) = run(count, limit - 1).unwrap();
@@ -447,14 +457,6 @@ fn readers_share_one_paid_string_comparison_on_an_unchanged_refetch() {
         m.reader_diagnostic(),
         Some(ReaderDiagnostic::PropagationLimit(_))
     ));
-    eprintln!(
-        "DEBUG limit {limit} failed {:?} pending {:?} work {work:?}",
-        m.failed_query_ids().len(),
-        pending
-            .iter()
-            .map(|c| c.id.is_pending())
-            .collect::<Vec<_>>()
-    );
     assert!(pending.iter().all(|c| !c.id.is_pending()));
     assert_eq!(
         m.failed_query_ids(),
@@ -576,14 +578,15 @@ fn default_limit_refetch_charges_raw_text_and_the_previous_reader_values() {
         text.push_str(&format!("\nr{i}=Query(\"r\",{{v:s==null}})"));
     }
     let p = parse(&text, &Library::from_json_schema(&JsonValue::Null), None);
-    // 31,602 / 31,603 / 31,635 / 31,636 before #457. The cut is 71 bytes
+    // 31,602 / 31,603 / 31,635 / 31,636 before #457. The cut is 37 bytes
     // higher: the held body is no longer measured again on every delivery
-    // (#284), and the walks of the 2,001 registrations are now charged.
+    // (#284), and the walks of the 2,001 registrations and the strings each
+    // copy duplicates are now charged.
     for (previous, cut) in [
-        (31_673, false),
-        (31_674, true),
-        (31_706, true),
-        (31_707, true),
+        (31_639, false),
+        (31_640, true),
+        (31_672, true),
+        (31_673, true),
     ] {
         let mut m = QueryManager::default();
         let mut calls = Calls::new();
@@ -729,9 +732,11 @@ fn missing_tool_validation_and_hint_text_spend_delivery_work() {
 fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balance() {
     // Before #284 a delivery serialized the published snapshot eagerly, on
     // what its balance had left: the eight retained results spent up to all
-    // 1,024 units. Now the flat JSON is built on its first read, so the
-    // ninth delivery's publication walks the snapshot's lists and spends
-    // nothing on the retained bodies, whatever their size.
+    // 1,024 units. The limit is 2,048 now: setting up eight 900-byte results
+    // also pays each delivery's bookkeeping walks (#457). The flat JSON is
+    // built on its first read, so the ninth delivery's publication walks the
+    // snapshot's lists and spends nothing on the retained bodies, whatever
+    // their size.
     let library = Library::from_json_schema(&JsonValue::Null);
     let mut spent = Vec::new();
     let statements = (0..9)
@@ -742,7 +747,7 @@ fn publication_of_eight_retained_mutation_results_spends_only_the_delivery_balan
     let source = parse("s=Query(\"s\")", &library, None);
     for bytes in [8, 256, 900] {
         let store = Store::default();
-        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(1024));
+        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(2048));
         let receipt = m
             .apply(QueryCommand::Evaluate {
                 program: &source,
