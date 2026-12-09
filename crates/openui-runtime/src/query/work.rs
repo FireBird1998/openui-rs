@@ -18,6 +18,8 @@ pub(super) struct Allowance {
     left: usize,
     // Work held back for the bookkeeping walks, already debited.
     held: usize,
+    // An unpaid retirement: see [`Allowance::retire_unpaid`].
+    retiring: bool,
     #[cfg(feature = "query-audit")]
     audit: DeliveryWork,
 }
@@ -55,6 +57,7 @@ impl Allowance {
         Self {
             left,
             held: 0,
+            retiring: false,
             #[cfg(feature = "query-audit")]
             audit: DeliveryWork {
                 limit: left,
@@ -150,6 +153,59 @@ impl Allowance {
         Ok(())
     }
 
+    /// Make this an unpaid retirement (#457, ADR 0013 note of 2026-12-09):
+    /// a completion that admits no data (a refused result, a discarded
+    /// payload, a missing result, a disposed manager) retires its call at
+    /// any work limit its program registered at. Its bookkeeping walks, the
+    /// ones made through [`Self::retirement_walk`] and
+    /// [`Self::retirement_pay`], are a fixed number of single passes over
+    /// tables the registered program bounds, and go unpaid. Every other
+    /// charge on this allowance is still taken.
+    pub(super) fn retire_unpaid(&mut self) {
+        self.retiring = true;
+    }
+
+    /// Whether this is an unpaid retirement.
+    pub(super) fn retiring(&self) -> bool {
+        self.retiring
+    }
+
+    /// A bookkeeping walk of a retirement: unpaid in an unpaid retirement,
+    /// otherwise [`Self::charge_walk`].
+    pub(super) fn retirement_walk(
+        &mut self,
+        site: &'static str,
+        limits: Limits,
+        units: usize,
+    ) -> Result<(), QueryCommandError> {
+        if self.retiring {
+            #[cfg(test)]
+            walk_tests::exempt(site, units);
+            #[cfg(not(test))]
+            let _ = site;
+            return Ok(());
+        }
+        self.charge_walk(site, limits, units)
+    }
+
+    /// A held bookkeeping walk of a retirement: unpaid in an unpaid
+    /// retirement, otherwise [`Self::pay`].
+    pub(super) fn retirement_pay(
+        &mut self,
+        site: &'static str,
+        limits: Limits,
+        units: usize,
+    ) -> Result<(), QueryCommandError> {
+        if self.retiring {
+            #[cfg(test)]
+            walk_tests::exempt(site, units);
+            #[cfg(not(test))]
+            let _ = site;
+            return Ok(());
+        }
+        self.pay(site, limits, units)
+    }
+
     /// Return the work held back and not spent to the balance.
     pub(super) fn release_held(&mut self) -> usize {
         let held = self.held;
@@ -164,6 +220,7 @@ impl Allowance {
     }
 
     /// The balance left, held work excluded.
+    #[cfg(feature = "query-audit")]
     pub(super) fn left(&self) -> usize {
         self.left
     }

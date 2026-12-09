@@ -15,10 +15,17 @@
   registration and `register_mutations` charge their walks to an allowance
   of their own, as their snapshot admission already had; `register_mutations`
   now stages on a copy, so a refused one changes nothing.
-  `discards_tool_outcome`, `set_extra_key_values` and
-  `abandon_unperformed_call` charge their walk to the work limit, and
-  refuse (the last returns false) when it cannot pay. Tables shrink after
+  `discards_tool_outcome` and `set_extra_key_values` charge their walks to
+  the work limit, and refuse when it cannot pay. Tables shrink after
   removals, so a small program after a large one walks a small table.
+
+  One exemption (ADR 0013, note of 2026-12-09): retiring a call always
+  settles at any work limit its program registered at, as on main and
+  upstream. A completion that admits no data (a refused result, including
+  a driver's fallback to `complete_refused`, a discarded payload, a missing
+  result, a disposed manager; queries and mutations) and abandoning an
+  unperformed call run their bookkeeping walks unpaid: single passes over
+  tables the registered program bounds, never over result data.
 
   A completion no longer costs in proportion to all the result data held
   (#284). Admission remembers the measured size of each body the snapshot
@@ -34,9 +41,8 @@
   all held results. A registration
   the host's read refuses no longer builds the published snapshot's lazy
   views. The session ends the calls it held for another program's
-  registrations in one walk of the queries, deciding calls from the end of
-  the list so that the work limit's undecided calls are neither read nor
-  moved (#239). The hidden `DeliveryWork` record gains `walks` and
+  registrations in one walk of the queries, deciding every call whatever
+  the work limit (#239). The hidden `DeliveryWork` record gains `walks` and
   `returned`.
 
 - The parser writes a library default built in Rust whole at any depth

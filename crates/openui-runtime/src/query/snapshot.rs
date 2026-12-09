@@ -42,7 +42,7 @@ impl Snapshot {
         if self.fields.len() != previous.fields.len() {
             return Ok(true);
         }
-        work.charge_walk("compare", limits, self.fields.len())?;
+        work.retirement_walk("compare", limits, self.fields.len())?;
         #[cfg(test)]
         walk_tests::walking_part("compare", self.fields.len());
         let mut ambiguous = Vec::new();
@@ -55,7 +55,7 @@ impl Snapshot {
             }
             if matches!(id.as_str(), "__openui_loading" | "__openui_refetching") {
                 if let Value::Arr(list) = a.as_ref() {
-                    work.charge_walk("compare", limits, list.len())?;
+                    work.retirement_walk("compare", limits, list.len())?;
                     #[cfg(test)]
                     walk_tests::walking_part("compare", list.len());
                 }
@@ -69,7 +69,7 @@ impl Snapshot {
                 if a.len() != b.len() {
                     return Ok(true);
                 }
-                work.charge_walk("compare", limits, a.len())?;
+                work.retirement_walk("compare", limits, a.len())?;
                 #[cfg(test)]
                 walk_tests::walking_part("compare", a.len());
                 for (a, b) in a.iter().zip(b.iter()) {

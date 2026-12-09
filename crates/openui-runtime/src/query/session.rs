@@ -257,7 +257,7 @@ impl QueryManager {
         #[cfg(test)]
         round_tests::snapshot_pass();
         // Every registered query is visited: charge the table's walk first.
-        work.charge_walk("snapshot admission", self.limits, self.queries.capacity())?;
+        work.retirement_walk("snapshot admission", self.limits, self.queries.capacity())?;
         #[cfg(test)]
         walk_tests::walking("snapshot admission", self.queries.capacity());
         let mut bodies = Vec::with_capacity(self.queries.len().saturating_mul(2));

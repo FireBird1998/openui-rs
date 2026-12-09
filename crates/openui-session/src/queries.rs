@@ -949,4 +949,75 @@ u=Query("u")"#,
             .unwrap();
         assert_eq!(TABLE_BUILDS.get(), 1);
     }
+
+    /// #457 review B1 and the maintainer's ruling: a driver's terminal
+    /// delivery always retires the call at any work limit its program
+    /// registered at. A result the limit cannot admit makes
+    /// `complete_tool_call_json` refuse with `LimitExceeded`, and
+    /// `finish_tool_call_json` then falls back to `complete_refused`, which
+    /// admits no data and so settles: its bookkeeping walks go unpaid (ADR
+    /// 0013, note of 2026-12-09).
+    #[test]
+    fn a_drivers_terminal_delivery_settles_at_the_limit_its_program_registered_at() {
+        let schema = serde_json::json!({"$defs":{}});
+        let lib = Arc::new(ComponentLibrary {
+            inner: Arc::new(openui_lang::Library::from_json_schema(&schema)),
+            schema: Arc::new(schema),
+            defined: None,
+        });
+        let refs = PreparedReferenceValues::owned_with_limits(
+            openui_lang::JsObject::new(),
+            Limits::DEFAULT,
+        );
+        let mut fell_back = false;
+        for n in [1usize, 10, 100, 1000] {
+            let text: Vec<_> = (0..n).map(|i| format!("q{i}=Query(\"t{i}\")")).collect();
+            let inner = Arc::new(openui_lang::parse(&text.join("\n"), &lib.inner, None));
+            let program = Arc::new(ParsedProgram {
+                json_bytes: inner.to_json().len() as u64,
+                inner,
+            });
+            // A session at `work` and the calls its registration started.
+            let session = |work: usize| {
+                let limits = RuntimeLimits {
+                    evaluation: ParseLimits {
+                        work: Some(work as u64),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut s = SessionCore::new(lib.clone(), None, limits).unwrap();
+                s.attach_tool_provider(&refs).unwrap();
+                s.replace_program(&refs, program.clone(), None, None, true)
+                    .ok()?;
+                let calls = s.take_query_update().calls;
+                (calls.len() == n).then_some((s, calls))
+            };
+            let (mut low, mut high) = (0, 4_000_000);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if session(mid).is_some() {
+                    high = mid
+                } else {
+                    low = mid + 1
+                }
+            }
+            let json = format!(r#"{{"value":"{}"}}"#, "x".repeat(64));
+            for work in [low, low + 1, low + 2 * n + 64] {
+                let (mut probe, calls) = session(work).unwrap();
+                fell_back |= matches!(
+                    probe.complete_tool_call_json(&calls[0].id, &json),
+                    Err(OpenUiError::LimitExceeded { .. })
+                );
+                let (mut s, calls) = session(work).unwrap();
+                s.finish_tool_call_json(&calls[0].id, &json)
+                    .unwrap_or_else(|e| panic!("n {n} at {work}: {e:?}"));
+                assert!(!calls[0].id.is_pending(), "n {n} at {work}: still pending");
+            }
+        }
+        assert!(
+            fell_back,
+            "no case reached the fallback to complete_refused"
+        );
+    }
 }

@@ -90,6 +90,8 @@ pub(super) fn admit(
     let size = result_limit(limits);
     let depth = limits.depth();
     let walked = std::cell::Cell::new(0usize);
+    // In an unpaid retirement the walks that settle the call go unpaid.
+    let retiring = work.retiring();
     let admitted = work
         .phase(limits, |eval| {
             let charge = |units| eval.charge_work(units);
@@ -108,6 +110,11 @@ pub(super) fn admit(
                 _ => return Ok(None),
             };
             let walk = |site, units| {
+                if retiring {
+                    #[cfg(test)]
+                    walk_tests::exempt(site, units);
+                    return true;
+                }
                 let paid = work::charge_walk_in(eval, site, units);
                 if paid {
                     walked.set(walked.get().saturating_add(units));

@@ -50,7 +50,7 @@ impl ToolDelivery<'_> {
             Some(call) => {
                 // Whether a query still reads the key walks the registrations.
                 let walk = self.candidate.queries.capacity();
-                self.work.pay("remembered", limits, walk)?;
+                self.work.retirement_pay("remembered", limits, walk)?;
                 #[cfg(test)]
                 walk_tests::walking("remembered", self.candidate.queries.capacity());
                 self.candidate.take_remembered(call.key.clone())
@@ -139,28 +139,36 @@ impl ToolDelivery<'_> {
         let released = self.work.release_held();
         let calls = requests.dispatch(&mut self.candidate, remembered, Some(&mut self.work))?;
         let walk = self.candidate.release_walk();
-        self.work.charge_walk("release", limits, walk)?;
+        self.work.retirement_walk("release", limits, walk)?;
         self.candidate.release_unreferenced();
         #[cfg(feature = "query-audit")]
         let before_publication = (self.work.audit().spent, self.work.audit().walks);
         let mut changed = false;
         let mut hidden_change = false;
         if self.rebuild_snapshot || !calls.is_empty() {
-            hidden_change = self.candidate.mutations.hidden_changed_in(
+            let retiring = self.work.retiring();
+            // A retirement cannot be refused by its publication: a
+            // comparison it has no work left to make reports a change.
+            let compared = |result: Result<bool, QueryCommandError>| match result {
+                Err(QueryCommandError::Limit(_)) if retiring => Ok(true),
+                result => result,
+            };
+            hidden_change = compared(self.candidate.mutations.hidden_changed_in(
                 &self.manager.mutations,
                 limits,
                 &mut self.work,
-            )?;
+            ))?;
             let walk = self.candidate.projection_walk();
-            self.work.charge_walk("projection", limits, walk)?;
+            self.work.retirement_walk("projection", limits, walk)?;
             let mut snapshot = self.candidate.project_snapshot();
-            changed = snapshot.changed(&self.manager.snapshot, limits, &mut self.work, true)?;
+            changed =
+                compared(snapshot.changed(&self.manager.snapshot, limits, &mut self.work, true))?;
             // The flat JSON view is built on its first read, not here: a
             // delivery costs what changed, not every held body again (#284).
             self.candidate.snapshot = Arc::new(snapshot);
         }
         let walk = self.candidate.diagnostics_walk(self.manager);
-        self.work.charge_walk("diagnostics", limits, walk)?;
+        self.work.retirement_walk("diagnostics", limits, walk)?;
         let update =
             self.candidate
                 .update_after_publication(calls, self.manager, changed, hidden_change);
@@ -213,7 +221,7 @@ impl QueryManager {
         limit: LimitError,
         allowance: &mut work::Allowance,
     ) -> Result<(), QueryCommandError> {
-        allowance.pay("suspension", self.limits, self.suspension_walk())?;
+        allowance.retirement_pay("suspension", self.limits, self.suspension_walk())?;
         #[cfg(test)]
         walk_tests::walking(
             "suspension",
@@ -305,8 +313,12 @@ impl QueryManager {
         self.check_call(id)?;
         let limits = self.limits;
         let mut work = work::Allowance::new(limits);
-        work.hold(limits, self.bookkeeping_walk())?;
         let alive = id.0.lifecycle.strong_count() != 0 && !self.disposed;
+        // The holder count walks the registrations by their capacity. It is
+        // charged, and it can always be paid: every registration that left
+        // this table charged twice its capacity to an allowance of the same
+        // work limit when it projected the snapshot, and no other command
+        // adds a registration.
         let holders = if alive {
             self.delivery_holders_in(id, &mut work)?
         } else {
@@ -314,6 +326,14 @@ impl QueryManager {
         };
         let discard = holders.0 == 0;
         let outcome = outcome(discard, &mut work)?;
+        if refusal.is_some() || !alive || discard || matches!(outcome, ToolOutcome::Result(None)) {
+            // A completion that admits no data settles at any work limit its
+            // program registered at, as upstream's always does: its
+            // bookkeeping walks go unpaid (ADR 0013, note of 2026-12-09).
+            work.retire_unpaid();
+        } else {
+            work.hold(limits, self.bookkeeping_walk())?;
+        }
         let owned = self.owned_call(id);
         if let Some(call) = &owned {
             // A delivery pays for its data-derived lookup once. All preflight,
@@ -321,7 +341,7 @@ impl QueryManager {
             let (_, flags) = work.phase(limits, |eval| eval.charge_work(call.key.work));
             check_cuts(flags)?;
         }
-        work.charge_walk("copy", limits, self.copy_walk())?;
+        work.retirement_walk("copy", limits, self.copy_walk())?;
         let mut candidate = self.candidate();
         let mut refused = None;
         let mut rebuild_snapshot = false;
@@ -348,7 +368,7 @@ impl QueryManager {
                     let errors_fit = if success && refused.is_none() {
                         // Undo just the staged success. The receipt is still live.
                         let limit = ResultLimit::Snapshot(results::result_limit(limits));
-                        work.pay("copy", limits, self.copy_walk())?;
+                        work.retirement_pay("copy", limits, self.copy_walk())?;
                         candidate = self.candidate();
                         candidate.complete(
                             id,
@@ -373,7 +393,7 @@ impl QueryManager {
                     if !errors_fit && let Some(call) = &owned {
                         // No data changed. Hiding the new errors restores at least
                         // as much room as there was before the delivery.
-                        work.pay("withhold", limits, candidate.queries.capacity())?;
+                        work.retirement_pay("withhold", limits, candidate.queries.capacity())?;
                         candidate.withhold_errors(&call.key);
                     }
                 }
@@ -382,7 +402,7 @@ impl QueryManager {
             // A previous-only entry may still own its pending call.
             candidate.complete(id, ToolOutcome::Result(None), holders.0, &mut work)?;
         }
-        work.pay("release", limits, candidate.release_walk())?;
+        work.retirement_pay("release", limits, candidate.release_walk())?;
         candidate.release_unreferenced();
         let query = matches!(id.0.target, CallTarget::Query(_));
         if !discard
@@ -406,7 +426,7 @@ impl QueryManager {
         // held work. The host may ask again and finishing asks again.
         let stale_readers = match candidate.readers.as_ref().filter(|_| query && alive) {
             Some(plan) => {
-                work.pay("stale readers", limits, plan.walk)?;
+                work.retirement_pay("stale readers", limits, plan.walk)?;
                 #[cfg(test)]
                 walk_tests::walking("stale readers", walk_tests::nodes_size(&plan.nodes));
                 plan.nodes.iter().any(|n| candidate.stale(n))

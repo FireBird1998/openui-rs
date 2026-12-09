@@ -979,7 +979,7 @@ impl QueryManager {
         entry.pending = None;
         // Settling the readers walks the registrations, paid from the work
         // the delivery held back for it.
-        work.pay("current readers", self.limits, self.queries.capacity())?;
+        work.retirement_pay("current readers", self.limits, self.queries.capacity())?;
         #[cfg(test)]
         walk_tests::walking("current readers", self.queries.capacity());
         let readers = self
