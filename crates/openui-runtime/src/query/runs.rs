@@ -43,6 +43,8 @@ impl QueryRequests {
         if let Some(work) = work {
             work.charge_walk("dispatch", manager.limits, manager.queries.capacity())?;
         }
+        #[cfg(test)]
+        walk_tests::walking("dispatch", manager.queries.capacity());
         let current: HashSet<_> = manager
             .queries
             .values()
@@ -144,7 +146,23 @@ impl QueryManager {
         // As a registration: its bookkeeping walks (the failed ids, the
         // copy, publication) are charged to an allowance of their own (#457).
         let mut book = work::Allowance::new(self.limits);
-        book.charge_walk("failed ids", self.limits, self.order.len())?;
+        // The failed ids are found in the order and copied (#457).
+        book.charge_walk(
+            "failed ids",
+            self.limits,
+            self.order.len().saturating_add(self.id_bytes),
+        )?;
+        #[cfg(test)]
+        walk_tests::walking(
+            "failed ids",
+            self.order.len()
+                + self
+                    .order
+                    .iter()
+                    .filter(|id| self.queries.get(*id).is_some_and(|q| q.error.is_some()))
+                    .map(String::len)
+                    .sum::<usize>(),
+        );
         let failed = self.failed_query_ids();
         let ids: Vec<_> = failed.iter().map(String::as_str).collect();
         let Some(mut plan) = self
@@ -269,10 +287,15 @@ impl QueryManager {
         if work
             .charge_walk("holders", self.limits, self.queries.capacity())
             .is_err()
-            || self
-                .queries
-                .values()
-                .any(|query| !query.suspended() && query.key == pending.key)
+        {
+            return false;
+        }
+        #[cfg(test)]
+        walk_tests::walking("holders", self.queries.capacity());
+        if self
+            .queries
+            .values()
+            .any(|query| !query.suspended() && query.key == pending.key)
         {
             return false;
         }
@@ -320,6 +343,8 @@ impl QueryManager {
         {
             return;
         }
+        #[cfg(test)]
+        walk_tests::walking("holders", self.queries.capacity());
         let current: HashSet<CacheKey> = self
             .queries
             .values()
@@ -328,7 +353,11 @@ impl QueryManager {
             .collect();
         // The decided calls are the last `decided`: taking them off the end
         // moves no other call.
+        #[cfg(test)]
+        walk_tests::walking_part("decided calls", decided);
         let mut tail = calls.split_off(calls.len() - decided);
+        #[cfg(test)]
+        walk_tests::walking_part("decided calls", 2 * tail.len());
         tail.retain(|call| {
             let id = id(call);
             match self.unperformed(id).filter(|p| !current.contains(&p.key)) {
@@ -339,7 +368,11 @@ impl QueryManager {
                 None => true,
             }
         });
+        #[cfg(test)]
+        walk_tests::walking_part("decided calls", tail.len());
         calls.append(&mut tail);
+        #[cfg(test)]
+        walk_tests::done("decided calls");
     }
 
     // The query call `id` names, if it is this manager's, not completed, and

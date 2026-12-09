@@ -985,7 +985,11 @@ fn a_cascade_charges_probes_of_unchanged_readers_by_statement_id_length() {
         for i in 0..8 {
             source.push_str(&format!("\n{prefix}{i}=Query(\"w\",{{v:u}})"));
         }
-        let mut manager = QueryManager::with_limits(Limits::DEFAULT.with_work(6_000));
+        // 6,000 before #457: a delivery now also pays for copying the eight
+        // 513-byte ids (twice, in the table and the order) before its
+        // cascade, and holds back a second copy, so the long case first
+        // stages at 17,000; the short one is uncut from 4,000.
+        let mut manager = QueryManager::with_limits(Limits::DEFAULT.with_work(17_000));
         let mut receipts = Vec::new();
         let initial = register_readers(&mut manager, &source, &mut receipts);
         assert_eq!(initial.len(), 2);
@@ -1006,19 +1010,19 @@ fn a_cascade_charges_the_previous_string_when_the_source_version_changes() {
     // Both strings have no v property, so r makes the same initial call. The
     // refetch supplies the same object in both cases. Only the old string varies.
     // The raw result walk now costs another 1,029 units. The short refetch
-    // takes 10,516 units (14,512 before #457: the held results are no longer
-    // measured again on every delivery, and the walks of the manager's
-    // tables are charged), and the long one 511 more. W=9,754 cuts both and
-    // W=10,754 distinguishes the cost of the longer previous value, with the
+    // takes 10,541 units (14,512 before #457: the held results are no longer
+    // measured again on every delivery, and the walks and copies of the manager's
+    // tables are charged), and the long one 511 more. W=9,779 cuts both and
+    // W=10,779 distinguishes the cost of the longer previous value, with the
     // margins 13,750 and 14,750 had.
     let new_field = "y".repeat(1_024);
     let args = format!(r#"{{"v":"{new_field}"}}"#);
     let new_result = openui_lang::parse_json(&args).unwrap();
     for (work, previous, expect_cut) in [
-        (9_754, 1, true),
-        (9_754, 512, true),
-        (10_754, 1, false),
-        (10_754, 512, true),
+        (9_779, 1, true),
+        (9_779, 512, true),
+        (10_779, 1, false),
+        (10_779, 512, true),
     ] {
         let old_text = "x".repeat(previous);
         let mut manager = QueryManager::with_limits(Limits::DEFAULT.with_work(work));

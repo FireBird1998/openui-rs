@@ -769,7 +769,9 @@ mod tests {
         });
         let limits = RuntimeLimits {
             evaluation: ParseLimits {
-                work: Some(6000),
+                // 6,000 before #457: the delivery now also pays for copying the
+                // eight 513-byte ids before its cascade.
+                work: Some(17_000),
                 ..Default::default()
             },
             ..Default::default()
@@ -910,7 +912,8 @@ u=Query("u")"#,
         };
         let ordinary = run(None);
         assert_eq!(ordinary, ("downstream".into(), r#"{"v":7}"#.into()));
-        assert_eq!(run(Some(6000)), ordinary);
+        // 6,000 before #457 (see above).
+        assert_eq!(run(Some(17_000)), ordinary);
     }
 
     #[test]

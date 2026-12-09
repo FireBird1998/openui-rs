@@ -7,37 +7,67 @@
 //! 2. A refused command does nothing first: no walk it could not pay for,
 //!    and no change to live state, lazy views included.
 //!
-//! Each walk site reports itself here with its cost and the balance of the
-//! allowance that paid for it. A walk with no allowance, or with less work
-//! left than its cost, breaks rule 1.
+//! Two records meet here. Every charge credits its site with the units it
+//! took. Every walk reports, as it starts, the size of what it is about to
+//! walk, move or copy, measured here independently of the charge (a
+//! table's capacity, a list's length, the bytes a copy duplicates), and
+//! spends that much of its site's credit. A walk that finds less credit
+//! than its size was not paid for before it started: charged too little,
+//! by the item count instead of the container, after the walk, or not at
+//! all. Credit is per command: [`take`] clears it.
 use super::*;
 use std::cell::RefCell;
 
 #[derive(Clone, Debug)]
 pub(super) struct Walk {
     pub(super) site: &'static str,
-    /// The paying allowance's balance before the walk's charge, if any
-    /// allowance paid for it.
-    pub(super) left: Option<usize>,
-    pub(super) cost: usize,
+    /// The site's credit when the walk started.
+    pub(super) credit: usize,
+    /// What the walk is about to visit, move or copy.
+    pub(super) size: usize,
 }
 
 thread_local! {
     static WALKS: RefCell<Vec<Walk>> = const { RefCell::new(Vec::new()) };
+    static CREDIT: RefCell<HashMap<&'static str, usize>> = RefCell::new(HashMap::new());
 }
 
-/// A walk of `cost` units paid for by an allowance with `left` before it.
-pub(super) fn paid(site: &'static str, left: usize, cost: usize) {
-    WALKS.with_borrow_mut(|w| {
-        w.push(Walk {
-            site,
-            left: Some(left),
-            cost,
-        })
+/// A charge of `units` taken for walks at `site`.
+pub(super) fn paid(site: &'static str, units: usize) {
+    CREDIT.with_borrow_mut(|c| {
+        let credit = c.entry(site).or_default();
+        *credit = credit.saturating_add(units);
+    });
+}
+
+/// A walk at `site` of `size` units is starting, the only walk its charge
+/// pays for: what the charge left unspent cannot pay for a later walk.
+pub(super) fn walking(site: &'static str, size: usize) {
+    walking_part(site, size);
+    done(site);
+}
+
+/// A walk at `site` of `size` units is starting, one of several its charge
+/// pays for; [`done`] ends the group.
+pub(super) fn walking_part(site: &'static str, size: usize) {
+    let credit = CREDIT.with_borrow_mut(|c| {
+        let credit = c.entry(site).or_default();
+        let before = *credit;
+        *credit = before.saturating_sub(size);
+        before
+    });
+    WALKS.with_borrow_mut(|w| w.push(Walk { site, credit, size }));
+}
+
+/// The walks a charge at `site` paid for are over: its unspent part is gone.
+pub(super) fn done(site: &'static str) {
+    CREDIT.with_borrow_mut(|c| {
+        c.remove(site);
     });
 }
 
 pub(super) fn take() -> Vec<Walk> {
+    CREDIT.with_borrow_mut(HashMap::clear);
     WALKS.with_borrow_mut(std::mem::take)
 }
 
@@ -46,11 +76,66 @@ pub(super) fn unpaid(walks: &[Walk], site: &str) -> (Vec<Walk>, usize) {
     let at: Vec<_> = walks.iter().filter(|w| w.site == site).cloned().collect();
     let count = at.len();
     (
-        at.into_iter()
-            .filter(|w| w.left.is_none_or(|left| left < w.cost))
-            .collect(),
+        at.into_iter().filter(|w| w.credit < w.size).collect(),
         count,
     )
+}
+
+/// What copying `m` for a candidate duplicates, measured by walking it:
+/// every table's buckets and every list's entries, and the bytes of every
+/// string the copy duplicates (statement ids in the registrations, the
+/// order and the timers; mutation ids, tool names and string tool values;
+/// extra-key tool names, field names and string values).
+pub(super) fn copy_size(m: &QueryManager) -> usize {
+    let ids: usize = m.queries.keys().map(String::len).sum();
+    let order: usize = m.order.iter().map(String::len).sum();
+    let timers = m.clock.timer_ids();
+    let extra: usize = m
+        .extra_keys
+        .iter()
+        .map(|(tool, extra)| {
+            tool.len()
+                + extra
+                    .fields
+                    .iter()
+                    .map(|(name, ast)| {
+                        name.len()
+                            + match ast {
+                                Ast::Str(text) => text.len(),
+                                _ => 0,
+                            }
+                    })
+                    .sum::<usize>()
+        })
+        .sum();
+    m.queries.capacity()
+        + m.cache.capacity()
+        + m.order.len()
+        + m.mutations.capacity()
+        + m.mutations.order_len()
+        + m.extra_keys.capacity()
+        + m.timer_count()
+        + ids
+        + order
+        + timers
+        + m.mutations.measured_bytes()
+        + extra
+}
+
+/// What projecting `m`'s snapshot walks, measured by walking it.
+pub(super) fn projection_size(m: &QueryManager) -> usize {
+    let reads: usize = m
+        .queries
+        .values()
+        .filter(|q| !q.suspended() && q.waiting())
+        .map(|q| q.reads.len())
+        .sum();
+    2 * m.queries.capacity() + m.order.len() + reads + 2 * m.mutations.order_len()
+}
+
+/// A plan's nodes and their reads, measured by walking them.
+pub(super) fn nodes_size(nodes: &[Arc<Node>]) -> usize {
+    nodes.iter().map(|n| 1 + n.reads.len()).sum()
 }
 
 fn lib() -> openui_lang::Library {
@@ -138,8 +223,8 @@ fn assert_paid(walks: &[Walk], sites: &[&str]) {
         assert!(count > 0, "the scenario never walked at {site}");
         assert!(
             unpaid.is_empty(),
-            "{} of {count} walks at {site} ran with no allowance or less work left than \
-             their cost, first {:?}",
+            "{} of {count} walks at {site} started with less charged for them than \
+             their size, first {:?}",
             unpaid.len(),
             unpaid[0]
         );
@@ -577,4 +662,180 @@ fn a_small_registration_after_a_large_one_walks_and_pays_for_a_small_table() {
         live.1 - fresh.1 >= 3 * (live.0 - fresh.0),
         "{live:?} {fresh:?}"
     );
+}
+
+/// Row "stage a delivery", the copy (#457 review B2): copying the manager
+/// duplicates every string it holds, a mutation's tool name and its string
+/// value among them, so a delivery beside a long tool name pays for those
+/// bytes before the copy.
+#[test]
+fn copying_the_manager_pays_for_the_strings_it_duplicates() {
+    let spent = |n: usize| {
+        let tool = "x".repeat(n);
+        let program = openui_lang::parse(
+            &format!("s=Query(\"s\")\nm=Mutation(\"{tool}\")"),
+            &lib(),
+            None,
+        );
+        let mut m = QueryManager::default();
+        let calls = m
+            .apply(QueryCommand::Evaluate {
+                program: &program,
+                store: &Store::default(),
+            })
+            .unwrap()
+            .calls;
+        m.register_mutations(&TreeInput::new(&program), &Store::default())
+            .unwrap();
+        take();
+        m.apply(QueryCommand::Complete {
+            id: &call(&calls, "s").id,
+            outcome: ToolOutcome::ResultValue(&Value::Str("ok".into())),
+        })
+        .unwrap();
+        assert_paid(&take(), &["copy"]);
+        m.last_delivery_work().unwrap().spent
+    };
+    let (short, long) = (spent(10), spent(60_000));
+    // The tool name and its string value, at least once.
+    assert!(
+        long - short >= 2 * (60_000 - 10),
+        "a delivery spent {short} beside a 10-byte tool name and {long} beside 60,000"
+    );
+}
+
+/// The least work limit at which `program` registers on a fresh manager.
+fn least_registering(program: &openui_lang::ParseResult) -> usize {
+    let registers = |work: usize| {
+        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(work));
+        m.apply(QueryCommand::Evaluate {
+            program,
+            store: &Store::default(),
+        })
+        .is_ok()
+    };
+    let (mut low, mut high) = (0, 4_000_000);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if registers(mid) {
+            high = mid
+        } else {
+            low = mid + 1
+        }
+    }
+    low
+}
+
+/// #457 review F4: at any work limit at which both programs registered,
+/// ending the held calls of the first that the second no longer holds as
+/// current decides every one of them, so none is left to be sent to the
+/// host to perform. The batch charges one walk of the registrations and
+/// four units per call; a registration charges more than that for its
+/// own statements and tables, and the batch decides more calls the more
+/// work there is.
+#[test]
+fn every_held_call_is_decided_at_a_limit_both_programs_registered_at() {
+    for n in [1usize, 10, 100, 1000] {
+        let text: Vec<_> = (0..n)
+            .map(|i| format!("q{i}=Query(\"t{i}\",{{f:$f}})"))
+            .collect();
+        let program = openui_lang::parse(&format!("$f = 0\n{}", text.join("\n")), &lib(), None);
+        let limit = least_registering(&program);
+        let mut store = Store::default();
+        store.set("$f", Some(Value::Num(0.0))).unwrap();
+        let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(limit));
+        let held = m
+            .apply(QueryCommand::Evaluate {
+                program: &program,
+                store: &store,
+            })
+            .unwrap()
+            .calls;
+        assert_eq!(held.len(), n);
+        store.set("$f", Some(Value::Num(1.0))).unwrap();
+        let moved = m.apply(QueryCommand::Evaluate {
+            program: &program,
+            store: &store,
+        });
+        assert!(moved.is_ok(), "n {n}: the second registration at {limit}");
+        let mut calls: Vec<ToolCallId> = held.iter().map(|c| c.id.clone()).collect();
+        m.abandon_unperformed_calls(&mut calls, |id| id);
+        assert!(
+            calls.is_empty() && held.iter().all(|c| !c.id.is_pending()),
+            "n {n}: {} of {n} held calls left undecided at the work limit {limit}",
+            calls.len()
+        );
+    }
+}
+
+/// #457 review B1, the conflict reported rather than resolved: at the least
+/// work limit at which a program registers, a refused completion of a call
+/// it owes must settle, as on main, yet every walk retiring it is charged by
+/// its container first. Ignored: it fails, and the numbers it prints are
+/// the conflict. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "#457 review B1: rule 1 and 'a refusal always settles' conflict at small limits"]
+fn a_refused_completion_settles_at_the_limit_its_program_registered_at() {
+    let mut stranded = Vec::new();
+    for n in [1usize, 10, 100, 1000] {
+        for mutation in [false, true] {
+            let text: Vec<_> = (0..n)
+                .map(|i| {
+                    if mutation {
+                        format!("m{i}=Mutation(\"t{i}\")")
+                    } else {
+                        format!("q{i}=Query(\"t{i}\")")
+                    }
+                })
+                .collect();
+            let program = openui_lang::parse(&text.join("\n"), &lib(), None);
+            let registers = |work: usize| {
+                let mut m = QueryManager::with_limits(Limits::DEFAULT.with_work(work));
+                let calls = if mutation {
+                    m.register_mutations(&TreeInput::new(&program), &Store::default())
+                        .ok()?;
+                    m.fire_mutation("m0", None).ok()?.calls
+                } else {
+                    m.apply(QueryCommand::Evaluate {
+                        program: &program,
+                        store: &Store::default(),
+                    })
+                    .ok()?
+                    .calls
+                };
+                Some((m, calls))
+            };
+            let (mut low, mut high) = (0, 4_000_000);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if registers(mid).is_some() {
+                    high = mid
+                } else {
+                    low = mid + 1
+                }
+            }
+            let (mut m, calls) = registers(low).unwrap();
+            let id = &calls[0].id;
+            let settled = m
+                .complete_tool_call_refused(id, ResultLimit::Size(1))
+                .is_ok();
+            // What retiring it walks, charged exactly, at default limits.
+            let (mut free, calls) = registers(usize::MAX / 2).unwrap();
+            free.limits = Limits::DEFAULT;
+            free.complete_tool_call_refused(&calls[0].id, ResultLimit::Size(1))
+                .unwrap();
+            let work = free.last_delivery_work().unwrap();
+            eprintln!(
+                "{} n {n}: registers at {low}; a refused completion there settles: {settled}; \
+                 retiring walks {} units, holding {}",
+                if mutation { "mutations" } else { "queries" },
+                work.walks,
+                work.walks + work.returned
+            );
+            if !settled || id.is_pending() {
+                stranded.push((mutation, n, low, work.walks));
+            }
+        }
+    }
+    assert!(stranded.is_empty(), "stranded calls: {stranded:?}");
 }

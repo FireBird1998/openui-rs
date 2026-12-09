@@ -107,7 +107,7 @@ impl Allowance {
         }
         self.note_walk(units);
         #[cfg(test)]
-        walk_tests::paid(site, left, units);
+        walk_tests::paid(site, units);
         Ok(())
     }
 
@@ -145,7 +145,7 @@ impl Allowance {
         self.held -= from_held;
         #[cfg(test)]
         if from_held > 0 {
-            walk_tests::paid(site, from_held, from_held);
+            walk_tests::paid(site, from_held);
         }
         Ok(())
     }
@@ -224,6 +224,10 @@ impl Budget {
         Self(std::cell::Cell::new(limits.work_for(usize::MAX)))
     }
 
+    pub(super) fn left(&self) -> usize {
+        self.0.get()
+    }
+
     pub(super) fn charge(&self, site: &'static str, units: usize) -> bool {
         #[cfg(not(test))]
         let _ = site;
@@ -233,7 +237,7 @@ impl Budget {
         };
         self.0.set(rest);
         #[cfg(test)]
-        walk_tests::paid(site, left, units);
+        walk_tests::paid(site, units);
         true
     }
 }
@@ -252,7 +256,7 @@ pub(super) fn charge_walk_in(
         return false;
     }
     #[cfg(test)]
-    walk_tests::paid(site, left, units);
+    walk_tests::paid(site, units);
     true
 }
 
@@ -270,6 +274,12 @@ impl QueryManager {
             self.mutations.order_len(),
             self.extra_keys.capacity(),
             self.timer_count(),
+            // The strings the copy duplicates (#457 review).
+            self.id_bytes,
+            self.id_bytes,
+            self.clock.ids(),
+            self.mutations.copied(),
+            self.extra_bytes,
         ]
         .into_iter()
         .fold(0, usize::saturating_add)
@@ -337,17 +347,17 @@ impl QueryManager {
     /// diagnostics. What is not used is returned before publication.
     pub(super) fn bookkeeping_walk(&self) -> usize {
         let queries = self.queries.capacity();
-        let cache = self.cache.capacity();
+        let release = self.release_walk();
         [
             queries.saturating_mul(2),
             self.copy_walk(),
             queries,
-            cache,
+            release,
             self.plan_walk(),
             queries,
             self.suspension_walk(),
             queries,
-            cache,
+            release,
             self.projection_walk(),
             self.compare_walk(),
             self.diagnostics_walk(self),

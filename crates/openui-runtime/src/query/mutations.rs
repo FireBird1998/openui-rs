@@ -6,6 +6,21 @@ use super::*;
 pub(super) struct Mutations {
     entries: HashMap<String, Entry>,
     order: Vec<String>,
+    // The string bytes copying the registrations duplicates: each id twice
+    // (table and order), each tool name and each string tool value (#457).
+    copied: usize,
+}
+
+// What copying one registration's strings duplicates.
+fn copied_bytes(id: &str, tool: &str, raw: Option<&Value>) -> usize {
+    let raw = match raw {
+        Some(Value::Str(text)) => text.len(),
+        _ => 0,
+    };
+    id.len()
+        .saturating_mul(2)
+        .saturating_add(tool.len())
+        .saturating_add(raw)
 }
 
 #[derive(Clone)]
@@ -98,14 +113,23 @@ impl QueryManager {
         let statements = &input.result.mutation_statements;
         // Replacing the registrations walks the old ones: their order, and
         // their table to remove or drop entries (#457).
+        // A shrink afterwards moves the entries left.
         let walk = self
             .mutations
             .order
             .len()
-            .saturating_add(self.mutations.entries.capacity());
+            .saturating_add(self.mutations.entries.capacity())
+            .saturating_add(self.mutations.entries.len());
         if statements.is_empty() {
             book.charge_walk("registrations", self.limits, walk)?;
+            #[cfg(test)]
+            walk_tests::walking_part(
+                "registrations",
+                self.mutations.order.len() + self.mutations.entries.capacity(),
+            );
             self.mutations = Mutations::default();
+            #[cfg(test)]
+            walk_tests::done("registrations");
             return Ok(());
         }
         let measured = PreparedProgram::new(input.result, self.limits);
@@ -129,14 +153,26 @@ impl QueryManager {
             })?;
         let active: HashSet<_> = nodes.iter().map(|(id, _, _)| *id).collect();
         book.charge_walk("registrations", self.limits, walk)?;
+        #[cfg(test)]
+        walk_tests::walking_part("registrations", self.mutations.order.len());
         self.mutations
             .order
             .retain(|id| active.contains(id.as_str()));
-        self.mutations
-            .entries
-            .retain(|id, _| active.contains(id.as_str()));
+        #[cfg(test)]
+        walk_tests::walking_part("registrations", self.mutations.entries.capacity());
+        let copied = &mut self.mutations.copied;
+        self.mutations.entries.retain(|id, entry| {
+            let keep = active.contains(id.as_str());
+            if !keep {
+                *copied =
+                    copied.saturating_sub(copied_bytes(id, &entry.tool, entry.raw_tool.as_ref()));
+            }
+            keep
+        });
         // Walks are charged by capacity: let it follow the entries down.
-        shrink_after_removal(&mut self.mutations.entries);
+        shrink_after_removal("registrations", &mut self.mutations.entries);
+        #[cfg(test)]
+        walk_tests::done("registrations");
         for (id, tool, raw) in nodes {
             if let Some(entry) = self.mutations.entries.get_mut(id) {
                 // JavaScript strict equality differs from Object.is for signed zero and NaN.
@@ -145,6 +181,11 @@ impl QueryManager {
                     (a, b) => crate::store::same(a.as_ref(), b.as_ref()),
                 };
                 if !equal {
+                    self.mutations.copied = self
+                        .mutations
+                        .copied
+                        .saturating_sub(copied_bytes(id, &entry.tool, entry.raw_tool.as_ref()))
+                        .saturating_add(copied_bytes(id, &tool, raw.as_ref()));
                     entry.tool = tool;
                     entry.raw_tool = raw;
                     entry.result = result("idle", Some(Value::Null), Some(Value::Null));
@@ -152,6 +193,10 @@ impl QueryManager {
                     entry.bytes = 0;
                 }
             } else {
+                self.mutations.copied =
+                    self.mutations
+                        .copied
+                        .saturating_add(copied_bytes(id, &tool, raw.as_ref()));
                 self.mutations.order.push(id.into());
                 self.mutations.entries.insert(
                     id.into(),
@@ -336,6 +381,18 @@ impl Mutations {
     pub(super) fn capacity(&self) -> usize {
         self.entries.capacity()
     }
+    /// The string bytes a copy of the registrations duplicates.
+    pub(super) fn copied(&self) -> usize {
+        self.copied
+    }
+    /// [`Self::copied`], measured by walking the registrations.
+    #[cfg(test)]
+    pub(super) fn measured_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|(id, entry)| copied_bytes(id, &entry.tool, entry.raw_tool.as_ref()))
+            .sum()
+    }
     /// The registrations in order, the length of a walk of them.
     pub(super) fn order_len(&self) -> usize {
         self.order.len()
@@ -389,6 +446,8 @@ impl Mutations {
             if !walk("mutation data", entries.capacity()) {
                 return None;
             }
+            #[cfg(test)]
+            walk_tests::walking("mutation data", entries.capacity());
             let others = entries
                 .iter()
                 .filter(|(id, _)| **id != call.statement)

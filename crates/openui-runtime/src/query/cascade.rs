@@ -108,26 +108,40 @@ impl QueryManager {
         if trigger == Trigger::Changed {
             // Looking for a stale reader walks the plan (#457).
             work.charge_walk("stale readers", limits, walk)?;
+            #[cfg(test)]
+            walk_tests::walking("stale readers", walk_tests::nodes_size(&nodes));
             if !nodes.iter().any(|n| self.stale(n)) {
                 return Ok(nodes);
             }
         }
         let prepared = self.statement_results_in(work)?;
         let tree = TreeScope::new(input, store, None, self.limits);
-        // The round's first versions walk the registrations and the cache;
-        // the statements and their sources walk the program's plan; the
-        // clock takes its timers out and puts them back (#457).
+        // The round's first versions walk the registrations, copying their
+        // ids, and the cache; the statements and their sources walk the
+        // program's plan; the clock takes its timers out, copying their ids,
+        // and puts them back with the rebuilt nodes' (#457).
         let timers = self.timer_count();
         let setup = [
             self.queries.capacity(),
+            self.id_bytes,
             self.cache.capacity(),
+            input.result.query_statements.len(),
+            walk,
             walk,
             timers,
             timers,
+            self.clock.ids(),
         ]
         .into_iter()
         .fold(0, usize::saturating_add);
         work.charge_walk("round setup", limits, setup)?;
+        #[cfg(test)]
+        walk_tests::walking_part(
+            "round setup",
+            self.queries.capacity()
+                + self.queries.keys().map(String::len).sum::<usize>()
+                + self.cache.capacity(),
+        );
         let results = RoundResults {
             initial: self
                 .queries
@@ -141,6 +155,18 @@ impl QueryManager {
                 .map(|e| (e.result_version, OnceCell::new()))
                 .collect(),
         };
+        #[cfg(test)]
+        walk_tests::walking_part(
+            "round setup",
+            input.result.query_statements.len()
+                + input
+                    .result
+                    .query_statements
+                    .iter()
+                    .filter(|s| s.complete)
+                    .map(|s| s.wait_for.as_ref().map_or(0, Vec::len))
+                    .sum::<usize>(),
+        );
         let statements: Vec<_> = input
             .result
             .query_statements
@@ -190,6 +216,8 @@ impl QueryManager {
                 })
                 .map_err(|_| QueryCommandError::Limit(crate::admission::size_error()))
             })?;
+            #[cfg(test)]
+            walk_tests::walking_part("round setup", self.timer_count() + self.clock.timer_ids());
             let mut timers = self.clock.edit();
             let nodes_mut = Arc::make_mut(&mut nodes);
             for round in 0..=input.result.query_statements.len() {
@@ -293,7 +321,11 @@ impl QueryManager {
                 })?;
                 candidates = next;
             }
+            #[cfg(test)]
+            walk_tests::walking_part("round setup", timers.len());
             self.clock.install(timers);
+            #[cfg(test)]
+            walk_tests::done("round setup");
             Ok(nodes)
         });
         // The audit's measure of what was prepared, apart from the charges.

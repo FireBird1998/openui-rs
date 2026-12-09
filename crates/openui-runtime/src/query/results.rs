@@ -173,18 +173,28 @@ impl QueryManager {
             .fold(0usize, usize::saturating_add)
     }
 
+    /// What releasing walks and moves: the cache's buckets, and its entries
+    /// again when it shrinks.
+    pub(super) fn release_walk(&self) -> usize {
+        self.cache.capacity().saturating_add(self.cache.len())
+    }
+
     /// Remove the entries no query holds, releasing their charge. The caller
-    /// charges the walk of the cache, its capacity, first (#457); the cache
-    /// then shrinks to keep that capacity in proportion to its entries.
+    /// charges [`Self::release_walk`] first (#457); the cache then shrinks
+    /// to keep its capacity in proportion to its entries.
     pub(super) fn release_unreferenced(&mut self) {
         let mut released = 0usize;
+        #[cfg(test)]
+        walk_tests::walking_part("release", self.cache.capacity());
         self.cache.retain(|_, entry| {
             if entry.references == 0 {
                 released = released.saturating_add(entry.bytes);
             }
             entry.references != 0
         });
-        shrink_after_removal(&mut self.cache);
+        shrink_after_removal("release", &mut self.cache);
+        #[cfg(test)]
+        walk_tests::done("release");
         self.cache_bytes = self.cache_bytes.saturating_sub(released);
     }
 
@@ -228,6 +238,8 @@ impl QueryManager {
         if !walk("cache admission", tables) {
             return None;
         }
+        #[cfg(test)]
+        walk_tests::walking_part("cache admission", self.queries.capacity());
         let mut drops: HashMap<&CacheKey, usize> = HashMap::new();
         for query in self
             .queries
@@ -242,12 +254,19 @@ impl QueryManager {
         if !walk("cache admission", drops.capacity()) {
             return None;
         }
+        #[cfg(test)]
+        walk_tests::walking_part(
+            "cache admission",
+            drops.capacity() + self.mutations.capacity(),
+        );
         let released = drops
             .into_iter()
             .filter_map(|(previous, count)| {
                 self.cache.get(previous).filter(|e| e.references <= count)
             })
             .fold(0usize, |sum, entry| sum.saturating_add(entry.bytes));
+        #[cfg(test)]
+        walk_tests::done("cache admission");
         let replaced = self.cache.get(key).map_or(0, |entry| entry.bytes);
         Some(
             self.cache_bytes
@@ -263,6 +282,8 @@ impl QueryManager {
     /// snapshot shows one compact diagnostic for all such queries instead.
     /// The caller charges the walk of the registrations first (#457).
     pub(super) fn withhold_errors(&mut self, key: &CacheKey) {
+        #[cfg(test)]
+        walk_tests::walking("withhold", self.queries.capacity());
         for query in self
             .queries
             .values_mut()

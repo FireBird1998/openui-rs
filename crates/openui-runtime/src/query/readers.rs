@@ -178,6 +178,8 @@ impl QueryManager {
             self.reader_comparisons = Arc::new(current);
             return Err(cut);
         }
+        #[cfg(test)]
+        walk_tests::walking("comparisons", walk_tests::nodes_size(nodes));
         let ((), flags) = work.phase(self.limits, |eval| {
             let mut sources = HashMap::new();
             let active = nodes

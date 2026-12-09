@@ -39,6 +39,9 @@ pub(super) struct Clock {
     now: u64,
     pub(super) minimum_ms: u64,
     timers: Vec<Timer>,
+    // The bytes of the timers' statement ids, which a copy of the clock or
+    // an edit of its timers duplicates (#457).
+    ids: usize,
 }
 
 impl Default for Clock {
@@ -47,6 +50,7 @@ impl Default for Clock {
             now: 0,
             minimum_ms: 1000,
             timers: Vec::new(),
+            ids: 0,
         }
     }
 }
@@ -59,6 +63,10 @@ pub(super) struct TimerEdits {
 }
 
 impl TimerEdits {
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.by_id.len()
+    }
     pub(super) fn set(&mut self, id: &str, interval: Option<&Arc<Interval>>) {
         if let Some(interval) = interval {
             if self.by_id.get(id).is_some_and(|(_, old)| {
@@ -85,7 +93,19 @@ impl TimerEdits {
 }
 
 impl Clock {
+    /// The bytes of the timers' ids.
+    pub(super) fn ids(&self) -> usize {
+        self.ids
+    }
+
+    /// [`Self::ids`], measured by walking the timers.
+    #[cfg(test)]
+    pub(super) fn timer_ids(&self) -> usize {
+        self.timers.iter().map(|t| t.id.len()).sum()
+    }
+
     pub(super) fn edit(&mut self) -> TimerEdits {
+        self.ids = 0;
         TimerEdits {
             now: self.now,
             next: self.timers.len(),
@@ -101,6 +121,7 @@ impl Clock {
         let mut timers: Vec<_> = edits.by_id.into_values().collect();
         timers.sort_unstable_by_key(|(i, _)| *i);
         self.timers.extend(timers.into_iter().map(|(_, t)| t));
+        self.ids = self.timers.iter().map(|t| t.id.len()).sum();
     }
     pub(super) fn reconcile(
         &mut self,
@@ -166,6 +187,7 @@ impl QueryManager {
         self.lifecycle = Arc::new(());
         self.disposed = true;
         self.clock.timers.clear();
+        self.clock.ids = 0;
         self.mutations = Mutations::default();
         for entry in self.cache.values_mut() {
             entry.pending = None;
