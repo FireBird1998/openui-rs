@@ -18,12 +18,14 @@
        },
        "partial": false,
        "hasDynamicProps": false,
+       "componentId": "h",
        "statementId": "h"
       }
      ]
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "p",
     "statementId": "p"
    },
    "meta": {
@@ -60,6 +62,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "h",
     "statementId": "h"
    },
    "meta": {
@@ -128,12 +131,14 @@
        },
        "partial": false,
        "hasDynamicProps": false,
+       "componentId": "t",
        "statementId": "t"
       }
      ]
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "p",
     "statementId": "p"
    },
    "meta": {
@@ -219,6 +224,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "meta": {
@@ -248,6 +254,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "meta": {
@@ -276,6 +283,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "meta": {
@@ -331,6 +339,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "h",
     "statementId": "h"
    },
    "meta": {

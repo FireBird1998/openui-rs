@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The reference is lang-core 1.3.0 (`fa0fc413`), and every golden is
+  regenerated from it on the same corpus (#485, spec #482). The core does
+  not change yet: what it no longer matches is pending in
+  `conformance/pending/`, by cause. Component ids (#1544): 857 parse
+  cases, 1,059 runtime cases and 16 aggregate golden files, which the tests
+  read with the ids taken out. The printer (#1544): 9 trees back to source
+  that gain parentheses and 3 whose keys are quoted. Named types under
+  `$defs` (#1691): 5 library definitions and their 5 cloud configs.
 - The query runtime charges every walk and move of its containers, and does
   nothing before a refusal (#457, closing #239 and #284). Each walk is
   charged to the command's work allowance before it runs, by the container:
