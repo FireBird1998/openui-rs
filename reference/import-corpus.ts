@@ -10,6 +10,7 @@
 //   docs/      programs in the docs and blog (code fences, template strings)
 //   examples/  programs in the examples folder (prompts, READMEs)
 import { spawnSync } from "child_process";
+import { createHash } from "crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { basename, dirname, extname, join, relative } from "path";
 import { schemaNamer } from "./schema-names";
@@ -32,7 +33,7 @@ const schemas: Record<string, string> = {};
 const cases: Case[] = [];
 const seen = new Set<string>();
 
-function write(rel: string, content: string) {
+function write(rel: string, content: string | Uint8Array) {
   const path = join(OUT, rel);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
@@ -156,6 +157,7 @@ const PROMPTS = join(HERE, "..", "conformance", "prompts");
 const FIXTURES = join(upstream, "spec/fixtures/1.0");
 let fixtureCount = 0;
 let fixtureEdits = 0;
+const interactionCases: object[] = [];
 if (existsSync(FIXTURES)) {
   const library = JSON.parse(readFileSync(join(FIXTURES, "library.json"), "utf8"));
   addSchema("spec-1.0", library.schema);
@@ -194,6 +196,28 @@ if (existsSync(FIXTURES)) {
         merges.push({ name, existing: program, patch, source: "spec-fixture", origin: at });
         fixtureEdits++;
       }
+      // An interaction fixture (user steps and the state they lead to) comes
+      // in byte for byte beside its program, with its git blob id.
+      const interactions = existsSync(join(dir, "interactions.json"))
+        ? readFileSync(join(dir, "interactions.json"))
+        : undefined;
+      if (interactions !== undefined) {
+        if (chunks !== undefined) throw new Error(`${at}: an interaction fixture with chunks`);
+        write(`interactions/${name}.json`, interactions);
+        const blob = createHash("sha1")
+          .update(`blob ${interactions.length}\0`)
+          .update(interactions)
+          .digest("hex");
+        interactionCases.push({
+          name,
+          program: `imported/cases/${name}.oui`,
+          interactions: `imported/interactions/${name}.json`,
+          library: "prompts/spec-1.0-library.json",
+          source: "spec-fixture",
+          origin: `${at}/interactions.json`,
+          blob,
+        });
+      }
     }
   }
   // The fixture library as the system prompt's input, plain and with every option on.
@@ -204,6 +228,14 @@ if (existsSync(FIXTURES)) {
   );
 }
 writeFileSync(join(OUT, "merge.json"), JSON.stringify({ cases: merges }, null, 1) + "\n");
+// The interaction fixtures, replayed against the session by
+// crates/openui-session/tests/interactions.rs and crates/openui-wasm/js/interactions.test.ts.
+const commit = /^commit: (\S+)$/m.exec(readFileSync(join(HERE, "UPSTREAM"), "utf8"))?.[1];
+if (!commit) throw new Error("reference/UPSTREAM names no commit");
+writeFileSync(
+  join(OUT, "interactions.json"),
+  JSON.stringify({ commit, cases: interactionCases }, null, 1) + "\n",
+);
 
 // ── Benchmark samples ────────────────────────────────────────────────────────
 addSchema("bench", JSON.parse(readFileSync(join(upstream, "benchmarks/schema.json"), "utf8")));
