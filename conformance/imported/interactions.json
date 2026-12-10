@@ -1,0 +1,113 @@
+{
+ "commit": "47b9cae0d3b26a8c9d7514d5887a6d6608801ac9",
+ "cases": [
+  {
+   "name": "spec/actions/001-several-actions",
+   "program": "imported/cases/spec/actions/001-several-actions.oui",
+   "interactions": "imported/interactions/spec/actions/001-several-actions.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/001-several-actions/interactions.json",
+   "blob": "7348b4d6f98a123be1ff9ef485a69745f22e0afd"
+  },
+  {
+   "name": "spec/actions/002-one-action",
+   "program": "imported/cases/spec/actions/002-one-action.oui",
+   "interactions": "imported/interactions/spec/actions/002-one-action.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/002-one-action/interactions.json",
+   "blob": "ba01ae23430531e1c8d51b70c378b59d7c39c1e7"
+  },
+  {
+   "name": "spec/actions/003-event-context-any-value",
+   "program": "imported/cases/spec/actions/003-event-context-any-value.oui",
+   "interactions": "imported/interactions/spec/actions/003-event-context-any-value.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/003-event-context-any-value/interactions.json",
+   "blob": "82a7ed221fcd02b04181790522ca8195d4ac537a"
+  },
+  {
+   "name": "spec/actions/004-event-form-state-per-action",
+   "program": "imported/cases/spec/actions/004-event-form-state-per-action.oui",
+   "interactions": "imported/interactions/spec/actions/004-event-form-state-per-action.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/004-event-form-state-per-action/interactions.json",
+   "blob": "9462bdd13b106f633c291a1ea54f59c167854574"
+  },
+  {
+   "name": "spec/actions/006-query-rerun-on-state",
+   "program": "imported/cases/spec/actions/006-query-rerun-on-state.oui",
+   "interactions": "imported/interactions/spec/actions/006-query-rerun-on-state.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/006-query-rerun-on-state/interactions.json",
+   "blob": "3a1d62efb226e195911559832d347ff879adf1e6"
+  },
+  {
+   "name": "spec/actions/007-mutation-run",
+   "program": "imported/cases/spec/actions/007-mutation-run.oui",
+   "interactions": "imported/interactions/spec/actions/007-mutation-run.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/007-mutation-run/interactions.json",
+   "blob": "1804e1e32d0bc9458312b7979e8c29a1079e3b8f"
+  },
+  {
+   "name": "spec/actions/008-tool-not-found-stops-plan",
+   "program": "imported/cases/spec/actions/008-tool-not-found-stops-plan.oui",
+   "interactions": "imported/interactions/spec/actions/008-tool-not-found-stops-plan.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/008-tool-not-found-stops-plan/interactions.json",
+   "blob": "cb661a3521739021210925f66a4c47f62200f5af"
+  },
+  {
+   "name": "spec/actions/009-custom-action",
+   "program": "imported/cases/spec/actions/009-custom-action.oui",
+   "interactions": "imported/interactions/spec/actions/009-custom-action.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/009-custom-action/interactions.json",
+   "blob": "8bc48cbcb8b0849284ecb129daf3bec1df143b1b"
+  },
+  {
+   "name": "spec/actions/010-one-action-by-reference",
+   "program": "imported/cases/spec/actions/010-one-action-by-reference.oui",
+   "interactions": "imported/interactions/spec/actions/010-one-action-by-reference.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/actions/010-one-action-by-reference/interactions.json",
+   "blob": "20010593f22a84d93998d3ae5e2551faf450b4db"
+  },
+  {
+   "name": "spec/state/002-binding-two-way",
+   "program": "imported/cases/spec/state/002-binding-two-way.oui",
+   "interactions": "imported/interactions/spec/state/002-binding-two-way.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/state/002-binding-two-way/interactions.json",
+   "blob": "ccee77c23122a307a73a1b6f5481f78a06dffac3"
+  },
+  {
+   "name": "spec/state/003-form-scope",
+   "program": "imported/cases/spec/state/003-form-scope.oui",
+   "interactions": "imported/interactions/spec/state/003-form-scope.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/state/003-form-scope/interactions.json",
+   "blob": "5a45b05c205fcd301445890a3aa7e8e58cea260c"
+  },
+  {
+   "name": "spec/state/004-form-page-level",
+   "program": "imported/cases/spec/state/004-form-page-level.oui",
+   "interactions": "imported/interactions/spec/state/004-form-page-level.json",
+   "library": "prompts/spec-1.0-library.json",
+   "source": "spec-fixture",
+   "origin": "spec/fixtures/1.0/state/004-form-page-level/interactions.json",
+   "blob": "640566e5c48dc7c628d6a206b55023835a42fab2"
+  }
+ ]
+}
