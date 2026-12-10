@@ -6,8 +6,11 @@ export type JSONSchemaDef = {
   properties?: JSONSchemaProperty;
   required?: string[];
   description?: string;
-  type?: string;
+  /** A string, or an array for a union of basic types: `["number", "string"]`. */
+  type?: string | string[];
   anyOf?: JSONSchemaProperty[];
+  /** Any other JSON Schema keyword: `oneOf`, `enum`, `allOf`, `const`, `id`, ... */
+  [keyword: string]: unknown;
 };
 
 /** A function's params and return value as JSON Schema. */
@@ -73,6 +76,8 @@ export interface ElementNode {
   type: "element";
   /** Source variable name (e.g. "header" from `header = TextContent(...)`). Undefined for inline components. */
   statementId?: string;
+  /** The component call's id: its statement's name, or `name.n` for the nth call inside statement `name`. */
+  componentId?: string;
   /** Component name as defined in the library (e.g. "Table", "BarChart"). */
   typeName: string;
   /** Named props produced by positional-to-named mapping in the parser. */

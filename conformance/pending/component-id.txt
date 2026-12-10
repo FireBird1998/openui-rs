@@ -6,3 +6,25 @@
 # fail until the file comes off the list; a listed file that holds no
 # component id fails when it is read. Fingerprinted parts (streams) can't be
 # compared while a file is listed.
+#
+# Component id (lang-core 1.3, upstream #1544): every element, and every
+# component call in a runtime expression or a query's arguments, carries the
+# name it is known by in the response: its statement's name, or that name and
+# a number for an element written inline. Per-case goldens are pending in
+# parse.txt (component id, parse) and runtime.json (component id, runtime).
+core-divergences.json
+library-definition-roots.json
+parser-call-results.jsonl
+parser-prototype-assignments.json
+query-scenarios.json
+runtime-fuzz.json
+runtime-interface.json
+runtime/session-data.json
+session-blocked.jsonl
+session-bundles.jsonl
+session-mutations.jsonl
+session-queries.jsonl
+session-runs.jsonl
+session-self-wait.jsonl
+tool-provider-response.jsonl
+tool-provider.jsonl

@@ -1,8 +1,8 @@
 repository: https://github.com/thesysdev/openui.git
-commit: 47b9cae0d3b26a8c9d7514d5887a6d6608801ac9
-package: @openuidev/lang-core 1.1.0
+commit: fa0fc4132318cb869f4bca0d3193188f71f60fd4
+package: @openuidev/lang-core 1.3.0
 path: packages/lang-core/src
-vendored: 2026-11-06
+vendored: 2026-12-11
 
 renderer: @openuidev/react-lang
 renderer path: packages/react-lang/src/responseBundle.ts

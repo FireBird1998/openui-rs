@@ -1,3 +1,23 @@
 # Cases the core doesn't match the reference on yet. Each may fail, but one
 # that matches again, or a name that isn't a case, fails the test. Rewrite
 # every list to the cases failing now: UPDATE_PENDING=1 cargo test -p openui-lang
+#
+# Printer parentheses (lang-core 1.3, upstream #1544): an operand that needs
+# them gets them (a nested ternary in an else branch, a unary operator over a
+# binary one, a right-nested binary operator of the same precedence, member
+# access on a ternary).
+corpus/hand/107-operands-that-need-parentheses
+corpus/hand/149-nested-ternary-colons
+corpus/hand/20-operator-precedence
+corpus/hand/60-nested-multiline-ternary
+corpus/hand/71-expression-forms
+corpus/recorded/batch-109-2026-11-11T105730-a-scholarship-application-tracker-with-eligibility
+corpus/recorded/batch-147-2026-11-11T110731-mark-the-earliest-scholarship-application-submitted-merged
+corpus/recorded/batch-47-2026-11-11T103741-add-a-date-range-select-that-merged
+hand/precedence
+#
+# Printer quoted keys (lang-core 1.3, upstream #1544): an object key inside an
+# expression that is not a plain name is written with JSON.stringify.
+corpus/spec/grammar/009-member-digits-field
+hand/every-ast-kind
+hand/odd-ast-fields

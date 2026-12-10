@@ -943,7 +943,7 @@
        "type": "string"
       },
       "tagged": {
-       "type": "string"
+       "$ref": "#/$defs/Token"
       },
       "nested": {
        "type": "array",
@@ -959,6 +959,9 @@
      ],
      "additionalProperties": false,
      "description": "a"
+    },
+    "Token": {
+     "type": "string"
     }
    }
   },
@@ -995,7 +998,7 @@
         "type": "string"
        },
        "tagged": {
-        "type": "string"
+        "$ref": "#/$defs/Token"
        },
        "nested": {
         "type": "array",
@@ -1011,6 +1014,9 @@
       ],
       "additionalProperties": false,
       "description": "a"
+     },
+     "Token": {
+      "type": "string"
      }
     }
    }
@@ -1094,7 +1100,7 @@
        "type": "string"
       },
       "tagged": {
-       "type": "string"
+       "$ref": "#/$defs/Token"
       },
       "nested": {
        "type": "array",
@@ -1110,6 +1116,9 @@
      ],
      "additionalProperties": false,
      "description": "a"
+    },
+    "Token": {
+     "type": "string"
     }
    }
   },
@@ -1146,7 +1155,7 @@
         "type": "string"
        },
        "tagged": {
-        "type": "string"
+        "$ref": "#/$defs/Token"
        },
        "nested": {
         "type": "array",
@@ -1162,6 +1171,9 @@
       ],
       "additionalProperties": false,
       "description": "a"
+     },
+     "Token": {
+      "type": "string"
      }
     }
    }
@@ -11125,7 +11137,7 @@
      "type": "object",
      "properties": {
       "color": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "optional": {
        "type": "string"
@@ -11143,25 +11155,13 @@
        ]
       },
       "shape": {
-       "type": "object",
-       "properties": {
-        "r": {
-         "type": "number"
-        }
-       },
-       "required": [
-        "r"
-       ],
-       "additionalProperties": false
+       "$ref": "#/$defs/Rgb"
       },
       "list": {
-       "type": "array",
-       "items": {
-        "type": "string"
-       }
+       "$ref": "#/$defs/List"
       },
       "nothing": {
-       "not": {}
+       "$ref": "#/$defs/Nothing"
       },
       "empty": {
        "type": "string"
@@ -11173,10 +11173,10 @@
        }
       },
       "noUnion": {
-       "anyOf": []
+       "$ref": "#/$defs/U"
       },
       "boundLength": {
-       "type": "number"
+       "$ref": "#/$defs/Length"
       }
      },
      "required": [
@@ -11193,6 +11193,36 @@
      ],
      "additionalProperties": false,
      "description": "a"
+    },
+    "Color": {
+     "type": "string"
+    },
+    "Rgb": {
+     "type": "object",
+     "properties": {
+      "r": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "r"
+     ],
+     "additionalProperties": false
+    },
+    "List": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "Nothing": {
+     "not": {}
+    },
+    "U": {
+     "anyOf": []
+    },
+    "Length": {
+     "type": "number"
     }
    }
   },
@@ -11220,7 +11250,7 @@
       "type": "object",
       "properties": {
        "color": {
-        "type": "string"
+        "$ref": "#/$defs/Color"
        },
        "optional": {
         "type": "string"
@@ -11238,25 +11268,13 @@
         ]
        },
        "shape": {
-        "type": "object",
-        "properties": {
-         "r": {
-          "type": "number"
-         }
-        },
-        "required": [
-         "r"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/Rgb"
        },
        "list": {
-        "type": "array",
-        "items": {
-         "type": "string"
-        }
+        "$ref": "#/$defs/List"
        },
        "nothing": {
-        "not": {}
+        "$ref": "#/$defs/Nothing"
        },
        "empty": {
         "type": "string"
@@ -11268,10 +11286,10 @@
         }
        },
        "noUnion": {
-        "anyOf": []
+        "$ref": "#/$defs/U"
        },
        "boundLength": {
-        "type": "number"
+        "$ref": "#/$defs/Length"
        }
       },
       "required": [
@@ -11288,6 +11306,36 @@
       ],
       "additionalProperties": false,
       "description": "a"
+     },
+     "Color": {
+      "type": "string"
+     },
+     "Rgb": {
+      "type": "object",
+      "properties": {
+       "r": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "r"
+      ],
+      "additionalProperties": false
+     },
+     "List": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "Nothing": {
+      "not": {}
+     },
+     "U": {
+      "anyOf": []
+     },
+     "Length": {
+      "type": "number"
      }
     }
    }
@@ -11437,7 +11485,7 @@
       "colors": {
        "type": "array",
        "items": {
-        "type": "string"
+        "$ref": "#/$defs/Color"
        }
       },
       "either": {
@@ -11449,10 +11497,7 @@
       "lengths": {
        "type": "array",
        "items": {
-        "type": [
-         "string",
-         "number"
-        ]
+        "$ref": "#/$defs/Length"
        }
       },
       "byKey": {
@@ -11502,6 +11547,15 @@
      ],
      "additionalProperties": false,
      "description": "a"
+    },
+    "Color": {
+     "type": "string"
+    },
+    "Length": {
+     "type": [
+      "string",
+      "number"
+     ]
     }
    }
   },
@@ -11531,7 +11585,7 @@
        "colors": {
         "type": "array",
         "items": {
-         "type": "string"
+         "$ref": "#/$defs/Color"
         }
        },
        "either": {
@@ -11543,10 +11597,7 @@
        "lengths": {
         "type": "array",
         "items": {
-         "type": [
-          "string",
-          "number"
-         ]
+         "$ref": "#/$defs/Length"
         }
        },
        "byKey": {
@@ -11596,6 +11647,15 @@
       ],
       "additionalProperties": false,
       "description": "a"
+     },
+     "Color": {
+      "type": "string"
+     },
+     "Length": {
+      "type": [
+       "string",
+       "number"
+      ]
      }
     }
    }
@@ -11677,7 +11737,7 @@
      "type": "object",
      "properties": {
       "text": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "rgb": {
        "type": "object",
@@ -11702,6 +11762,9 @@
      ],
      "additionalProperties": false,
      "description": "a"
+    },
+    "Color": {
+     "type": "string"
     },
     "B": {
      "type": "object",
@@ -11743,7 +11806,7 @@
       "type": "object",
       "properties": {
        "text": {
-        "type": "string"
+        "$ref": "#/$defs/Color"
        },
        "rgb": {
         "type": "object",
@@ -11768,6 +11831,9 @@
       ],
       "additionalProperties": false,
       "description": "a"
+     },
+     "Color": {
+      "type": "string"
      },
      "B": {
       "type": "object",
