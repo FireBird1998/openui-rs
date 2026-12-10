@@ -3,9 +3,11 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { prepareLibraryPackage } from "./library-package";
-import { toLibraryDefinition } from "./library-definition";
-import { generateSystemPrompt } from "./lang-core/src/parser/prompt";
+import "./prompt-names";
 import { globalRegistry } from "zod/v4/core";
+// After prompt-names.ts, so lang-core's prompt-name table is exported.
+const { toLibraryDefinition } = await import("./library-definition");
+const { generateSystemPrompt } = await import("./lang-core/src/parser/prompt");
 
 const [name, checkout] = process.argv.slice(2);
 if (!checkout || (name !== "react-ui" && name !== "intelligent-ui")) {

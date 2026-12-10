@@ -71,7 +71,9 @@
 // converts.
 import { ACTION_DEFS, action, steps } from "./lang-core/src/parser/builtins";
 import { isReactiveSchema } from "./lang-core/src/reactive";
-import { schemaIdTags } from "./lang-core/src/signature";
+// promptNames is private to signature.ts: prompt-names.ts exports it as the module
+// loads, so whatever runs this must import that first (see there).
+import { promptNames } from "./lang-core/src/signature";
 import * as z from "zod/v4/core";
 import { z as classic } from "zod/v4";
 
@@ -276,7 +278,7 @@ function typeOf(schema: z.$ZodType, where: string, depth: number, binding = fals
   const slot = ACTION_SCHEMAS.get(schema);
   if (slot !== undefined) {
     refuseMetadata(schema, where);
-    if (slot.kind === "action" && slot.name === undefined && schemaIdTags.get(schema as object) !== "ActionExpression") {
+    if (slot.kind === "action" && slot.name === undefined && promptNames.get(schema as object) !== "ActionExpression") {
       throw new Error(`${where}: an action slot whose prompt name was changed isn't supported`);
     }
     refuseBinding(schema, where, binding);
@@ -289,8 +291,8 @@ function typeOf(schema: z.$ZodType, where: string, depth: number, binding = fals
     refuseBinding(schema, where, binding);
     return { kind: "action", name: custom };
   }
-  if (typeof schema === "object" && schema !== null && schemaIdTags.has(schema)) {
-    const name = schemaIdTags.get(schema) as string;
+  if (typeof schema === "object" && schema !== null && promptNames.has(schema)) {
+    const name = promptNames.get(schema) as string;
     // The tag names the schema object; its structure is one level in.
     return { kind: "named", name, type: structureOf(schema, where, depth + 1, binding) };
   }
@@ -350,7 +352,7 @@ function structureOf(schema: z.$ZodType, where: string, depth: number, binding: 
 
 function optionalInner(schema: z.$ZodType, where: string, binding: boolean): z.$ZodType {
   refuseDetails(schema, OPTIONAL_DEF, where, binding);
-  if (schemaIdTags.has(schema)) throw new Error(`${where}: a prompt name on .optional() (which upstream never reads) isn't supported`);
+  if (promptNames.has(schema)) throw new Error(`${where}: a prompt name on .optional() (which upstream never reads) isn't supported`);
   return def(schema).innerType;
 }
 
@@ -368,7 +370,7 @@ function fieldOf(name: string, schema: z.$ZodType, where: string, depth: number,
   }
   if (def(schema)?.type === "default") {
     refuseDetails(schema, DEFAULT_DEF, where, outermost);
-    if (schemaIdTags.has(schema)) throw new Error(`${where}: a prompt name on .default() (which upstream never reads) isn't supported`);
+    if (promptNames.has(schema)) throw new Error(`${where}: a prompt name on .default() (which upstream never reads) isn't supported`);
     // Zod round-trips the value through JSON before writing its schema.
     try {
       marks.default = JSON.parse(JSON.stringify(def(schema).defaultValue));

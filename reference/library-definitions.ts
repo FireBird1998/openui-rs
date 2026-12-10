@@ -15,6 +15,7 @@
 import { writeFileSync } from "fs";
 import { join } from "path";
 import { z } from "zod/v4";
+import "./prompt-names";
 
 process.env.OPENUI_TELEMETRY_DISABLED = "1";
 process.env.DO_NOT_TRACK = "1";
