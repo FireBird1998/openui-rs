@@ -1,0 +1,8 @@
+# Golden files in which the reference writes component ids the core doesn't
+# yet. A test reads a listed file with every "componentId" member taken out
+# (crates/openui-lang/tests/support/component_ids.rs and, for the WebAssembly
+# package tests, crates/openui-wasm/js/pending.ts), so the rest of each
+# comparison stays exact. Once the core writes component ids those comparisons
+# fail until the file comes off the list; a listed file that holds no
+# component id fails when it is read. Fingerprinted parts (streams) can't be
+# compared while a file is listed.

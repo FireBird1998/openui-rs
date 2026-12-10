@@ -1,6 +1,9 @@
 //! Public session follow-ups: retained data authority and opt-in path bounds.
 use openui_ffi::*;
 use std::sync::Arc;
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::DEFAULT);
 const SCHEMA: &str = r#"{"$defs":{"Box":{"properties":{"value":{},"action":{}}}},"actions":{"Go":{"params":{"type":"object","properties":{}}}}}"#;
@@ -94,10 +97,8 @@ fn smaller_action_path_limit_is_opt_in_and_refuses_without_effects() {
 
 #[test]
 fn data_and_every_streaming_table_prefix_match_pinned_upstream_evaluation() {
-    let data: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../conformance/golden/runtime/session-data.json"
-    ))
-    .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(component_ids::golden("runtime/session-data.json")).unwrap();
     let schema = data["schema"].to_string();
     let library = ComponentLibrary::new(schema).unwrap();
     let rows = data["rows"].as_array().unwrap();

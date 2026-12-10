@@ -5,6 +5,9 @@ use openui_session::*;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::LIMITS);
 
@@ -48,7 +51,7 @@ fn click(
 fn settled_registration_clicks_and_resumed_segments_match_the_renderer() {
     let corpus: Json =
         serde_json::from_str(include_str!("../../../conformance/session-mutations.json")).unwrap();
-    let mut reference = include_str!("../../../conformance/golden/session-mutations.jsonl").lines();
+    let mut reference = component_ids::golden("session-mutations.jsonl").lines();
     let mut pins = [
         include_str!("../../../conformance/divergences/bounded-pending-mutation-plans.json"),
         include_str!("../../../conformance/divergences/numeric-mutation-tool-name.json"),

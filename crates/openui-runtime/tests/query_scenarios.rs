@@ -6,6 +6,9 @@ use openui_runtime::{
     QueryCommand, QueryManager, Store, ToolCallId, ToolOutcome, Value, value_to_json,
 };
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(64 * 1024 * 1024);
 
@@ -286,10 +289,7 @@ fn query_scenarios_match_upstream_after_every_step() {
     // Runs (#87) keep their own corpus and golden file; pins name either.
     let mut scenarios =
         parse_json(include_str!("../../../conformance/query-scenarios.json")).unwrap();
-    let mut goldens = parse_json(include_str!(
-        "../../../conformance/golden/query-scenarios.json"
-    ))
-    .unwrap();
+    let mut goldens = parse_json(component_ids::golden("query-scenarios.json")).unwrap();
     let runs = parse_json(include_str!("../../../conformance/query-runs.json")).unwrap();
     let run_goldens =
         parse_json(include_str!("../../../conformance/golden/query-runs.json")).unwrap();

@@ -6,6 +6,9 @@ use openui_session::*;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::LIMITS);
 
@@ -137,7 +140,7 @@ fn query_runs_and_retry_match_the_renderer_bytes() {
             last = Some(draw);
         }
     }
-    let expected = include_str!("../../../conformance/golden/session-runs.jsonl");
+    let expected = component_ids::golden("session-runs.jsonl");
     for (index, (actual, expected)) in actual.lines().zip(expected.lines()).enumerate() {
         assert_eq!(actual, expected, "observation {index}");
     }

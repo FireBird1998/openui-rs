@@ -5,6 +5,9 @@ use openui_session::*;
 use serde_json::{Value as Json, json};
 use std::{error::Error, sync::Arc};
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::LIMITS);
 
@@ -21,7 +24,7 @@ fn library(schema: Json) -> Arc<ComponentLibrary> {
 fn replay(name: &str) -> Result<()> {
     replay_corpus(
         include_str!("../../../conformance/session-bundles.json"),
-        include_str!("../../../conformance/golden/session-bundles.jsonl"),
+        component_ids::golden("session-bundles.jsonl"),
         name,
     )
     .map(drop)
@@ -544,7 +547,7 @@ fn settled_reader_completes_during_a_blocked_edit() -> Result<()> {
 fn replay_blocked(name: &str) -> Result<Replayed> {
     replay_corpus(
         include_str!("../../../conformance/session-blocked.json"),
-        include_str!("../../../conformance/golden/session-blocked.jsonl"),
+        component_ids::golden("session-blocked.jsonl"),
         name,
     )
 }

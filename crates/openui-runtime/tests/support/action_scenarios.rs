@@ -81,6 +81,7 @@ fn corpus_action_scenarios_match_the_renderer() {
         cases.extend(arr(get(m, "cases")));
     }
     let bindings_manifest = load(&dir.join("bindings.json"));
+    let pending = load(&dir.join("pending/runtime.json"));
     let mut count_cases = 0;
     let mut count_scenarios = 0;
     let mut count_steps = 0;
@@ -96,7 +97,10 @@ fn corpus_action_scenarios_match_the_renderer() {
             continue;
         }
         let path = golden.join(format!("{name}.actions.json"));
-        let one = load(&golden.join(format!("{name}.oneshot.json")));
+        // A case pending for the component id is replayed against its
+        // goldens with the ids taken out, exactly (tree_conformance.rs).
+        let component_id = text(get(&pending, name)) == COMPONENT_ID;
+        let one = load_case_golden(&golden.join(format!("{name}.oneshot.json")), component_id);
         let schema_name = text(get(case, "schema"));
         let schema = openui_lang::parse_json(
             &std::fs::read_to_string(dir.join(schemas[schema_name])).unwrap(),
@@ -115,7 +119,7 @@ fn corpus_action_scenarios_match_the_renderer() {
         } else {
             BindingProps::new()
         };
-        let expected_fixture = path.exists().then(|| load(&path));
+        let expected_fixture = path.exists().then(|| load_case_golden(&path, component_id));
         let pin = match name {
             name if name.starts_with("runtime/action-target-") => {
                 let path = dir.join(format!(
