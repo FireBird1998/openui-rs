@@ -30,6 +30,10 @@ _Avoid_: registry, catalog, builder
 One component instance in the parsed tree, with its positional arguments mapped to named props.
 _Avoid_: node, widget, component (when meaning an instance)
 
+**Component id**:
+The name an element is known by within a response: its statement's name, or that name and a number for an element written inline.
+_Avoid_: element id, key, node id
+
 **Parse result**:
 What parsing returns: the root element plus meta (incomplete, unresolved, orphaned, errors), state declarations, and query and mutation statements.
 _Avoid_: AST, output, tree (when meaning the whole result)
