@@ -14,6 +14,8 @@ use std::{
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(256 * 1024 * 1024);
 #[path = "support/action_scenarios.rs"]
 mod action_scenarios;
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
 #[path = "support/functions.rs"]
 mod functions;
 static NULL: Value = Value::Null;
@@ -69,10 +71,30 @@ fn number(v: &Value) -> usize {
     }
 }
 fn load(p: &Path) -> Value {
-    let j = parse_json(&std::fs::read_to_string(p).unwrap()).unwrap();
+    load_text(&std::fs::read_to_string(p).unwrap())
+}
+fn load_text(text: &str) -> Value {
+    let j = parse_json(text).unwrap();
     let v = Value::from_json(&j);
     free_json(j);
     v
+}
+/// The reason a case pending for the component id has in
+/// `conformance/pending/runtime.json`. lang-core 1.3 writes a component id on
+/// every element, which the core doesn't yet: such a case's text goldens are
+/// read with them taken out and compared exactly, and only its fingerprinted
+/// streams may differ.
+const COMPONENT_ID: &str = "component-id";
+/// A case's text golden, with its component ids taken out when it is pending
+/// for them. (A pending case's ids may be in its streams alone, which must
+/// then still differ: the case must fail.)
+fn load_case_golden(p: &Path, component_id: bool) -> Value {
+    let text = std::fs::read_to_string(p).unwrap();
+    load_text(&if component_id {
+        component_ids::without_component_ids(&text)
+    } else {
+        text
+    })
 }
 fn json(v: &Value) -> String {
     let mut props = JsObject::new();
@@ -336,7 +358,8 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
             "" => None,
             s => Some(s),
         };
-        let one = load(&golden.join(format!("{name}.oneshot.json")));
+        let component_id = text(get(&pending, name)) == COMPONENT_ID;
+        let one = load_case_golden(&golden.join(format!("{name}.oneshot.json")), component_id);
         let streams = load(&golden.join(format!("{name}.steps.json")));
         let saved = get(&one, "saved");
         let core_path = dir.join("golden").join(format!("{name}.steps.json"));
@@ -553,7 +576,7 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                     );
                 }
             }
-            if get(&pending, name) != &NULL {
+            if get(&pending, name) != &NULL && !component_id {
                 let checked = compare_pending_props(
                     &parsed_full,
                     &library,
@@ -566,14 +589,22 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                 partial_props += checked;
             }
             if expected != actual {
+                // Pending for the component id alone, the one-shot tree
+                // must match with the ids taken out.
                 let _ = writeln!(
-                    mismatches,
+                    if component_id && divergence.is_empty() {
+                        &mut report
+                    } else {
+                        &mut mismatches
+                    },
                     "case {name}, scenario {scenario}, oneshot step 1\n{}",
                     diff(&expected, &actual)
                 );
             }
             let writes_path = golden.join(format!("{name}.writes.json"));
-            let writes = writes_path.exists().then(|| load(&writes_path));
+            let writes = writes_path
+                .exists()
+                .then(|| load_case_golden(&writes_path, component_id));
             let steps = writes
                 .as_ref()
                 .map(|w| arr(get(w, scenario)))
@@ -778,7 +809,7 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                                 "{name}/{scenario}/write {step}: pinned function-state-value divergence"
                             );
                         }
-                    } else if listed {
+                    } else if listed && !(component_id && divergence.is_empty()) {
                         compare_pending_props(
                             &parsed_full,
                             &library,
@@ -900,7 +931,10 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                     // parse can have no root at all). Witness that actual AST.
                     if scenario == "defaults" {
                         let reason = text(get(&pending, name));
-                        if !reason.is_empty() && !witnessed[name].contains(reason) {
+                        if !reason.is_empty()
+                            && reason != COMPONENT_ID
+                            && !witnessed[name].contains(reason)
+                        {
                             features_in(&parsed, &library, witnessed.get_mut(name).unwrap());
                         }
                     }
@@ -913,26 +947,33 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
                         &bindings,
                         &schema,
                     );
+                    // A divergence's pinned reference streams are fingerprints
+                    // without component ids: while its case is pending for
+                    // them, the Rust side is held to the pinned reference.
                     if let Some(trace) = trace {
                         if divergence == "function-prototype" {
                             let observation = &arr(trace)[step];
-                            assert_eq!(
-                                fp(&json(get(observation, "reference"))),
-                                *want,
-                                "reference stream pin"
-                            );
+                            if !component_id {
+                                assert_eq!(
+                                    fp(&json(get(observation, "reference"))),
+                                    *want,
+                                    "reference stream pin"
+                                );
+                            }
                             assert_eq!(json(get(observation, "rust")), actual, "Rust stream pin");
                         } else {
-                            assert_eq!(
-                                text(&arr(get(trace, "reference"))[step]),
-                                *want,
-                                "{name}/{scenario}/{k}/{step}: reference stream pin"
-                            );
+                            let pinned = text(&arr(get(trace, "reference"))[step]);
+                            if !component_id {
+                                assert_eq!(
+                                    pinned, *want,
+                                    "{name}/{scenario}/{k}/{step}: reference stream pin"
+                                );
+                            }
                             let rust = text(&arr(get(trace, "rust"))[step]);
                             let required = if rust == "reference" {
-                                *want
+                                pinned
                             } else {
-                                assert_ne!(rust, *want, "matching steps must use the reference");
+                                assert_ne!(rust, pinned, "matching steps must use the reference");
                                 rust
                             };
                             assert_eq!(
@@ -999,16 +1040,21 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
             "{name} matches now: remove its pending entry"
         );
         let feature = text(reason);
-        assert!(
-            witnessed.get(name).is_some_and(|f| f.contains(feature)),
-            "{name}: no independent AST/plan witness for {feature}"
-        );
-        assert!(
-            arr(get(get(&evidence, name), "features"))
-                .iter()
-                .any(|f| text(f) == feature),
-            "{name}: unsupported pending reason {feature}"
-        );
+        // The component id's witness is the reference's own output: the
+        // case's goldens hold ids its streams are fingerprints of, which is
+        // why it fails above.
+        if feature != COMPONENT_ID {
+            assert!(
+                witnessed.get(name).is_some_and(|f| f.contains(feature)),
+                "{name}: no independent AST/plan witness for {feature}"
+            );
+            assert!(
+                arr(get(get(&evidence, name), "features"))
+                    .iter()
+                    .any(|f| text(f) == feature),
+                "{name}: unsupported pending reason {feature}"
+            );
+        }
         *counts.entry(feature.to_owned()).or_default() += 1;
     }
     for (name, _) in entries(&divergences) {
@@ -1020,7 +1066,12 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
             failing.contains(name),
             "{name} now matches: remove its divergence entry"
         );
-        assert!(!entries(&pending).iter().any(|(n, _)| *n == name));
+        // A divergence may also be pending for the component id alone.
+        assert!(
+            !entries(&pending)
+                .iter()
+                .any(|(n, reason)| *n == name && text(reason) != COMPONENT_ID)
+        );
     }
     assert_eq!(entries(&evidence).len(), cases.len());
     assert_eq!(number(get(&coverage, "total")), cases.len());
@@ -1060,11 +1111,12 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
         entries(&divergences).len()
     );
     let pending_line = format!(
-        "Runtime pending: #34={}, #35={}, #36={}, #38={}.",
+        "Runtime pending: #34={}, #35={}, #36={}, #38={}, component id={}.",
         tickets.get("34").unwrap_or(&0),
         tickets.get("35").unwrap_or(&0),
         tickets.get("36").unwrap_or(&0),
-        tickets.get("38").unwrap_or(&0)
+        tickets.get("38").unwrap_or(&0),
+        tickets.get(COMPONENT_ID).unwrap_or(&0)
     );
     let coverage_line = format!(
         "Runtime coverage: {} dynamic, {} reading state, {} referencing statements, {} with runtime errors; {} streaming steps per scenario, {} differing observations, {} differing trees.",

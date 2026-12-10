@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { nextToolTurn } from '../../../reference/tool-provider-scenarios';
 import { kind, loadWith, wasm } from './support';
+import { golden as readGolden } from './pending';
 
 test('the guarded package dispatches writes and accepts only a live call from the same session', () => {
   using library = new wasm.ComponentLibrary('{"$defs":{"Box":{"properties":{"value":{}}}},"functions":{"Arg":{"params":{"type":"object","properties":{}}}}}');
@@ -100,7 +101,7 @@ test('a query limit reaches the driver and the displayed tree until a successful
 test('the driver matches renderer calls, trees, loading, refetching and errors through provider swaps and Retry', async () => {
   const { wasmHost } = await import('../../../examples/next-compare/scripts/compare-tools.mjs');
   const { transcript } = await import('../../../reference/tool-provider-scenarios');
-  const expected = await Bun.file(new URL('../../../conformance/golden/tool-provider.jsonl', import.meta.url)).text();
+  const expected = readGolden('tool-provider.jsonl');
   const host = wasmHost();
   try { expect(await transcript(host)).toBe(expected); }
   finally { host.dispose(); }
@@ -510,7 +511,7 @@ test('driven draws match upstream for bundle script revisions and app cache keys
   const corpus = await Bun.file(new URL('../../../conformance/session-bundles.json', import.meta.url)).json();
   const name = 'script-cache-keys';
   const {steps} = corpus.scenarios.find(scenario => scenario.name === name);
-  const golden = await Bun.file(new URL('../../../conformance/golden/session-bundles.jsonl', import.meta.url)).text();
+  const golden = readGolden('session-bundles.jsonl');
   const expected = golden.trimEnd().split('\n').filter(row => JSON.parse(row).name === name);
   expect(expected).toHaveLength(steps.length);
   const {program} = JSON.parse(wasm.parseResponseBundle(steps[0].response, false));

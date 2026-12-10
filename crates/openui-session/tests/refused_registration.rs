@@ -7,6 +7,9 @@ use openui_session::*;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::LIMITS);
 
@@ -428,7 +431,7 @@ fn a_refused_replacement_neither_reads_nor_calls_the_old_program_where_upstream_
         .map(|s| s["steps"].as_array().unwrap().len())
         .sum();
     let steps = scenarios[index]["steps"].as_array().unwrap().len();
-    let golden: Vec<_> = include_str!("../../../conformance/golden/session-mutations.jsonl")
+    let golden: Vec<_> = component_ids::golden("session-mutations.jsonl")
         .lines()
         .skip(offset)
         .take(steps)
@@ -519,7 +522,7 @@ fn a_refused_replacement_retries_none_of_the_old_programs_queries_where_upstream
         .map(|s| s["steps"].as_array().unwrap().len())
         .sum();
     let steps = scenarios[index]["steps"].as_array().unwrap().len();
-    let golden: Vec<_> = include_str!("../../../conformance/golden/session-runs.jsonl")
+    let golden: Vec<_> = component_ids::golden("session-runs.jsonl")
         .lines()
         .skip(offset)
         .take(steps)

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { nextToolTurn } from '../../../reference/tool-provider-scenarios';
 import { rendererSelfCases } from '../../../reference/query-self-wait';
 import { kind, wasm } from './support';
+import { golden as readGolden } from './pending';
 
 test('completion calls only stale reader functions under the session guard', () => {
   using library = new wasm.ComponentLibrary(JSON.stringify({
@@ -60,7 +61,7 @@ test('a cached cycle reports the reader round cut once through the drain', () =>
 
 test('setResponse wakes self-readers on previous keys at the same completion as manual draws', async () => {
   using library = new wasm.ComponentLibrary('{"$defs":{"Box":{"properties":{"value":{}}}}}');
-  const upstream = readFileSync(new URL('../../../conformance/golden/session-self-wait.jsonl', import.meta.url), 'utf8')
+  const upstream = readGolden('session-self-wait.jsonl')
     .trimEnd().split('\n').map(line => JSON.parse(line));
   let row = 0;
   for (const scenario of rendererSelfCases()) {

@@ -348,5 +348,46 @@ fn streaming_ends_where_parsing_ends() {
     );
 }
 
+#[path = "support/component_ids.rs"]
+mod component_ids;
+
+/// Every golden file on `conformance/pending/component-id.txt` exists and
+/// holds a component id (reading it checks), so the list stays exact.
+#[test]
+fn every_file_pending_for_the_component_id_holds_one() {
+    let dir = common::conformance_dir();
+    let listed = component_ids::listed(&dir);
+    for file in &listed {
+        component_ids::read_golden(&dir, file);
+    }
+    println!("{} golden files pending for the component id", listed.len());
+}
+
+/// Taking component ids out removes each member and its comma, at every
+/// escaping level and in pretty-printed JSON, and nothing else.
+#[test]
+fn component_ids_come_out_at_every_level() {
+    use component_ids::without_component_ids as without;
+    assert_eq!(
+        without(r#"{"a":1,"componentId":"root.1","b":2}"#),
+        r#"{"a":1,"b":2}"#
+    );
+    assert_eq!(
+        without(r#"{"s":"{\"a\":1,\"componentId\":\"x\"}"}"#),
+        r#"{"s":"{\"a\":1}"}"#
+    );
+    assert_eq!(
+        without("{\n  \"a\": 1,\n  \"componentId\": \"p\",\n  \"b\": 2\n}"),
+        "{\n  \"a\": 1,\n  \"b\": 2\n}"
+    );
+    assert_eq!(
+        without("{\n  \"a\": 1,\n  \"componentId\": \"p\"\n}"),
+        "{\n  \"a\": 1\n}"
+    );
+    // A first member, and a string holding the word, stay.
+    let kept = r#"{"componentId":"first","t":"a \"componentId\" b, componentId"}"#;
+    assert_eq!(without(kept), kept);
+}
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::DEFAULT);

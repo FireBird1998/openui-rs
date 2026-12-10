@@ -7,6 +7,9 @@
 
 use openui_session::{ParseLimits, RuntimeLimits, define_library};
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::DEFAULT);
 
@@ -111,7 +114,8 @@ fn a_session_over_a_defined_library_takes_its_root_from_the_definition() {
     let mut spec = openui_lang::parse_json(&defined.defined.as_ref().unwrap().prompt_spec).unwrap();
     spec["root"] = serde_json::json!("Heading");
     let heading_spec = openui_lang::stringify_json(&spec);
-    let cases = conformance("golden/library-definition-roots.json");
+    let cases =
+        openui_lang::parse_json(component_ids::golden("library-definition-roots.json")).unwrap();
     let cases = cases.as_array().unwrap();
     assert_eq!(cases.len(), 12);
     let mut picked = 0;

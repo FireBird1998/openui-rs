@@ -5,6 +5,9 @@ use openui_session::*;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_alloc::LIMITS);
 
@@ -156,10 +159,7 @@ fn settled_draws_writes_and_blocked_edits_match_the_renderer_bytes() {
             actual.push('\n');
         }
     }
-    assert_eq!(
-        actual,
-        include_str!("../../../conformance/golden/session-queries.jsonl")
-    );
+    assert_eq!(actual, component_ids::golden("session-queries.jsonl"));
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_refused_replacement_draws_defaults_where_upstream_registers_it() {
         .map(|s| s["steps"].as_array().unwrap().len())
         .sum();
     let steps = scenarios[index]["steps"].as_array().unwrap().len();
-    let golden: Vec<_> = include_str!("../../../conformance/golden/session-queries.jsonl")
+    let golden: Vec<_> = component_ids::golden("session-queries.jsonl")
         .lines()
         .skip(offset)
         .take(steps)

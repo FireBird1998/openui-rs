@@ -1,6 +1,8 @@
 //! The unsupported prototype assignment keeps main's results, including its
 //! documented difference from the reference's inherited AST fields.
 mod common;
+#[path = "support/component_ids.rs"]
+mod component_ids;
 
 use openui_lang::{Library, StreamParser, parse};
 use serde_json::Value;
@@ -16,15 +18,31 @@ fn object_prototype_assignments_keep_main_bytes_and_pin_the_reference_difference
     };
     let corpus = load("parser-prototype-assignments.json");
     let main = load("divergences/parser-object-prototypes.json");
-    let reference = load("golden/parser-prototype-assignments.json");
+    let dir = common::conformance_dir();
+    let reference: Value = serde_json::from_str(&component_ids::read_golden(
+        &dir,
+        "parser-prototype-assignments.json",
+    ))
+    .unwrap();
+    // The reference's streams are fingerprints of output with component ids,
+    // which can't be taken out: while the file is on the component-id pending
+    // list, only its one-shot output is compared with the pin.
+    let pending_ids = component_ids::listed(&dir).contains("parser-prototype-assignments.json");
     let cases = corpus["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        assert_eq!(
-            reference[name], main[name]["reference"],
-            "{name}: complete reference one-shot and streams"
-        );
+        if pending_ids {
+            assert_eq!(
+                reference[name]["oneshot"], main[name]["reference"]["oneshot"],
+                "{name}: complete reference one-shot"
+            );
+        } else {
+            assert_eq!(
+                reference[name], main[name]["reference"],
+                "{name}: complete reference one-shot and streams"
+            );
+        }
         let text = case["program"].as_str().unwrap();
         let lib = Arc::new(Library::from_json_schema(&case["schema"]));
         let result = parse(text, &lib, None);

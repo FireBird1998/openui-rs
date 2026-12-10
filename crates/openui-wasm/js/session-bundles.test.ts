@@ -4,6 +4,7 @@ import { wasmHost } from '../../../examples/next-compare/scripts/compare-tools.m
 import { nextToolTurn, rawBoundaryCases, rawTranscript } from '../../../reference/tool-provider-scenarios';
 import boundaries from '../../../conformance/golden/tool-provider-response-boundaries.json';
 import { kind, loadWith, wasm } from './support';
+import { golden as readGolden } from './pending';
 
 test('the bundle reader feeds draws, script refetches and parser diagnostics through the package', () => {
   using library = new wasm.ComponentLibrary('{"$defs":{"Box":{"properties":{"value":{}}}}}');
@@ -230,7 +231,7 @@ test('raw response arguments, receivers, callbacks and freed sessions obey the p
 test('the raw bundle driver matches renderer draws, clicks, deliveries and script-only refetches', async () => {
   const host = wasmHost(undefined, null);
   try {
-    const expected = readFileSync(new URL('../../../conformance/golden/tool-provider-response.jsonl', import.meta.url), 'utf8');
+    const expected = readGolden('tool-provider-response.jsonl');
     expect(await rawTranscript(host)).toBe(expected);
   } finally { host.dispose(); }
 });
@@ -443,7 +444,7 @@ test('a refused response update leaves the reader where it was for the next appe
 });
 
 const blockedCorpus = JSON.parse(readFileSync(new URL('../../../conformance/session-blocked.json', import.meta.url), 'utf8'));
-const blockedRows = readFileSync(new URL('../../../conformance/golden/session-blocked.jsonl', import.meta.url), 'utf8')
+const blockedRows = readGolden('session-blocked.jsonl')
   .trimEnd().split('\n').map(row => JSON.parse(row));
 
 for (const {name, steps} of blockedCorpus.scenarios) {

@@ -228,13 +228,42 @@ fn drive(name: &str, chunking: &str, scenario: &str) -> Result<usize, String> {
     Ok(expected.len())
 }
 
+/// Whether the corpus test lets `name` differ for now: pending in
+/// `conformance/pending/runtime.json` for the component id, which upstream
+/// 1.3 writes on every element and the core doesn't yet. Its recorded
+/// fingerprints are of output with component ids, so its streams must still
+/// differ here; one that matches fails until it comes off the list.
+fn pending_component_id(name: &str) -> bool {
+    load("pending/runtime.json")
+        .get(name)
+        .is_some_and(|reason| reason == "component-id")
+}
+
+/// A case's stream outcomes against the pending list: `failures` gets what's
+/// wrong. A pending case must still differ somewhere.
+fn settle(name: &str, outcomes: Vec<Result<usize, String>>, failures: &mut Vec<String>) {
+    let errors: Vec<_> = outcomes.into_iter().filter_map(Result::err).collect();
+    if !pending_component_id(name) {
+        failures.extend(errors);
+    } else if errors.is_empty() {
+        failures.push(format!(
+            "{name} matches now: take its component-id entry off pending/runtime.json"
+        ));
+    }
+}
+
 #[test]
 fn the_differing_recorded_streams_match_upstream_through_the_session() {
     let mut failures = Vec::new();
-    for (name, chunking) in DIFFERING {
-        if let Err(e) = drive(name, chunking, "defaults") {
-            failures.push(e);
-        }
+    let mut cases: Vec<_> = DIFFERING.iter().map(|(n, _)| *n).collect();
+    cases.dedup();
+    for name in cases {
+        let outcomes = DIFFERING
+            .iter()
+            .filter(|(n, _)| *n == name)
+            .map(|(_, chunking)| drive(name, chunking, "defaults"))
+            .collect();
+        settle(name, outcomes, &mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -249,14 +278,14 @@ fn the_same_cases_match_upstream_through_the_session_at_every_chunking() {
     cases.dedup();
     for name in cases {
         let recorded = load(&format!("golden/runtime/{name}.steps.json"));
+        let mut outcomes = Vec::new();
         for chunking in recorded.as_object().unwrap().keys() {
             for scenario in ["defaults", "persisted"] {
-                match drive(name, chunking, scenario) {
-                    Ok(_) => streams += 1,
-                    Err(e) => failures.push(e),
-                }
+                outcomes.push(drive(name, chunking, scenario));
+                streams += 1;
             }
         }
+        settle(name, outcomes, &mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(streams, 6 * 10 * 2);

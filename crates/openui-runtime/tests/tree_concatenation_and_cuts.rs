@@ -6,6 +6,9 @@ use openui_runtime::{
     Ast, JsObject, Limits, Store, TreeResult, Value, evaluate_tree, evaluate_tree_with_limits,
 };
 use std::sync::Arc;
+#[path = "../../openui-lang/tests/support/component_ids.rs"]
+mod component_ids;
+
 #[global_allocator]
 static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(256 * 1024 * 1024);
 fn library() -> Library {
@@ -58,10 +61,7 @@ fn json(v: &Value) -> String {
 }
 #[test]
 fn supplied_concatenations_throw_sites_and_descriptors_match_upstream() {
-    let j = parse_json(include_str!(
-        "../../../conformance/golden/runtime-interface.json"
-    ))
-    .unwrap();
+    let j = parse_json(component_ids::golden("runtime-interface.json")).unwrap();
     let cases = Value::from_json(&j);
     free_json(j);
     let Value::Arr(cases) = &cases else {

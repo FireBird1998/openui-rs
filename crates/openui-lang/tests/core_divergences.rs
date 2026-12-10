@@ -1,5 +1,7 @@
 //! Small documented divergences pin complete outputs independently on both sides.
 mod common;
+#[path = "support/component_ids.rs"]
+mod component_ids;
 
 use openui_lang::{Library, Limits, parse, parse_json, parse_message, stringify_json};
 use serde_json::{Value, json};
@@ -14,7 +16,11 @@ fn load(path: &str) -> Value {
 #[test]
 fn documented_core_divergences_pin_both_complete_outputs() {
     let corpus = load("core-divergences.json");
-    let reference = load("golden/core-divergences.json");
+    let reference: Value = serde_json::from_str(&component_ids::read_golden(
+        &common::conformance_dir(),
+        "core-divergences.json",
+    ))
+    .unwrap();
     let pins = load("divergences/core-divergences.json");
     let cases = corpus["cases"].as_array().unwrap();
     assert_eq!(

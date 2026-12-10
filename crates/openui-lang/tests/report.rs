@@ -3,6 +3,8 @@
 //! test fails with the fresh block, and `UPDATE_REPORT=1` rewrites it.
 
 mod common;
+#[path = "support/component_ids.rs"]
+mod component_ids;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -211,12 +213,19 @@ fn block() -> String {
         n(enrich.as_object().unwrap().len())
     );
     let _ = writeln!(out, "\nQuirks recorded: {quirks}.");
-    let pending: Vec<String> = PENDING_LISTS
+    let mut pending: Vec<String> = PENDING_LISTS
         .iter()
         .map(|(list, what)| (Pending::load(list).len(), what))
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| format!("{} {what}", n(count)))
         .collect();
+    let component_ids = component_ids::listed(&conformance_dir()).len();
+    if component_ids > 0 {
+        pending.push(format!(
+            "{} golden files compared without their component ids",
+            n(component_ids)
+        ));
+    }
     let _ = writeln!(
         out,
         "Not matched yet, listed in `conformance/pending/`: {}.",

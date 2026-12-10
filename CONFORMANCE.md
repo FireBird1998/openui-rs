@@ -85,7 +85,7 @@ keeps the number through delivery and draws `"Max: Infinity"`.
 <!-- runtime-counts -->
 Runtime trees: 1199 total, 1187 matching, 0 pending, 12 divergences.
 
-Runtime pending: #34=0, #35=0, #36=0, #38=0.
+Runtime pending: #34=0, #35=0, #36=0, #38=0, component id=0.
 
 Runtime coverage: 559 dynamic, 187 reading state, 587 referencing statements, 80 with runtime errors; 1505677 streaming steps per scenario, 157365 differing observations, 14832 differing trees.
 
