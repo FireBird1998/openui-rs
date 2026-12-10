@@ -1,0 +1,17 @@
+{
+ "about": "The recorded state of each upstream interaction fixture in imported/interactions.json, held by crates/openui-session/tests/interactions.rs and crates/openui-wasm/js/interactions.test.ts. A state is \"passing\"; \"decision\" (awaiting the maintainer, with \"upstream\" and \"core\" written out and the exact \"differences\"); or \"host-surface\" (waiting for the host-surface spec, with the missing \"callback\" named and the exact \"differences\"). A fixture with no state fails, and so does one whose differences no longer match.",
+ "fixtures": {
+  "spec/actions/001-several-actions": {"state": "passing"},
+  "spec/actions/002-one-action": {"state": "passing"},
+  "spec/actions/003-event-context-any-value": {"state": "passing"},
+  "spec/actions/004-event-form-state-per-action": {"state": "passing"},
+  "spec/actions/006-query-rerun-on-state": {"state": "passing"},
+  "spec/actions/007-mutation-run": {"state": "passing"},
+  "spec/actions/008-tool-not-found-stops-plan": {"state": "passing"},
+  "spec/actions/009-custom-action": {"state": "passing"},
+  "spec/actions/010-one-action-by-reference": {"state": "passing"},
+  "spec/state/002-binding-two-way": {"state": "passing"},
+  "spec/state/003-form-scope": {"state": "passing"},
+  "spec/state/004-form-page-level": {"state": "passing"}
+ }
+}
