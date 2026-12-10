@@ -12,6 +12,7 @@
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { basename, dirname, extname, join, relative } from "path";
+import { schemaNamer } from "./schema-names";
 
 const upstream = process.argv[2];
 if (!upstream) throw new Error("usage: bun import-corpus.ts <upstream dir>");
@@ -89,13 +90,14 @@ const capture: {
   readFileSync(captureOut, "utf8"),
 );
 rmSync(captureOut);
+const stemOf = (test: string) => test.replace(/\.test\.ts$/, "").replace(/\./g, "-");
 const testSchemas = new Map<string, string>();
+const nameSchema = schemaNamer();
 for (const c of capture.parses) {
-  const stem = c.test.replace(/\.test\.ts$/, "").replace(/\./g, "-");
+  const stem = stemOf(c.test);
   const json = JSON.stringify(c.schema);
   if (!testSchemas.has(json)) {
-    const used = [...testSchemas.values()].filter((n) => n.startsWith(`test-${stem}`)).length;
-    const name = used ? `test-${stem}-${used + 1}` : `test-${stem}`;
+    const name = nameSchema(`test-${stem}`);
     testSchemas.set(json, name);
     addSchema(name, c.schema);
   }
@@ -104,7 +106,6 @@ for (const c of capture.parses) {
 
 // The tests' mergeStatements and jsonToOpenUI calls, with their arguments as
 // JSON carries them, each distinct call once.
-const stemOf = (test: string) => test.replace(/\.test\.ts$/, "").replace(/\./g, "-");
 const editCases = <T extends { test: string }>(calls: T[], make: (c: T) => object) => {
   const seenCalls = new Set<string>();
   const counts = new Map<string, number>();
@@ -128,9 +129,10 @@ const editCases = <T extends { test: string }>(calls: T[], make: (c: T) => objec
 };
 const merges: object[] = editCases(capture.merges, ({ test: _, ...args }) => args);
 const editSchemas = new Map<string, string>();
+const nameEditSchema = schemaNamer();
 const serializeCases = editCases(capture.serializes, ({ test, schema, ...args }) => {
   const json = JSON.stringify(schema);
-  if (!editSchemas.has(json)) editSchemas.set(json, `test-${stemOf(test)}-lib${editSchemas.size ? `-${editSchemas.size + 1}` : ""}`);
+  if (!editSchemas.has(json)) editSchemas.set(json, nameEditSchema(`test-${stemOf(test)}-lib`));
   return { schema: editSchemas.get(json), ...args };
 });
 writeFileSync(
