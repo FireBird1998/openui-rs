@@ -25,13 +25,32 @@ cp "$tmp/LICENSE" "$DEST/LICENSE"
 cp "$tmp/$PKG/package.json" "$DEST/package.json.upstream"
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$DEST/package.json.upstream")"
 
-cat > "$ROOT/reference/UPSTREAM" <<META
+# The record's first block is lang-core's pin and is rewritten. The blocks after
+# it (the renderer's and the library's pins) are kept as they are. The date is
+# when the pin moved to this commit, so vendoring the same commit again keeps it.
+record="$ROOT/reference/UPSTREAM"
+first="" rest=""
+if [[ -f "$record" ]]; then
+  first="$(awk '/^$/ { exit } { print }' "$record")"
+  rest="$(awk 'kept { print } /^$/ { kept = 1 }' "$record")"
+fi
+vendored="$(date +%Y-%m-%d)"
+if [[ "$(sed -n 's/^commit: //p' <<< "$first")" == "$full" ]]; then
+  vendored="$(sed -n 's/^vendored: //p' <<< "$first")"
+  vendored="${vendored:-$(date +%Y-%m-%d)}"
+fi
+{
+  cat <<META
 repository: $UPSTREAM_URL
 commit: $full
 package: @openuidev/lang-core $version
 path: $PKG/src
-vendored: $(date +%Y-%m-%d)
+vendored: $vendored
 META
+  if [[ -n "$rest" ]]; then
+    printf '\n%s\n' "$rest"
+  fi
+} > "$record"
 echo "Vendored @openuidev/lang-core $version at ${full:0:12} into reference/lang-core"
 
 # Packages the new source imports that reference/package.json doesn't list.
