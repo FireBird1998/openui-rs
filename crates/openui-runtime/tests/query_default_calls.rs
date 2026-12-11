@@ -387,12 +387,7 @@ fn argument_admission_rechecks_a_narrower_reentered_session() {
         observed: Cell::new(false),
     };
     let session = EvaluationSession::with_limits(&outer, 0, Limits::DEFAULT.with_depth(64));
-    session.evaluate(&Ast::Comp {
-        name: "Host".into(),
-        args: Arc::new(vec![]),
-        function: true,
-        mapped_props: None,
-    });
+    session.evaluate(&Ast::call("Host".into(), Arc::new(vec![]), true, None));
     assert!(outer.observed.get());
 }
 

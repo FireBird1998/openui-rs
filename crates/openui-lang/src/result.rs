@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::Value as Json;
 
-use crate::ast::{Ast, write_ast};
+use crate::ast::{Ast, ComponentId, write_ast};
 use crate::js::{JsObject, json_number, write_json_number, write_json_string};
 
 /// A materialized prop value: what the reference parser puts in an element's props.
@@ -82,6 +82,14 @@ impl PartialEq for Value {
 }
 
 impl Value {
+    /// Serialize a runtime value using the evaluated-output representation.
+    #[doc(hidden)]
+    pub fn to_runtime_json(&self) -> String {
+        let mut out = String::new();
+        write_value(&mut out, self, false);
+        out
+    }
+
     /// A JSON value as `JSON.parse` would give it (a schema default, say).
     pub fn from_json(json: &Json) -> Value {
         crate::stack::grow_stack!(Value::from_json(json));
@@ -106,6 +114,7 @@ impl Value {
 
 /// A component instance with its positional arguments mapped to named props.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Element {
     /// The component's name.
     pub type_name: String,
@@ -116,8 +125,30 @@ pub struct Element {
     pub partial: bool,
     /// Some prop needs runtime evaluation.
     pub has_dynamic_props: bool,
+    /// The source id assigned by the parser.
+    pub component_id: Option<ComponentId>,
     /// The statement this element came from; unset for inline components.
     pub statement_id: Option<String>,
+}
+
+impl Element {
+    /// Construct an element outside the statement parser, with no component id.
+    pub fn new(
+        type_name: String,
+        props: JsObject<Value>,
+        partial: bool,
+        has_dynamic_props: bool,
+        statement_id: Option<String>,
+    ) -> Self {
+        Self {
+            type_name,
+            props,
+            partial,
+            has_dynamic_props,
+            component_id: None,
+            statement_id,
+        }
+    }
 }
 
 /// What kind of validation problem was found.
@@ -354,12 +385,12 @@ impl ParseResult {
         let mut out = String::with_capacity(256);
         out.push_str("{\"root\":");
         match &self.root {
-            Some(root) => write_element(&mut out, root),
+            Some(root) => write_element(&mut out, root, true),
             None => out.push_str("null"),
         }
         if let Some(expression) = &self.root_expression {
             out.push_str(",\"rootExpression\":");
-            write_ast(&mut out, expression);
+            write_ast(&mut out, expression, true);
         }
         out.push_str(",\"meta\":{\"incomplete\":");
         write_bool(&mut out, self.meta.incomplete);
@@ -377,7 +408,7 @@ impl ParseResult {
             write_error(&mut out, error);
         }
         out.push_str("]},\"stateDeclarations\":");
-        write_object(&mut out, &self.state_declarations);
+        write_object(&mut out, &self.state_declarations, true);
         out.push_str(",\"queryStatements\":[");
         for (i, q) in self.query_statements.iter().enumerate() {
             if i > 0 {
@@ -394,7 +425,7 @@ impl ParseResult {
                 out.push_str(",\"");
                 out.push_str(key);
                 out.push_str("\":");
-                write_optional_ast(&mut out, node);
+                write_optional_ast(&mut out, node, true);
             }
             if let Some(deps) = &q.deps {
                 out.push_str(",\"deps\":");
@@ -416,9 +447,9 @@ impl ParseResult {
             out.push_str("{\"statementId\":");
             write_json_string(&mut out, &m.statement_id);
             out.push_str(",\"toolAST\":");
-            write_optional_ast(&mut out, &m.tool);
+            write_optional_ast(&mut out, &m.tool, true);
             out.push_str(",\"argsAST\":");
-            write_optional_ast(&mut out, &m.args);
+            write_optional_ast(&mut out, &m.args, true);
             out.push('}');
         }
         out.push_str("]}");
@@ -441,28 +472,32 @@ fn write_strings(out: &mut String, items: &[String]) {
     out.push(']');
 }
 
-fn write_optional_ast(out: &mut String, node: &Option<Ast>) {
+fn write_optional_ast(out: &mut String, node: &Option<Ast>, component_ids: bool) {
     match node {
-        Some(node) => write_ast(out, node),
+        Some(node) => write_ast(out, node, component_ids),
         None => out.push_str("null"),
     }
 }
 
-fn write_object(out: &mut String, obj: &JsObject<Value>) {
+fn write_object(out: &mut String, obj: &JsObject<Value>, component_ids: bool) {
     out.push('{');
-    for (i, (key, value)) in obj.iter().enumerate() {
+    let omit_id = !component_ids && obj.has_parsed_component_id();
+    let entries = obj
+        .iter()
+        .filter(|(key, _)| !omit_id || key.as_str() != "componentId");
+    for (i, (key, value)) in entries.enumerate() {
         if i > 0 {
             out.push(',');
         }
         write_json_string(out, key);
         out.push(':');
-        write_value(out, value);
+        write_value(out, value, component_ids);
     }
     out.push('}');
 }
 
-pub(crate) fn write_value(out: &mut String, value: &Value) {
-    crate::stack::grow_stack!(write_value(out, value));
+pub(crate) fn write_value(out: &mut String, value: &Value, component_ids: bool) {
+    crate::stack::grow_stack!(write_value(out, value, component_ids));
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => write_bool(out, *b),
@@ -474,25 +509,28 @@ pub(crate) fn write_value(out: &mut String, value: &Value) {
                 if i > 0 {
                     out.push(',');
                 }
-                write_value(out, item);
+                write_value(out, item, component_ids);
             }
             out.push(']');
         }
-        Value::Obj(obj) => write_object(out, obj),
-        Value::Element(e) => write_element(out, e),
-        Value::Ast(node) => write_ast(out, node),
+        Value::Obj(obj) => write_object(out, obj, component_ids),
+        Value::Element(e) => write_element(out, e, component_ids),
+        Value::Ast(node) => write_ast(out, node, component_ids),
     }
 }
 
-fn write_element(out: &mut String, e: &Element) {
+fn write_element(out: &mut String, e: &Element, component_ids: bool) {
     out.push_str("{\"type\":\"element\",\"typeName\":");
     write_json_string(out, &e.type_name);
     out.push_str(",\"props\":");
-    write_object(out, &e.props);
+    write_object(out, &e.props, component_ids);
     out.push_str(",\"partial\":");
     write_bool(out, e.partial);
     out.push_str(",\"hasDynamicProps\":");
     write_bool(out, e.has_dynamic_props);
+    if let Some(id) = e.component_id.as_ref().filter(|_| component_ids) {
+        id.write_member(out);
+    }
     if let Some(id) = &e.statement_id {
         out.push_str(",\"statementId\":");
         write_json_string(out, id);
@@ -504,33 +542,46 @@ fn write_element(out: &mut String, e: &Element) {
 /// value))`), without writing or reading any text: an element or an AST node
 /// is the plain object its JSON is, and a number that isn't finite is null,
 /// `-0` is `0`. Everything else is as it was.
-pub(crate) fn json_shaped(value: &Value) -> Value {
-    crate::stack::grow_stack!(json_shaped(value));
+pub(crate) fn json_shaped(value: &Value, component_ids: bool) -> Value {
+    crate::stack::grow_stack!(json_shaped(value, component_ids));
     match value {
         Value::Num(n) => json_number_value(*n),
-        Value::Arr(items) => Value::Arr(Arc::new(items.iter().map(json_shaped).collect())),
-        Value::Obj(obj) => Value::Obj(Arc::new(json_shaped_object(obj))),
+        Value::Arr(items) => Value::Arr(Arc::new(
+            items
+                .iter()
+                .map(|v| json_shaped(v, component_ids))
+                .collect(),
+        )),
+        Value::Obj(obj) => Value::Obj(Arc::new(json_shaped_object(obj, component_ids))),
         Value::Element(e) => {
             let mut out = JsObject::new();
             out.define("type", Value::Str("element".to_owned()));
             out.define("typeName", Value::Str(e.type_name.clone()));
-            out.define("props", Value::Obj(Arc::new(json_shaped_object(&e.props))));
+            out.define(
+                "props",
+                Value::Obj(Arc::new(json_shaped_object(&e.props, component_ids))),
+            );
             out.define("partial", Value::Bool(e.partial));
             out.define("hasDynamicProps", Value::Bool(e.has_dynamic_props));
+            if let Some(id) = e.component_id.as_ref().filter(|_| component_ids) {
+                out.define_component_id(Value::Str(id.to_string()));
+            }
             if let Some(id) = &e.statement_id {
                 out.define("statementId", Value::Str(id.clone()));
             }
             Value::Obj(Arc::new(out))
         }
-        Value::Ast(node) => crate::ast::json_shaped_ast(node),
+        Value::Ast(node) => {
+            crate::ast::json_shaped_ast(node, &mut |id| component_ids.then(|| id.to_string()))
+        }
         Value::Null | Value::Bool(_) | Value::Str(_) => value.clone(),
     }
 }
 
-fn json_shaped_object(obj: &JsObject<Value>) -> JsObject<Value> {
+fn json_shaped_object(obj: &JsObject<Value>, component_ids: bool) -> JsObject<Value> {
     let mut out = JsObject::new();
     for (key, v) in obj.iter() {
-        out.define(key.clone(), json_shaped(v));
+        out.define(key.clone(), json_shaped(v, component_ids));
     }
     out
 }
@@ -622,9 +673,9 @@ mod tests {
             }
             for value in &all {
                 let mut json = String::new();
-                write_value(&mut json, value);
+                write_value(&mut json, value, true);
                 let read = crate::parse_json(&json).unwrap();
-                assert_eq!(json_shaped(value), Value::from_json(&read), "{json}");
+                assert_eq!(json_shaped(value, true), Value::from_json(&read), "{json}");
             }
         }
     }

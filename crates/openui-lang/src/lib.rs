@@ -443,7 +443,7 @@ fn conformance_dir() -> std::path::PathBuf {
     }
 }
 
-pub use ast::{Ast, RefType};
+pub use ast::{Ast, ComponentId, RefType};
 pub use builtins::{is_builtin, is_reserved_call};
 pub use defined_library::{DefinedLibrary, create_library};
 pub use enrich::{EnrichedError, enrich_errors, enriched_errors_to_json};

@@ -22,13 +22,13 @@ fn shaped_value(value: Value) -> Value {
     props.define("a", value);
     let p = shaped({
         let mut p = ParseResult::default();
-        p.root = Some(openui_lang::Element {
-            type_name: "Box".into(),
+        p.root = Some(openui_lang::Element::new(
+            "Box".into(),
             props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        });
+            false,
+            true,
+            None,
+        ));
         p
     });
     p.root.as_ref().unwrap().props.get("a").unwrap().clone()

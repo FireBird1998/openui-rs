@@ -2957,7 +2957,7 @@ impl Names for Supplied<'_> {
         if let Ast::Comp {
             name, mapped_props, ..
         } = node
-            && OBJECT_PROTOTYPE_KEYS.contains(&name.as_str())
+            && OBJECT_PROTOTYPE_KEYS.contains(&name.as_ref())
         {
             let _context = CallContext::set(false);
             if let Some(props) = mapped_props {

@@ -64,12 +64,12 @@ fn count_and_first_read_a_large_list_without_materializing_it() {
     ] {
         test_alloc::reset_peak();
         let input_bytes = test_alloc::peak();
-        let call = Ast::Comp {
-            name: name.into(),
-            function: false,
-            mapped_props: None,
-            args: Arc::new(vec![Ast::StateRef("$x".into())]),
-        };
+        let call = Ast::call(
+            name.into(),
+            Arc::new(vec![Ast::StateRef("$x".into())]),
+            false,
+            None,
+        );
         let result = evaluate_expression_with_limits(&call, &input, Limits::DEFAULT);
         let peak = test_alloc::peak();
         assert!(!result.size_limited && !result.depth_limited);
@@ -100,13 +100,13 @@ fn element_props_borrow_the_large_list_for_pass_through_and_cut() {
     let rows = supplied();
     let mut props = openui_lang::JsObject::new();
     props.define("rows", rows.0);
-    let input = Supplied(Value::Element(Arc::new(openui_lang::Element {
-        type_name: "Table".into(),
+    let input = Supplied(Value::Element(Arc::new(openui_lang::Element::new(
+        "Table".into(),
         props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    })));
+        false,
+        false,
+        None,
+    ))));
     let expression = openui_lang::parse_expression(&openui_lang::tokenize("$x.props.rows"));
     for limits in [Limits::DEFAULT, Limits::DEFAULT.with_result_size(128)] {
         test_alloc::reset_peak();

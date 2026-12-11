@@ -24,25 +24,14 @@ fn object_prototype_assignments_keep_main_bytes_and_pin_the_reference_difference
         "parser-prototype-assignments.json",
     ))
     .unwrap();
-    // The reference's streams are fingerprints of output with component ids,
-    // which can't be taken out: while the file is on the component-id pending
-    // list, only its one-shot output is compared with the pin.
-    let pending_ids = component_ids::listed(&dir).contains("parser-prototype-assignments.json");
     let cases = corpus["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        if pending_ids {
-            assert_eq!(
-                reference[name]["oneshot"], main[name]["reference"]["oneshot"],
-                "{name}: complete reference one-shot"
-            );
-        } else {
-            assert_eq!(
-                reference[name], main[name]["reference"],
-                "{name}: complete reference one-shot and streams"
-            );
-        }
+        assert_eq!(
+            reference[name], main[name]["reference"],
+            "{name}: complete reference one-shot and streams"
+        );
         let text = case["program"].as_str().unwrap();
         let lib = Arc::new(Library::from_json_schema(&case["schema"]));
         let result = parse(text, &lib, None);
@@ -72,10 +61,12 @@ fn object_prototype_assignments_keep_main_bytes_and_pin_the_reference_difference
                 prefix.push_str(chunk);
                 let result = stream.push(chunk);
                 assert!(!result.depth_limited && !result.size_limited);
-                steps.push(common::fingerprint(&result.to_json()));
+                let json = result.to_json();
+                steps.push(common::fingerprint(&json));
                 if prefix.contains("$v") {
+                    let archived = component_ids::without_component_ids(&json);
                     assert_eq!(
-                        steps.last().unwrap(),
+                        common::fingerprint(&archived),
                         main[name]["streams"][n.to_string()]["main"][steps.len() - 1]
                             .as_str()
                             .unwrap(),

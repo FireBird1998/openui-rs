@@ -2064,6 +2064,27 @@
    "source": "hand-written"
   },
   {
+   "name": "hand/261-component-id-containers",
+   "schema": "pricing-validation",
+   "parseOnly": true,
+   "file": "cases/hand/261-component-id-containers.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/262-component-id-expressions",
+   "schema": "pricing-validation",
+   "parseOnly": true,
+   "file": "cases/hand/262-component-id-expressions.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/263-component-id-functions",
+   "schema": "pricing-validation",
+   "parseOnly": true,
+   "file": "cases/hand/263-component-id-functions.oui",
+   "source": "hand-written"
+  },
+  {
    "name": "library-definition/01-every-component",
    "schema": "library-definition",
    "file": "cases/library-definition/01-every-component.oui",

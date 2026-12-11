@@ -213,13 +213,13 @@ fn shared_typed_reference_bodies_cannot_multiply_input_credit() {
     );
     let mut props = JsObject::new();
     props.define("a", Value::Str("y".repeat(8000)));
-    let shared = Value::Element(Arc::new(Element {
-        type_name: "Box".into(),
+    let shared = Value::Element(Arc::new(Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    }));
+        false,
+        false,
+        None,
+    )));
     let mut supplied = JsObject::new();
     supplied.define("unused", Value::Arr(Arc::new(vec![shared; 100])));
     let r = evaluate_tree_with_limits(

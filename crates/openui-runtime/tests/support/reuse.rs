@@ -43,9 +43,13 @@ pub fn functions(j: &openui_lang::JsonValue) -> LibraryFunctions<'_> {
     f
 }
 pub fn shaped(mut p: ParseResult) -> ParseResult {
-    let j = parse_json(&p.to_json()).unwrap();
-    if let (Some(root), Value::Obj(o)) = (&mut p.root, &Value::from_json(&j["root"]["props"])) {
-        root.props = o.as_ref().clone();
+    if let Some(root) = &mut p.root {
+        let props = Value::Obj(Arc::new(root.props.clone()));
+        let json = openui_runtime::value_to_json(&props).unwrap();
+        let Value::Obj(props) = &Value::from_json(&parse_json(&json).unwrap()) else {
+            unreachable!("runtime props JSON is an object");
+        };
+        root.props = props.as_ref().clone();
     }
     p
 }
@@ -106,25 +110,25 @@ pub fn supplied(width: usize) -> (Store, JsObject<Value>) {
                 &openui_lang::tokenize(expr),
             ))),
         );
-        let value = Value::Element(Arc::new(openui_lang::Element {
-            type_name: "Box".into(),
+        let value = Value::Element(Arc::new(openui_lang::Element::new(
+            "Box".into(),
             props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }));
+            false,
+            true,
+            None,
+        )));
         let value = if data {
             let mut props = JsObject::new();
             props.define("a", value);
             let p = shaped({
                 let mut p = ParseResult::default();
-                p.root = Some(openui_lang::Element {
-                    type_name: "Box".into(),
+                p.root = Some(openui_lang::Element::new(
+                    "Box".into(),
                     props,
-                    partial: false,
-                    has_dynamic_props: true,
-                    statement_id: None,
-                });
+                    false,
+                    true,
+                    None,
+                ));
                 p
             });
             p.root.unwrap().props.get("a").unwrap().clone()

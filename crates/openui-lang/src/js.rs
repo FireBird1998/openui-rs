@@ -332,6 +332,9 @@ pub struct JsObject<V> {
     /// Parser validation must not substitute Object.prototype for this unknown
     /// prototype. This is provenance, not an own property or a different value.
     unrepresented_prototype: bool,
+    /// An id on an element or AST converted to a plain object by a state
+    /// default. Runtime JSON currently omits ids supplied by the parser.
+    parsed_component_id: bool,
 }
 
 impl<V: std::fmt::Debug> std::fmt::Debug for JsObject<V> {
@@ -355,6 +358,7 @@ impl<V> Default for JsObject<V> {
             entries: indexmap::IndexMap::new(),
             null_prototype: false,
             unrepresented_prototype: false,
+            parsed_component_id: false,
         }
     }
 }
@@ -371,6 +375,7 @@ impl<V> JsObject<V> {
             entries: indexmap::IndexMap::with_capacity(capacity),
             null_prototype: false,
             unrepresented_prototype: false,
+            parsed_component_id: false,
         }
     }
 
@@ -413,6 +418,19 @@ impl<V> JsObject<V> {
 
     pub(crate) fn has_unrepresented_prototype(&self) -> bool {
         self.unrepresented_prototype
+    }
+
+    pub(crate) fn define_component_id(&mut self, value: V) {
+        self.define("componentId", value);
+        self.parsed_component_id = true;
+    }
+
+    pub(crate) fn keep_component_id<T>(&mut self, source: &JsObject<T>) {
+        self.parsed_component_id = source.parsed_component_id;
+    }
+
+    pub(crate) fn has_parsed_component_id(&self) -> bool {
+        self.parsed_component_id
     }
 
     /// Add an own property even if it's `__proto__`, as `JSON.parse` does.

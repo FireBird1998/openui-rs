@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::Limits;
-use crate::ast::{Ast, RefType};
+use crate::ast::{Ast, ComponentId, RefType};
 use crate::builtins::is_reserved_call;
 use crate::js::{JsObject, OBJECT_PROTOTYPE_KEYS, json_string_len};
 use crate::library::{Call, CallKind, Library, Param};
@@ -266,7 +266,16 @@ fn json_size(node: &Ast, expr: bool) -> usize {
         Ast::Arr(_) => 22,
         Ast::Obj(_) => 26,
         // A function call also writes `,"fn":true`.
-        Ast::Comp { name, function, .. } => 34 + name.len() + if *function { 10 } else { 0 },
+        Ast::Comp {
+            name,
+            function,
+            component_id,
+            ..
+        } => {
+            34 + name.len()
+                + if *function { 10 } else { 0 }
+                + component_id.as_ref().map_or(0, ComponentId::member_size)
+        }
         Ast::BinOp { .. } | Ast::Ternary { .. } => 42,
         Ast::UnaryOp { .. } => 36,
         Ast::Index { .. } => 34,
@@ -544,7 +553,8 @@ fn materialize_value_at_depth(node: &Ast, ctx: &mut Ctx) -> Value {
             args,
             function,
             mapped_props,
-        } => materialize_comp(name, args, *function, mapped_props, ctx),
+            component_id,
+        } => materialize_comp(name, args, *function, mapped_props, component_id, ctx),
         // Runtime expressions stay AST, with their insides normalized.
         _ => Value::Ast(Arc::new(materialize_expr(node, ctx, &Scope::new()))),
     }
@@ -660,7 +670,7 @@ fn resolve_ref(name: &str, ctx: &mut Ctx, mode: Mode) -> Resolved {
     if let Ast::Comp { name: callee, .. } = target
         && is_reserved_call(callee)
     {
-        let ref_type = if callee == "Mutation" {
+        let ref_type = if callee.as_ref() == "Mutation" {
             RefType::Mutation
         } else {
             RefType::Query
@@ -1016,6 +1026,7 @@ fn materialize_comp(
     args: &[Ast],
     function: bool,
     mapped_props: &Option<Arc<JsObject<Ast>>>,
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
 ) -> Value {
     if function && !is_runtime_call(name, ctx) {
@@ -1025,7 +1036,15 @@ fn materialize_comp(
         return report(ctx, name, Issue::InlineReserved);
     }
     if is_runtime_call(name, ctx) {
-        let call = runtime_call(name, args, function, mapped_props, ctx, &Scope::new());
+        let call = runtime_call(
+            name,
+            args,
+            function,
+            mapped_props,
+            component_id,
+            ctx,
+            &Scope::new(),
+        );
         return Value::Ast(Arc::new(call));
     }
     let library = ctx.library;
@@ -1060,6 +1079,7 @@ fn materialize_comp(
         args.len(),
         props,
         (drop_component, &cut),
+        component_id,
         ctx,
     )
 }
@@ -1086,6 +1106,7 @@ fn runtime_call(
     args: &[Ast],
     function: bool,
     mapped_props: &Option<Arc<JsObject<Ast>>>,
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
     scope: &Scope,
 ) -> Ast {
@@ -1100,7 +1121,15 @@ fn runtime_call(
     };
     let args = expr_list(args, ctx, scope);
     let outer = std::mem::replace(&mut ctx.cut_inside, ctx.cuts > start.cuts);
-    let call = mapped_call(name, args, &start, function, mapped_props, ctx);
+    let call = mapped_call(
+        name,
+        args,
+        &start,
+        function,
+        mapped_props,
+        component_id,
+        ctx,
+    );
     ctx.cut_inside = outer;
     call
 }
@@ -1116,15 +1145,17 @@ fn mapped_call(
     start: &CallStart,
     function: bool,
     mapped_props: &Option<Arc<JsObject<Ast>>>,
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
 ) -> Ast {
     let library = ctx.library;
     let Some(def) = library.call(name).filter(|def| !def.lazy) else {
         return Ast::Comp {
-            name: name.to_owned(),
+            name: name.into(),
             args,
             function,
             mapped_props: mapped_props.clone(),
+            component_id: component_id.clone(),
         };
     };
     let args_size = ctx.ast_size() - start.ast_size;
@@ -1142,10 +1173,11 @@ fn mapped_call(
                 // Written in the call's place: its name and its empty list.
                 ctx.cut("Action".len() + json_size(&Ast::Arr(Arc::default()), true));
                 Ast::Comp {
-                    name: "Action".to_owned(),
+                    name: "Action".into(),
                     args: Arc::new(vec![Ast::Arr(Arc::new(Vec::new()))]),
                     function: false,
                     mapped_props: None,
+                    component_id: None,
                 }
             }
             CallKind::Function => Ast::Null,
@@ -1160,10 +1192,11 @@ fn mapped_call(
     }
     ctx.size += size;
     Ast::Comp {
-        name: name.to_owned(),
+        name: name.into(),
         args,
         function,
         mapped_props: Some(Arc::new(by_name)),
+        component_id: component_id.clone(),
     }
 }
 
@@ -1407,6 +1440,7 @@ fn finish_component(
     arg_count: usize,
     mut props: JsObject<Value>,
     (drop_component, cut): (bool, &[&Param]),
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
 ) -> Value {
     if arg_count > params.len() {
@@ -1477,6 +1511,7 @@ fn finish_component(
         props,
         partial: ctx.partial,
         has_dynamic_props,
+        component_id: component_id.clone(),
         statement_id: None,
     }))
 }
@@ -1530,12 +1565,12 @@ fn materialize_lazy_builtin(
             _ => materialize_expr(a, ctx, &inner),
         });
     }
-    Some(Ast::Comp {
-        name: name.to_owned(),
-        args: Arc::new(list),
+    Some(Ast::call(
+        name.to_owned(),
+        Arc::new(list),
         function,
-        mapped_props: mapped_props.clone(),
-    })
+        mapped_props.clone(),
+    ))
 }
 
 /// Normalize a node for runtime evaluation: resolve refs, map library
@@ -1563,7 +1598,16 @@ fn materialize_expr_at_depth(node: &Ast, ctx: &mut Ctx, scope: &Scope) -> Ast {
             args,
             function,
             mapped_props,
-        } => expr_comp(name, args, *function, mapped_props, ctx, scope),
+            component_id,
+        } => expr_comp(
+            name,
+            args,
+            *function,
+            mapped_props,
+            component_id,
+            ctx,
+            scope,
+        ),
         Ast::Arr(els) => Ast::Arr(expr_list(els, ctx, scope)),
         Ast::Obj(entries) => expr_object(entries, ctx, scope),
         Ast::BinOp { op, left, right } => {
@@ -1644,6 +1688,7 @@ fn expr_comp(
     args: &[Ast],
     function: bool,
     mapped_props: &Option<Arc<JsObject<Ast>>>,
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
     scope: &Scope,
 ) -> Ast {
@@ -1652,12 +1697,12 @@ fn expr_comp(
         return Ast::Null;
     }
     if is_runtime_call(name, ctx) {
-        return runtime_call(name, args, function, mapped_props, ctx, scope);
+        return runtime_call(name, args, function, mapped_props, component_id, ctx, scope);
     }
     let start = ctx.ast_size();
     let args = expr_list(args, ctx, scope);
     let args_size = ctx.ast_size() - start;
-    library_comp(name, args, args_size, mapped_props, ctx)
+    library_comp(name, args, args_size, mapped_props, component_id, ctx)
 }
 
 /// A component call in a runtime expression: a library component gets
@@ -1668,6 +1713,7 @@ fn library_comp(
     args: Arc<Vec<Ast>>,
     args_size: usize,
     mapped_props: &Option<Arc<JsObject<Ast>>>,
+    component_id: &Option<ComponentId>,
     ctx: &mut Ctx,
 ) -> Ast {
     let library = ctx.library;
@@ -1688,18 +1734,20 @@ fn library_comp(
         ctx.size += mapped;
         let by_name = name_args(&args, &def.params);
         return Ast::Comp {
-            name: name.to_owned(),
+            name: name.into(),
             args,
             function: false,
             mapped_props: Some(Arc::new(by_name)),
+            component_id: component_id.clone(),
         };
     }
     ctx.unknown_component(name);
     Ast::Comp {
-        name: name.to_owned(),
+        name: name.into(),
         args,
         function: false,
         mapped_props: mapped_props.clone(),
+        component_id: component_id.clone(),
     }
 }
 
@@ -1711,7 +1759,7 @@ fn values_contain_dynamic(props: &Value) -> bool {
     if let Value::Arr(items) = props {
         return items.iter().any(contains_dynamic_value);
     }
-    let fields = json_shaped(props);
+    let fields = json_shaped(props, false);
     matches!(&fields, Value::Obj(fields) if fields.values().any(contains_dynamic_value))
 }
 

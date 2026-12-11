@@ -105,20 +105,15 @@ fn scaled_expression_room_agrees_exactly_with_ast_json_bytes() {
         ast("[1, {a: true, b: false}]"),
         ast("$a ? -$b : row[2].field"),
         ast("x && y || z"),
-        Ast::Comp {
-            name: "Inner".into(),
-            args: Arc::new(vec![]),
-            function: false,
-            mapped_props: None,
-        },
+        Ast::call("Inner".into(), Arc::new(vec![]), false, None),
     ];
     for node in nodes {
-        let expression = Ast::Comp {
-            name: "Emit".into(),
-            args: Arc::new(vec![node]),
-            function: true,
-            mapped_props: Some(Arc::new(mapped.clone())),
-        };
+        let expression = Ast::call(
+            "Emit".into(),
+            Arc::new(vec![node]),
+            true,
+            Some(Arc::new(mapped.clone())),
+        );
         let bytes = expression.to_json().len();
         let result = openui_runtime::evaluate_expression_with_limits(
             &expression,
@@ -253,12 +248,12 @@ fn expression_input_raises_default_work_at_a_one_byte_edge() {
         }
     }
     let whole = |padding| {
-        let expression = Ast::Comp {
-            name: "Repeat".into(),
-            function: true,
-            mapped_props: None,
-            args: Arc::new(vec![Ast::Str("x".repeat(padding)), Ast::Num(1.0)]),
-        };
+        let expression = Ast::call(
+            "Repeat".into(),
+            Arc::new(vec![Ast::Str("x".repeat(padding)), Ast::Num(1.0)]),
+            true,
+            None,
+        );
         let result = openui_runtime::evaluate_expression_with_limits(
             &expression,
             &Repeat,

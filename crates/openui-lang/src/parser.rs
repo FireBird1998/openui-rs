@@ -7,7 +7,7 @@ use std::sync::Arc;
 use indexmap::IndexSet;
 
 use crate::Limits;
-use crate::ast::{Ast, RefType};
+use crate::ast::{Ast, ComponentId, RefType};
 use crate::builtins::{is_builtin, is_reserved_call};
 use crate::evaluate::{Reuse, has_runtime, state_defaults};
 use crate::expr::parse_expression_with_limit;
@@ -133,12 +133,18 @@ impl Info {
 
 /// Classify by expression shape, then by the id's token: Query and Mutation
 /// calls first (so `$x = Query(...)` is a query), then `$` ids as state.
-pub(crate) fn classify(raw: &RawStatement, expr: Ast) -> Statement {
+pub(crate) fn classify(raw: &RawStatement, mut expr: Ast) -> Statement {
+    let mut ids = ComponentIds {
+        name: &raw.id,
+        shared_name: None,
+        next: 0,
+    };
+    ids.stamp(&mut expr, true);
     if let Ast::Comp { name, .. } = &expr {
-        if name == "Query" {
+        if name.as_ref() == "Query" {
             return Statement::Query { expr };
         }
-        if name == "Mutation" {
+        if name.as_ref() == "Mutation" {
             return Statement::Mutation { expr };
         }
     }
@@ -146,6 +152,71 @@ pub(crate) fn classify(raw: &RawStatement, expr: Ast) -> Statement {
         return Statement::State { init: expr };
     }
     Statement::Value { expr }
+}
+
+struct ComponentIds<'a> {
+    name: &'a str,
+    shared_name: Option<Arc<str>>,
+    next: usize,
+}
+
+impl ComponentIds<'_> {
+    /// The raw expression is uniquely owned here. Walk it before resolution,
+    /// so references keep the ids of their original statements and discarded
+    /// arguments still take their place in the numbering.
+    fn stamp(&mut self, node: &mut Ast, top: bool) {
+        crate::stack::grow_stack!(self.stamp(node, top), else ());
+        let is_component = is_component_call(node).is_some();
+        match node {
+            Ast::Comp {
+                args, component_id, ..
+            } => {
+                if is_component {
+                    let inline = (!top).then(|| {
+                        let n = self.next;
+                        self.next += 1;
+                        n
+                    });
+                    let name = self.shared_name.get_or_insert_with(|| Arc::from(self.name));
+                    *component_id = Some(ComponentId::new(Arc::clone(name), inline));
+                }
+                for arg in Arc::make_mut(args) {
+                    self.stamp(arg, false);
+                }
+            }
+            Ast::Arr(items) => {
+                for item in Arc::make_mut(items) {
+                    self.stamp(item, false);
+                }
+            }
+            Ast::Obj(entries) => {
+                for (_, value) in Arc::make_mut(entries) {
+                    self.stamp(value, false);
+                }
+            }
+            Ast::BinOp { left, right, .. } => {
+                self.stamp(Arc::make_mut(left), false);
+                self.stamp(Arc::make_mut(right), false);
+            }
+            Ast::UnaryOp { operand, .. } => self.stamp(Arc::make_mut(operand), false),
+            Ast::Ternary {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.stamp(Arc::make_mut(cond), false);
+                self.stamp(Arc::make_mut(then), false);
+                self.stamp(Arc::make_mut(otherwise), false);
+            }
+            Ast::Member { obj, .. } => self.stamp(Arc::make_mut(obj), false),
+            Ast::Index { obj, index } => {
+                self.stamp(Arc::make_mut(obj), false);
+                self.stamp(Arc::make_mut(index), false);
+            }
+            Ast::Assign { value, .. } => self.stamp(Arc::make_mut(value), false),
+            _ => {}
+        }
+    }
 }
 
 /// The distinct `$name`s a node reads, in walk order.

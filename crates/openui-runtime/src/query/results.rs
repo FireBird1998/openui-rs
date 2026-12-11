@@ -743,13 +743,13 @@ mod tests {
     }
 
     fn element() -> Value {
-        Value::Element(Arc::new(openui_lang::Element {
-            type_name: "Card".into(),
-            props: JsObject::new(),
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        }))
+        Value::Element(Arc::new(openui_lang::Element::new(
+            "Card".into(),
+            JsObject::new(),
+            false,
+            false,
+            None,
+        )))
     }
 
     fn leaves() -> Vec<Value> {

@@ -1,5 +1,5 @@
 //! Every parse corpus case, both state scenarios, and every core stream plan.
-use openui_lang::{Element, Library, ParseResult, StreamParser, free_json, parse, parse_json};
+use openui_lang::{Library, ParseResult, StreamParser, free_json, parse, parse_json};
 use openui_runtime::{
     BindingProps, BindingWriteError, JsObject, Store, TreeInput, Value, evaluate_tree,
     write_binding,
@@ -81,7 +81,7 @@ fn load_text(text: &str) -> Value {
 }
 /// The reason a case pending for the component id has in
 /// `conformance/pending/runtime.json`. lang-core 1.3 writes a component id on
-/// every element, which the core doesn't yet: such a case's text goldens are
+/// every evaluated element. Pending in #490, the case's text goldens are
 /// read with them taken out and compared exactly, and only its fingerprinted
 /// streams may differ.
 const COMPONENT_ID: &str = "component-id";
@@ -97,27 +97,7 @@ fn load_case_golden(p: &Path, component_id: bool) -> Value {
     })
 }
 fn json(v: &Value) -> String {
-    let mut props = JsObject::new();
-    props.define("v", v.clone());
-    let p = {
-        let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: String::new(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        });
-        p
-    }
-    .to_json();
-    let s = p
-        .strip_prefix("{\"root\":{\"type\":\"element\",\"typeName\":\"\",\"props\":{\"v\":")
-        .unwrap();
-    s[..s
-        .rfind("},\"partial\":false,\"hasDynamicProps\":false},\"meta\":")
-        .unwrap()]
-        .to_owned()
+    openui_runtime::value_to_json(v).unwrap()
 }
 fn fp(s: &str) -> String {
     let mut h = 0x811c9dc5u32;
@@ -276,6 +256,12 @@ fn live(case: &str, scenario: &str, chunking: &str, step: usize) -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
+fn runtime_cases(manifest: &Value) -> impl Iterator<Item = &Value> {
+    arr(get(manifest, "cases"))
+        .iter()
+        .filter(|case| !matches!(get(case, "parseOnly"), Value::Bool(true)))
+}
+
 #[test]
 fn corpus_trees_snapshots_and_json_match_the_reference() {
     let dir = root_dir();
@@ -297,7 +283,7 @@ fn corpus_trees_snapshots_and_json_match_the_reference() {
         for (k, v) in entries(get(m, "schemas")) {
             schemas.insert(k.as_str(), text(v));
         }
-        cases.extend(arr(get(m, "cases")));
+        cases.extend(runtime_cases(m));
     }
     let binding_sources = load(&dir.join("bindings.json"));
     let binding_oracle = load(&golden.join("bindings.json"));
@@ -1183,7 +1169,7 @@ fn ast_features(a: &openui_lang::Ast, l: &Library, out: &mut BTreeSet<String>) {
         let reason = match a {
             Ast::Assign { .. } => Some("35:bindings"),
             Ast::RuntimeRef { .. } => Some("34:query"),
-            Ast::Comp { name, .. } if name == "Each" => Some("34:each"),
+            Ast::Comp { name, .. } if name.as_ref() == "Each" => Some("34:each"),
             Ast::Comp { name, .. } => match l.call(name) {
                 Some(c) if c.kind == CallKind::Action => Some("36:actions"),
                 Some(c) if !c.builtin => Some("38:functions"),

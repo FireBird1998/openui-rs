@@ -221,13 +221,7 @@ fn value_children(value: &mut Value, rest: &mut Vec<Node>) {
 }
 
 fn empty_element() -> Element {
-    Element {
-        type_name: String::new(),
-        props: JsObject::new(),
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    }
+    Element::new(String::new(), JsObject::new(), false, false, None)
 }
 
 /// Move an expression's uniquely owned children onto `rest`.

@@ -127,6 +127,7 @@ fn unchanged_assignment_templates_preserve_parser_allocation_counts() {
     // Freeing leaf children of parser temporaries saves five calls (#234).
     // Freeing the evaluator's values without a pending list of their
     // children saves six more (#285).
-    assert_eq!(calls, 284);
+    // Stamping the root allocates its shared name and component id.
+    assert_eq!(calls, 284 + 2);
     assert!(!result.size_limited && !result.depth_limited);
 }

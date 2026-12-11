@@ -9,6 +9,9 @@ use std::sync::Arc;
 use crate::js::{JsObject, write_json_number, write_json_string};
 use crate::result::{Value, json_number_value};
 
+mod component_id;
+pub use component_id::ComponentId;
+
 /// One expression node.
 ///
 /// It frees its tree with a loop rather than recursion, so dropping one needs
@@ -20,9 +23,11 @@ pub enum Ast {
     /// Materializing adds `mapped_props`, its args by param name, to a library
     /// component inside a runtime expression and to a call of a function or
     /// action step.
+    #[non_exhaustive]
     Comp {
-        /// The callee, without `@`.
-        name: String,
+        /// The callee, without `@`. Boxed so the source id fits without
+        /// increasing the size of other AST nodes.
+        name: Box<str>,
         /// Positional arguments.
         args: Arc<Vec<Ast>>,
         /// Written `@Name(...)` with a name that isn't a builtin: a library
@@ -30,6 +35,8 @@ pub enum Ast {
         function: bool,
         /// The same args by param name; only after materializing.
         mapped_props: Option<Arc<JsObject<Ast>>>,
+        /// The call's source id, set when it is parsed as part of a statement.
+        component_id: Option<ComponentId>,
     },
     /// A string literal, unescaped.
     Str(String),
@@ -126,12 +133,14 @@ impl std::fmt::Debug for Ast {
                 args,
                 function,
                 mapped_props,
+                component_id,
             } => f
                 .debug_struct("Comp")
                 .field("name", name)
                 .field("args", args)
                 .field("function", function)
                 .field("mapped_props", mapped_props)
+                .field("component_id", component_id)
                 .finish(),
             Self::Str(v) => f.debug_tuple("Str").field(v).finish(),
             Self::Num(v) => f.debug_tuple("Num").field(v).finish(),
@@ -209,14 +218,16 @@ impl PartialEq for Ast {
                     args: a1,
                     function: a2,
                     mapped_props: a3,
+                    component_id: a4,
                 },
                 Self::Comp {
                     name: b0,
                     args: b1,
                     function: b2,
                     mapped_props: b3,
+                    component_id: b4,
                 },
-            ) => a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3,
+            ) => a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4,
             (Self::Str(a), Self::Str(b)) => a == b,
             (Self::Num(a), Self::Num(b)) => a == b,
             (Self::Bool(a), Self::Bool(b)) => a == b,
@@ -311,10 +322,34 @@ impl RefType {
 }
 
 impl Ast {
+    /// Construct a call outside the statement parser, with no source id.
+    pub fn call(
+        name: String,
+        args: Arc<Vec<Ast>>,
+        function: bool,
+        mapped_props: Option<Arc<JsObject<Ast>>>,
+    ) -> Self {
+        Self::Comp {
+            name: name.into_boxed_str(),
+            args,
+            function,
+            mapped_props,
+            component_id: None,
+        }
+    }
+
+    /// The source id, when this is a call stamped by the statement parser.
+    pub fn component_id(&self) -> Option<&ComponentId> {
+        match self {
+            Self::Comp { component_id, .. } => component_id.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The node as the reference parser's `JSON.stringify` writes it.
     pub fn to_json(&self) -> String {
         let mut out = String::new();
-        write_ast(&mut out, self);
+        write_ast(&mut out, self, true);
         out
     }
 
@@ -359,8 +394,8 @@ impl Ast {
     }
 }
 
-pub(crate) fn write_ast(out: &mut String, node: &Ast) {
-    crate::stack::grow_stack!(write_ast(out, node));
+pub(crate) fn write_ast(out: &mut String, node: &Ast, component_ids: bool) {
+    crate::stack::grow_stack!(write_ast(out, node, component_ids));
     let key = |out: &mut String, k: &str| {
         out.push_str(",\"");
         out.push_str(k);
@@ -373,15 +408,19 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
             args,
             function,
             mapped_props,
+            component_id,
         } => {
             out.push_str("Comp\"");
             key(out, "name");
             write_json_string(out, name);
             key(out, "args");
-            write_list(out, args);
+            write_list(out, args, component_ids);
             if *function {
                 key(out, "fn");
                 out.push_str("true");
+            }
+            if let Some(id) = component_id.as_ref().filter(|_| component_ids) {
+                id.write_member(out);
             }
             if let Some(props) = mapped_props {
                 key(out, "mappedProps");
@@ -392,7 +431,7 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
                     }
                     write_json_string(out, k);
                     out.push(':');
-                    write_ast(out, v);
+                    write_ast(out, v, component_ids);
                 }
                 out.push('}');
             }
@@ -416,7 +455,7 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
         Ast::Arr(els) => {
             out.push_str("Arr\"");
             key(out, "els");
-            write_list(out, els);
+            write_list(out, els, component_ids);
         }
         Ast::Obj(entries) => {
             out.push_str("Obj\"");
@@ -429,7 +468,7 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
                 out.push('[');
                 write_json_string(out, k);
                 out.push(',');
-                write_ast(out, v);
+                write_ast(out, v, component_ids);
                 out.push(']');
             }
             out.push(']');
@@ -455,16 +494,16 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
             key(out, "op");
             write_json_string(out, op);
             key(out, "left");
-            write_ast(out, left);
+            write_ast(out, left, component_ids);
             key(out, "right");
-            write_ast(out, right);
+            write_ast(out, right, component_ids);
         }
         Ast::UnaryOp { op, operand } => {
             out.push_str("UnaryOp\"");
             key(out, "op");
             write_json_string(out, op);
             key(out, "operand");
-            write_ast(out, operand);
+            write_ast(out, operand, component_ids);
         }
         Ast::Ternary {
             cond,
@@ -473,32 +512,32 @@ pub(crate) fn write_ast(out: &mut String, node: &Ast) {
         } => {
             out.push_str("Ternary\"");
             key(out, "cond");
-            write_ast(out, cond);
+            write_ast(out, cond, component_ids);
             key(out, "then");
-            write_ast(out, then);
+            write_ast(out, then, component_ids);
             key(out, "else");
-            write_ast(out, otherwise);
+            write_ast(out, otherwise, component_ids);
         }
         Ast::Member { obj, field } => {
             out.push_str("Member\"");
             key(out, "obj");
-            write_ast(out, obj);
+            write_ast(out, obj, component_ids);
             key(out, "field");
             write_json_string(out, field);
         }
         Ast::Index { obj, index } => {
             out.push_str("Index\"");
             key(out, "obj");
-            write_ast(out, obj);
+            write_ast(out, obj, component_ids);
             key(out, "index");
-            write_ast(out, index);
+            write_ast(out, index, component_ids);
         }
         Ast::Assign { target, value } => {
             out.push_str("Assign\"");
             key(out, "target");
             write_json_string(out, target);
             key(out, "value");
-            write_ast(out, value);
+            write_ast(out, value, component_ids);
         }
     }
     out.push('}');
@@ -529,6 +568,7 @@ pub(crate) fn fields(node: &Ast) -> Vec<(&'static str, Field<'_>)> {
             args,
             function,
             mapped_props,
+            ..
         } => {
             let mut out = vec![
                 ("k", Text("Comp")),
@@ -598,46 +638,65 @@ pub(crate) fn fields(node: &Ast) -> Vec<(&'static str, Field<'_>)> {
 
 /// The node as reading its JSON back gives it: the plain object
 /// [`write_ast`] writes, built directly (see `result::json_shaped`).
-pub(crate) fn json_shaped_ast(node: &Ast) -> Value {
-    crate::stack::grow_stack!(json_shaped_ast(node));
+pub(crate) fn json_shaped_ast(
+    node: &Ast,
+    id_text: &mut impl FnMut(&ComponentId) -> Option<String>,
+) -> Value {
+    crate::stack::grow_stack!(json_shaped_ast(node, id_text));
     let mut out = JsObject::new();
+    let id = node.component_id().and_then(&mut *id_text);
+    let mut id = id.map(Value::Str);
     for (key, field) in fields(node) {
+        if key == "mappedProps"
+            && let Some(id) = id.take()
+        {
+            out.define_component_id(id);
+        }
         let value = match field {
             Field::Text(s) => Value::Str(s.to_owned()),
             Field::Num(n) => json_number_value(n),
             Field::Bool(b) => Value::Bool(b),
-            Field::Node(node) => json_shaped_ast(node),
-            Field::Nodes(nodes) => {
-                Value::Arr(Arc::new(nodes.iter().map(json_shaped_ast).collect()))
-            }
+            Field::Node(node) => json_shaped_ast(node, id_text),
+            Field::Nodes(nodes) => Value::Arr(Arc::new(
+                nodes
+                    .iter()
+                    .map(|node| json_shaped_ast(node, id_text))
+                    .collect(),
+            )),
             Field::Entries(entries) => Value::Arr(Arc::new(
                 entries
                     .iter()
                     .map(|(k, v)| {
-                        Value::Arr(Arc::new(vec![Value::Str(k.clone()), json_shaped_ast(v)]))
+                        Value::Arr(Arc::new(vec![
+                            Value::Str(k.clone()),
+                            json_shaped_ast(v, id_text),
+                        ]))
                     })
                     .collect(),
             )),
             Field::Props(props) => {
                 let mut mapped = JsObject::new();
                 for (k, v) in props.iter() {
-                    mapped.define(k.clone(), json_shaped_ast(v));
+                    mapped.define(k.clone(), json_shaped_ast(v, id_text));
                 }
                 Value::Obj(Arc::new(mapped))
             }
         };
         out.define(key, value);
     }
+    if let Some(id) = id {
+        out.define_component_id(id);
+    }
     Value::Obj(Arc::new(out))
 }
 
-fn write_list(out: &mut String, nodes: &[Ast]) {
+fn write_list(out: &mut String, nodes: &[Ast], component_ids: bool) {
     out.push('[');
     for (i, node) in nodes.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        write_ast(out, node);
+        write_ast(out, node, component_ids);
     }
     out.push(']');
 }

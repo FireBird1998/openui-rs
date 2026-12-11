@@ -188,13 +188,13 @@ fn run_json(v: &Value) -> String {
     let mut p = ParseResult::default();
     let mut props = JsObject::new();
     props.define("a", v.clone());
-    p.root = Some(openui_lang::Element {
-        type_name: "Box".into(),
+    p.root = Some(openui_lang::Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    });
+        false,
+        false,
+        None,
+    ));
     let text = p.to_json();
     let a = text.find("\"a\":").unwrap() + 4;
     let b = text.rfind("},\"partial\"").unwrap();
@@ -906,13 +906,13 @@ fn native_function_reset_defaults_pin_the_existing_value_representation_boundary
             })),
         );
     }
-    p.root = Some(openui_lang::Element {
-        type_name: "Box".into(),
+    p.root = Some(openui_lang::Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+        false,
+        true,
+        None,
+    ));
     let action = value(
         r#"{"steps":[{"type":"reset","targets":["constructor","toString","__proto__"]},{"type":"continue_conversation","message":"after"}]}"#,
     );
@@ -1197,14 +1197,14 @@ fn retained_typed_and_data_expressions_receive_the_same_input_credit() {
     functions
         .register("Build", |_| Ok(Some(Value::Str("x".repeat(400000)))))
         .unwrap();
-    let expr = Value::Ast(Arc::new(openui_lang::Ast::Comp {
-        name: "Build".into(),
-        args: Arc::new(vec![openui_lang::Ast::Arr(Arc::new(
+    let expr = Value::Ast(Arc::new(openui_lang::Ast::call(
+        "Build".into(),
+        Arc::new(vec![openui_lang::Ast::Arr(Arc::new(
             vec![openui_lang::Ast::Num(0.); 1000],
         ))]),
-        function: true,
-        mapped_props: None,
-    }));
+        true,
+        None,
+    )));
     let data = value(&run_json(&expr));
     let p = ParseResult::default();
     for expr in [expr, data] {

@@ -130,7 +130,7 @@ impl EvaluationScope for Calls {
         else {
             return None;
         };
-        match name.as_str() {
+        match name.as_ref() {
             "Set" => args.get(1).map(|n| Value::Ast(Arc::new(n.clone()))),
             "Twice" => evaluator.evaluate(&args[0]).and_then(|v| {
                 if let Value::Num(n) = v {
@@ -256,13 +256,13 @@ fn runtime_calls_can_return_shared_elements_and_plans_without_losing_identity() 
     }
     let mut props = JsObject::new();
     props.define("value", Value::Ast(Arc::new(ast("$hp"))));
-    let element = Arc::new(openui_lang::Element {
-        type_name: "Text".into(),
+    let element = Arc::new(openui_lang::Element::new(
+        "Text".into(),
         props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+        false,
+        true,
+        None,
+    ));
     let result = whole(evaluate_expression(
         &ast("@Element()"),
         &Returned(Value::Element(element.clone())),

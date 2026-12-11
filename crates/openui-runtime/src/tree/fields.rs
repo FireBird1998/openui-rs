@@ -108,6 +108,7 @@ pub(super) fn own_fields(v: &Value) -> std::borrow::Cow<'_, JsObject<Value>> {
                     args,
                     function,
                     mapped_props,
+                    ..
                 } => {
                     o.define("name", text(name));
                     o.define("args", list(args));

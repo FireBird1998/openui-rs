@@ -41,13 +41,7 @@ fn json(v: &Value) -> String {
     props.define("v", v.clone());
     let p = {
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: String::new(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        });
+        p.root = Some(Element::new(String::new(), props, false, false, None));
         p
     }
     .to_json();

@@ -39,7 +39,7 @@ fn main() {
                 for arg in Arc::make_mut(args) {
                     mapped(arg);
                 }
-                if name == "Box" {
+                if name.as_ref() == "Box" {
                     let mut props = JsObject::new();
                     if let Some(child) = args.first() {
                         props.define("a", child.clone());

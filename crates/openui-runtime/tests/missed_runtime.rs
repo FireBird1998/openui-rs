@@ -19,13 +19,7 @@ fn root(v: Value) -> ParseResult {
     props.define("a", v);
     {
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        });
+        p.root = Some(Element::new("Box".into(), props, false, true, None));
         p
     }
 }
@@ -120,12 +114,12 @@ fn admission_values() -> Vec<Value> {
             ("key".into(), Ast::Null),
             ("other".into(), Ast::Null),
         ])),
-        Ast::Comp {
-            name: "Other".into(),
-            args: Arc::new(vec![Ast::Null, Ast::Null]),
-            function: false,
-            mapped_props: Some(Arc::new(mapped)),
-        },
+        Ast::call(
+            "Other".into(),
+            Arc::new(vec![Ast::Null, Ast::Null]),
+            false,
+            Some(Arc::new(mapped)),
+        ),
         Ast::BinOp {
             op: "+",
             left: leaf.clone(),
@@ -155,12 +149,12 @@ fn admission_values() -> Vec<Value> {
     for key in ["a", "b", "c", "d"] {
         mapped.define(key, Ast::Null);
     }
-    out.push(Value::Ast(Arc::new(Ast::Comp {
-        name: "Mapped".into(),
-        args: Arc::new(vec![]),
-        function: false,
-        mapped_props: Some(Arc::new(mapped)),
-    })));
+    out.push(Value::Ast(Arc::new(Ast::call(
+        "Mapped".into(),
+        Arc::new(vec![]),
+        false,
+        Some(Arc::new(mapped)),
+    ))));
     out
 }
 #[test]

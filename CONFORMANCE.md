@@ -16,21 +16,21 @@ Reference: `@openuidev/lang-core 1.3.0` at commit `fa0fc4132318cb869f4bca0d31931
 
 | Compared with the reference | Cases | Checks | Cases by source |
 |---|---:|---:|---|
-| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 985 | 1,487,387 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 339 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
-| Stages on every prefix: preprocessing, tokens, statements and expression trees | 983 | 480,159 prefixes | the parse corpus, less its largest synthetic programs |
+| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 988 | 1,488,535 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 342 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
+| Stages on every prefix: preprocessing, tokens, statements and expression trees | 986 | 480,534 prefixes | the parse corpus, less its largest synthetic programs |
 | System prompts | 66 | 66 | |
 | Edit-mode merges | 3,269 | 3,269 | 3,179 generated, 53 hand-written, 31 recorded, 1 reference-test, 5 spec-fixture |
-| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 985 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
-| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 985 programs | lang-core pin |
-| Element trees back to source | 950 | 950 | 1 fuzz, 71 hand-written, 847 parse corpus root, 31 reference-test |
-| Enriched errors | 515 | 515 | every parse corpus case with errors |
+| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 988 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
+| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 988 programs | lang-core pin |
+| Element trees back to source | 953 | 953 | 1 fuzz, 71 hand-written, 850 parse corpus root, 31 reference-test |
+| Enriched errors | 517 | 517 | every parse corpus case with errors |
 
 Quirks recorded: 31.
-Not matched yet, listed in `conformance/pending/`: 857 parse results, 12 trees back to source, 5 library definitions, 5 library definitions' cloud configs, 16 golden files compared without their component ids.
+Not matched yet, listed in `conformance/pending/`: 12 trees back to source, 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids.
 <!-- /counts -->
 
 
-Cases the core doesn't match yet are listed in `conformance/pending/`, one list per test, grouped by cause; the line above counts them, and the runtime lines below count the runtime cases. A listed case may fail, and one that matches again fails its test until it's taken off the list. lang-core 1.3 puts a component id on every element, which the core doesn't yet: the golden files in `pending/component-id.txt`, and a runtime case pending for `component-id`, are compared with every `componentId` member taken out, so the rest of each comparison stays exact, and only fingerprinted streams may differ.
+Cases the core doesn't match yet are listed in `conformance/pending/`, one list per test, grouped by cause; the line above counts them, and the runtime lines below count the runtime cases. A listed case may fail, and one that matches again fails its test until it's taken off the list. Parse results carry component ids. Evaluated output is pending in #490. The golden files in `pending/component-id.txt` and runtime cases pending for `component-id` are compared with every `componentId` member taken out. Fingerprinted runtime streams remain pending.
 
 A chart's data with an item that fails its schema is in the parse corpus, on react-ui's BarChart, LineChart and PieChart (`hand/252` to `hand/260`, #381). Written literally, `[1, "bad", 9]` loses its bad item: the values become `[1, 9]` and the parse reports `/values/1` "expects number but got string", so 9 moves under the second label, as upstream does. The same data from `$vals` or from a Query column is not validated and reaches the chart as `[1, "bad", 9]`, with no error. The parse goldens hold the literal cases; the element-tree goldens in `conformance/golden/runtime/hand/` hold all nine as drawn.
 
@@ -2174,7 +2174,8 @@ archived main and pins every 1/3/4/5-character push and finish, alongside the
 reference's generated outputs in `golden/parser-prototype-assignments.json`.
 Prefixes before the expression is assigned can still differ from main because
 ordinary inherited validation now matches upstream (#52). Once `$v` is assigned,
-the results must match main exactly. No pending list exempts these cases.
+suppressing the new component ids gives main's exact fingerprints. The test
+also pins every complete result and stream fingerprint with ids. No pending list exempts these cases.
 Only inert provenance records that the discarded assignment did not leave an
 ordinary prototype; it adds no own field and changes neither value equality nor
 Debug/JSON output. Bounded runtime validation retains its existing policy.

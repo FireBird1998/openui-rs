@@ -1,0 +1,2 @@
+root = Box([$show ? Box([Missing(), Box("nested")]) : Box("else"), Box("sibling")])
+lookup = Query("tool", {item: $show ? Box("a") : Box("b"), tail: Box("tail")})

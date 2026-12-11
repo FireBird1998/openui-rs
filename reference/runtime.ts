@@ -24,7 +24,7 @@ const { autoClose, split } = await import('./lang-core/src/parser/statements');
 const { parseExpression } = await import('./lang-core/src/parser/expressions');
 const C = join(import.meta.dir, '../conformance'), G = join(C, 'golden/runtime');
 const manifests = ['manifest','imported','fuzz','synthetic','recorded','runtime'].map(n => JSON.parse(readFileSync(join(C,n+'.json'),'utf8')));
-const cases = manifests.flatMap(m => m.cases), schemas = Object.assign({}, ...manifests.map(m => m.schemas));
+const cases = manifests.flatMap(m => m.cases).filter(c => !c.parseOnly), schemas = Object.assign({}, ...manifests.map(m => m.schemas));
 const chunkings = manifests[0].chunkings, libraries = new Map(), rawSchemas = new Map(), runtimeLibraries=new Map();
 const library = c => {
   if (!libraries.has(c.schema)) libraries.set(c.schema, compileSchema(c.fuzzSchema??JSON.parse(readFileSync(join(C, schemas[c.schema]),'utf8'))));

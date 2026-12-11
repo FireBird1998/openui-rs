@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Every element in the parse result carries its component id, numbered as
+  lang-core 1.3 numbers it (#487, spec #482): a statement's own element
+  takes the statement's name, an element written inline takes that name and
+  a number, and component calls inside runtime expressions and a query
+  statement's arguments carry ids too. The JSON key is `componentId`.
+  `Element` and `Ast::Comp` gain `component_id` and are `#[non_exhaustive]`.
+  The 857 parse cases pending for it now pass, one-shot and streaming. The
+  evaluated tree and the bindings follow in #490.
 - The reference is lang-core 1.3.0 (`fa0fc413`), and every golden is
   regenerated from it on the same corpus (#485, spec #482). The core does
   not change yet: what it no longer matches is pending in

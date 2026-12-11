@@ -111,23 +111,18 @@ fn function_round_trips_preserve_computed_loop_item_identity() {
         n: "row".into(),
         ref_type: RefType::Query,
     };
-    let echo = Ast::Comp {
-        name: "Echo".into(),
-        function: true,
-        mapped_props: None,
-        args: Arc::new(vec![item()]),
-    };
+    let echo = Ast::call("Echo".into(), Arc::new(vec![item()]), true, None);
     let compare = Ast::BinOp {
         op: "==",
         left: Arc::new(echo),
         right: Arc::new(item()),
     };
-    let expression = Ast::Comp {
-        name: "Each".into(),
-        function: false,
-        mapped_props: None,
-        args: Arc::new(vec![ast("[{a:1}]"), Ast::Str("row".into()), compare]),
-    };
+    let expression = Ast::call(
+        "Each".into(),
+        Arc::new(vec![ast("[{a:1}]"), Ast::Str("row".into()), compare]),
+        false,
+        None,
+    );
     let result = evaluate_expression(&expression, &Echo);
     assert!(!result.size_limited && !result.depth_limited);
     assert_eq!(
@@ -141,13 +136,13 @@ fn element_props_keep_the_identity_of_supplied_children() {
     let rows = Value::Arr(Arc::new(vec![Value::Num(3.0)]));
     let mut props = JsObject::new();
     props.define("rows", rows.clone());
-    let element = Value::Element(Arc::new(openui_lang::Element {
-        type_name: "Table".into(),
+    let element = Value::Element(Arc::new(openui_lang::Element::new(
+        "Table".into(),
         props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    }));
+        false,
+        false,
+        None,
+    )));
     struct Elements {
         element: Value,
         rows: Value,
