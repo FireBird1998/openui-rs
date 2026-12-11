@@ -69,6 +69,7 @@
 // with no path back to itself) or the root of a call's conversion met again
 // (zod writes it in place, with a "#" $ref inside the dropped $defs) still
 // converts.
+import { jsonSchemaNames } from "./lang-core/src/signature";
 import { ACTION_DEFS, action, steps } from "./lang-core/src/parser/builtins";
 import { isReactiveSchema } from "./lang-core/src/reactive";
 // promptNames is private to signature.ts: prompt-names.ts exports it as the module
@@ -91,7 +92,7 @@ export type TypeDescription =
   | { kind: "nullable"; type: TypeDescription }
   | { kind: "component"; name: string }
   | { kind: "action"; name?: string }
-  | { kind: "named"; name: string; type: TypeDescription };
+  | { kind: "named"; name: string; type: TypeDescription; promptOnly?: true };
 export type FieldDefinition = { name: string; type: TypeDescription; optional?: true; default?: z.util.JSONType };
 export type PropDefinition = FieldDefinition & { binding?: true };
 export type ComponentDefinition = { name: string; description: string; props: PropDefinition[] };
@@ -294,7 +295,10 @@ function typeOf(schema: z.$ZodType, where: string, depth: number, binding = fals
   if (typeof schema === "object" && schema !== null && promptNames.has(schema)) {
     const name = promptNames.get(schema) as string;
     // The tag names the schema object; its structure is one level in.
-    return { kind: "named", name, type: structureOf(schema, where, depth + 1, binding) };
+    return {
+      kind: "named", name, type: structureOf(schema, where, depth + 1, binding),
+      ...(!jsonSchemaNames.has(schema) ? { promptOnly: true } : {}),
+    };
   }
   return structureOf(schema, where, depth, binding);
 }

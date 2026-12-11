@@ -1,0 +1,67 @@
+[
+  {
+    "definition": {"components": [{"name": "Item", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "Color", "type": {"kind": "string"}}}, {"name": "second", "type": {"kind": "array", "items": {"kind": "named", "name": "Color", "type": {"kind": "number"}}}}]}], "root": "Item"},
+    "message": "Two different types are named \"Color\" (@OpenUIName); give one of them another name",
+    "name": "different-scalar-types",
+    "comment": "LibrarySpec.swift:193–194, 293–295 and OpenUILibrary.swift:127–129",
+    "tag": "Color",
+    "expected": "refused"
+  },
+  {
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "value", "type": {"kind": "named", "name": "Item", "type": {"kind": "string"}}}]}, {"name": "Item", "description": "", "props": []}], "root": "Page"},
+    "message": "Type name \"Item\" (@OpenUIName) is also a component's name; give one of them another name",
+    "name": "component-prop-uses-component-name",
+    "comment": "OpenUILibrary.swift:122–125",
+    "tag": "Item",
+    "collision": "component",
+    "expected": "refused"
+  },
+  {
+    "name": "numeric-enum-reordered",
+    "comment": "LibrarySpec.swift:198 maps its values in order; OrderedJSON.swift:34–43 writes that order",
+    "tag": "N",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "enum", "values": ["2", "1"]}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "enum", "values": ["1", "2"]}}}]}], "root": "Page"},
+    "message": "Two different types are named \"N\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "enum-duplicate",
+    "comment": "LibrarySpec.swift:198 maps every value in .choice; OrderedJSON.swift:34–43 writes every list member",
+    "tag": "N",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "enum", "values": ["a", "a"]}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "enum", "values": ["a"]}}}]}], "root": "Page"},
+    "message": "Two different types are named \"N\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "numeric-field-order-with-both-fields-required",
+    "comment": "LibrarySpec.swift:210–215 and PropValue.swift:253–285",
+    "tag": "N",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "1", "type": {"kind": "string"}}, {"name": "a", "type": {"kind": "string"}}]}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "a", "type": {"kind": "string"}}, {"name": "1", "type": {"kind": "string"}}]}}}]}], "root": "Page"},
+    "message": "Two different types are named \"N\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "ordinary-default-key-order",
+    "comment": "OrderedJSON.swift:44–56 and PropValue.swift:277–285",
+    "tag": "N",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "any"}, "default": {"a": 1, "b": 2}}]}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "any"}, "default": {"b": 2, "a": 1}}]}}}]}], "root": "Page"},
+    "message": "Two different types are named \"N\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "nested-optional-field-without-default",
+    "comment": "LibrarySpec.swift:210–215 includes only required or defaulted fields in required",
+    "tag": "N",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "data", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "optional": true}]}}]}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "object", "fields": [{"name": "data", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}}]}}]}}}]}], "root": "Page"},
+    "message": "Two different types are named \"N\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "same-outer-reference-different-inner-definition",
+    "comment": "LibrarySpec.swift:217, 284–298 and OpenUILibrary.swift:127–130",
+    "tag": "Inner",
+    "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "array", "items": {"kind": "named", "name": "Inner", "type": {"kind": "string"}}}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "array", "items": {"kind": "named", "name": "Inner", "type": {"kind": "number"}}}}}]}], "root": "Page"},
+    "message": "Two different types are named \"Inner\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  }
+]

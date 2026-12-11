@@ -40,7 +40,7 @@ pub(crate) struct Entry<'a> {
 
 /// The type a named type names, under its names: the kind of schema it is.
 fn structure(mut ty: &TypeDescription) -> &TypeDescription {
-    while let TypeDescription::Named(_, inner) = ty {
+    while let TypeDescription::Named(_, inner) | TypeDescription::PromptNamed(_, inner) = ty {
         ty = inner;
     }
     ty
@@ -90,8 +90,14 @@ fn base_type(ty: &TypeDescription) -> Option<String> {
         TypeDescription::Action(Some(name)) => return Some(format!("@{name}")),
         TypeDescription::Action(None) => return Some("ActionExpression".to_owned()),
         TypeDescription::Component(name) => return Some(name.clone()),
-        TypeDescription::Named(name, _) if !name.is_empty() => return Some(name.clone()),
-        TypeDescription::Named(_, inner) => structure(inner),
+        TypeDescription::Named(name, _) | TypeDescription::PromptNamed(name, _)
+            if !name.is_empty() =>
+        {
+            return Some(name.clone());
+        }
+        TypeDescription::Named(_, inner) | TypeDescription::PromptNamed(_, inner) => {
+            structure(inner)
+        }
         other => other,
     };
     Some(match ty {
@@ -149,7 +155,10 @@ fn base_type(ty: &TypeDescription) -> Option<String> {
         }
         // `structure` never gives a named type, and the others answered
         // above.
-        TypeDescription::Component(_) | TypeDescription::Action(_) | TypeDescription::Named(..) => {
+        TypeDescription::Component(_)
+        | TypeDescription::Action(_)
+        | TypeDescription::Named(..)
+        | TypeDescription::PromptNamed(..) => {
             return base_type(structure(ty));
         }
     })

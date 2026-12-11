@@ -419,6 +419,7 @@ mod limits;
 mod materialize;
 mod merge;
 mod message;
+mod named_definition;
 mod parser;
 mod preprocess;
 mod progress;
@@ -445,6 +446,8 @@ fn conformance_dir() -> std::path::PathBuf {
 
 pub use ast::{Ast, ComponentId, RefType};
 pub use builtins::{is_builtin, is_reserved_call};
+#[doc(hidden)]
+pub use defined_library::create_library_with_limits;
 pub use defined_library::{DefinedLibrary, create_library};
 pub use enrich::{EnrichedError, enrich_errors, enriched_errors_to_json};
 pub use evaluate::{

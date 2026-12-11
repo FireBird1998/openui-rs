@@ -11,7 +11,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Pending, golden_dir, load_corpus, read};
+use common::{conformance_dir, golden_dir, load_corpus, read};
 use openui_ffi::{
     ComponentLibrary, OpenUiError, RuntimeLimits, RuntimeSession, StreamSession,
     generate_system_prompt, parse,
@@ -68,8 +68,7 @@ fn limit_exceeded(result: Result<Arc<ComponentLibrary>, OpenUiError>) -> String 
 #[test]
 fn every_sample_gives_upstreams_schema_and_spec_text() {
     let cases = golden();
-    assert_eq!(cases.len(), 99, "the golden's samples changed");
-    let pending = Pending::load("library-definition");
+    assert_eq!(cases.len(), 101, "the golden's samples changed");
     let (mut errors, mut libraries) = (0, 0);
     for case in &cases {
         let name = case["name"].as_str().unwrap();
@@ -85,21 +84,51 @@ fn every_sample_gives_upstreams_schema_and_spec_text() {
             create_library(LibraryDefinition::from_json(&case["definition"]).unwrap()).unwrap();
         let schema = library.json_schema().unwrap();
         let spec = library.prompt_spec().unwrap();
-        // A sample pending in conformance/pending/library-definition.txt
-        // may differ from upstream for now (openui-lang's test keeps the
-        // list exact); the binding still gives the core's text.
-        if !pending.contains(name) {
-            assert_eq!(
-                schema,
-                stringify_json(&case["schema"]),
-                "{name}: JSON Schema"
-            );
-            assert_eq!(spec, stringify_json(&case["spec"]), "{name}: prompt spec");
-        }
+        assert_eq!(
+            schema,
+            stringify_json(&case["schema"]),
+            "{name}: JSON Schema"
+        );
+        assert_eq!(spec, stringify_json(&case["spec"]), "{name}: prompt spec");
         assert_eq!(schema, stringify_json(&core.to_json_schema()), "{name}");
         assert_eq!(spec, stringify_json(&core.to_spec()), "{name}");
     }
-    assert_eq!((errors, libraries), (23, 76), "every sample was checked");
+    assert_eq!((errors, libraries), (23, 78), "every sample was checked");
+}
+
+#[test]
+fn named_type_collisions_reach_the_binding_as_invalid_json() {
+    let cases = parse_json(&read(
+        &conformance_dir().join("library-definition-refusals.json"),
+    ))
+    .unwrap();
+    assert_eq!(cases.as_array().unwrap().len(), 8);
+    for case in cases.as_array().unwrap() {
+        assert_eq!(
+            invalid_json(define(&case["definition"])),
+            case["message"].as_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn the_binding_passes_the_work_limit_to_definition_building() {
+    let definition = sample("290-named-type-order-and-defaults");
+    let text = stringify_json(&definition["definition"]);
+    let mut limits = RuntimeLimits::default();
+    limits.evaluation.work = Some(1);
+    assert_eq!(
+        invalid_json(ComponentLibrary::from_definition_with_limits(
+            text.clone(),
+            limits
+        )),
+        "library definition: schema definition work limit"
+    );
+    let library = ComponentLibrary::from_definition(text).unwrap();
+    assert_eq!(
+        library.json_schema().unwrap(),
+        stringify_json(&definition["schema"])
+    );
 }
 
 /// Components named like array indices come first in the text, as
@@ -506,12 +535,10 @@ fn prompt_golden() -> Value {
 /// Through the binding, a defined library's prompt and cloud config are
 /// upstream's `library.prompt(options)` and `generateSystemPrompt({cloud:
 /// true, library: library.toSpec(), promptOptions, instructions})`, byte for
-/// byte, or its error with its message, for every golden entry but the
-/// cloud configs pending in `conformance/pending/cloud-config.txt`.
+/// byte, or its error with its message, for every golden entry.
 #[test]
 fn a_defined_librarys_prompt_and_cloud_config_are_upstreams() {
     let golden = prompt_golden();
-    let pending = Pending::load("cloud-config");
     for entry in golden["prompts"].as_array().unwrap() {
         let name = entry["name"].as_str().unwrap();
         let library = define(&sample(name)["definition"]).unwrap();
@@ -531,9 +558,7 @@ fn a_defined_librarys_prompt_and_cloud_config_are_upstreams() {
             entry.get("error"),
         ) {
             (Ok(config), None) => {
-                if !pending.contains(name) {
-                    assert_eq!(config.unwrap(), entry["config"].as_str().unwrap(), "{name}")
-                }
+                assert_eq!(config.unwrap(), entry["config"].as_str().unwrap(), "{name}");
             }
             (Err(OpenUiError::Prompt { reason }), Some(error)) => {
                 assert_eq!(reason, error.as_str().unwrap(), "{name}")
