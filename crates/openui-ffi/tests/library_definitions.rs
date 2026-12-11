@@ -102,7 +102,7 @@ fn named_type_collisions_reach_the_binding_as_invalid_json() {
         &conformance_dir().join("library-definition-refusals.json"),
     ))
     .unwrap();
-    assert_eq!(cases.as_array().unwrap().len(), 8);
+    assert_eq!(cases.as_array().unwrap().len(), 11);
     for case in cases.as_array().unwrap() {
         assert_eq!(
             invalid_json(define(&case["definition"])),

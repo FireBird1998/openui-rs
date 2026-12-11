@@ -20,7 +20,7 @@ use openui_lang::{
     TypeDescription, create_library, free_json, parse, parse_json, stringify_json,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 fn golden() -> Vec<Value> {
     let text = read(&golden_dir().join("library-definitions.json"));
@@ -120,7 +120,25 @@ fn named_type_collisions_are_refused_at_build_with_swifts_messages() {
         assert_eq!(err, expected, "{}", case["name"]);
         assert_eq!(err.to_string(), case["message"].as_str().unwrap());
     }
-    assert_eq!(cases.as_array().unwrap().len(), 8);
+    assert_eq!(cases.as_array().unwrap().len(), 11);
+}
+
+#[test]
+fn conflicting_action_parameter_names_keep_the_declared_bodies() {
+    let cases = fixture("library-definition-action-names.json");
+    let cases = cases.as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let written = define(&case["definition"]).unwrap().to_json_schema();
+        for (pointer, expected) in case["schema_at"].as_object().unwrap() {
+            assert_eq!(
+                written.pointer(pointer),
+                Some(expected),
+                "{} {pointer}",
+                case["name"]
+            );
+        }
+    }
 }
 
 #[test]
@@ -1062,6 +1080,214 @@ fn in_named(ty: Value) -> Value {
         .unwrap_or(0);
     named["name"] = json!(format!("N{}", index + 1));
     named
+}
+
+fn check_generated_fields<'a>(
+    fields: &[Value],
+    schema: &Value,
+    defs: &'a Value,
+    visited: &mut HashSet<&'a str>,
+) {
+    assert!(schema.get("$ref").is_none(), "{schema}");
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["additionalProperties"], false);
+    let props = schema["properties"].as_object().unwrap();
+    assert_eq!(props.len(), fields.len());
+    for field in fields {
+        let mut written = props[field["name"].as_str().unwrap()].clone();
+        assert_eq!(
+            written.as_object_mut().unwrap().remove("default").as_ref(),
+            field.get("default")
+        );
+        check_generated_type(&field["type"], &written, defs, visited);
+    }
+}
+
+fn check_generated_type<'a>(
+    declared: &Value,
+    written: &Value,
+    defs: &'a Value,
+    visited: &mut HashSet<&'a str>,
+) {
+    let kind = declared["kind"].as_str().unwrap();
+    let target = written["$ref"].as_str().map(|reference| {
+        assert_eq!(written.as_object().unwrap().len(), 1, "{written}");
+        let pointer = reference.strip_prefix("#/$defs/").unwrap();
+        let name = pointer.replace("~1", "/").replace("~0", "~");
+        let (name, target) = defs
+            .as_object()
+            .unwrap()
+            .get_key_value(&name)
+            .unwrap_or_else(|| panic!("missing target {reference}"));
+        visited.insert(name.as_str());
+        assert_eq!(&declared["name"], name.as_str());
+        target
+    });
+    if target.is_some() {
+        assert!(
+            matches!(kind, "named" | "component" | "action"),
+            "{declared}"
+        );
+    }
+    match kind {
+        "named" => {
+            check_generated_type(&declared["type"], target.unwrap_or(written), defs, visited)
+        }
+        "component" | "action" => assert!(target.is_some(), "{declared}: {written}"),
+        "string" | "number" => assert_eq!(written, &json!({"type": kind})),
+        "array" => {
+            assert_eq!(written["type"], "array");
+            check_generated_type(&declared["items"], &written["items"], defs, visited);
+        }
+        "object" => check_generated_fields(
+            declared["fields"].as_array().unwrap(),
+            written,
+            defs,
+            visited,
+        ),
+        "record" => {
+            assert_eq!(written["type"], "object");
+            assert_eq!(written["propertyNames"], json!({"type": "string"}));
+            check_generated_type(
+                &declared["values"],
+                &written["additionalProperties"],
+                defs,
+                visited,
+            );
+        }
+        "union" => {
+            let options = declared["options"].as_array().unwrap();
+            let written = written["anyOf"].as_array().unwrap();
+            assert_eq!(written.len(), options.len());
+            for (option, schema) in options.iter().zip(written) {
+                check_generated_type(option, schema, defs, visited);
+            }
+        }
+        "nullable" => {
+            let written = written["anyOf"].as_array().unwrap();
+            assert_eq!(written.len(), 2);
+            check_generated_type(&declared["type"], &written[0], defs, visited);
+            assert_eq!(written[1], json!({"type": "null"}));
+        }
+        _ => panic!("unhandled generated type {declared}"),
+    }
+}
+
+#[test]
+fn generated_definition_references_resolve_to_the_declared_type_at_each_use() {
+    // Combine the depth-test generator's constructors. Give every union
+    // a structured member so its cases stay individually visible in anyOf.
+    let wrappers: [fn(Value) -> Value; 5] = [in_array, in_object, in_union, in_record, in_nullable];
+    for outer in wrappers {
+        for inner in wrappers {
+            for tag in ["Leaf/~", "", "Begin", "ActionExpression"] {
+                for action_type in ["string", "number"] {
+                    let named = |tag, body| {
+                        let mut ty = holding("named", "type", body);
+                        ty["name"] = json!(tag);
+                        ty
+                    };
+                    let pair = |scalar| {
+                        named(
+                            "Pair",
+                            outer(named(tag, inner(in_object(json!({"kind": scalar}))))),
+                        )
+                    };
+                    let repeated = if tag == "Leaf/~" {
+                        pair("string")
+                    } else {
+                        named("Pair", outer(inner(in_object(json!({"kind": "string"})))))
+                    };
+                    let definition = json!({
+                        "components": [
+                            {"name": "C", "description": "", "props": [
+                                {"name": "go", "type": {"kind": "action", "name": "Begin"}},
+                                {"name": "later", "type": {"kind": "action", "name": "Later"}},
+                                {"name": "first", "type": pair("string"), "default": {}},
+                                {"name": "repeat", "type": in_array(repeated)},
+                                {"name": "link", "type": {"kind": "component", "name": "Data"}},
+                                {"name": "url", "type": {"kind": "action", "name": "OpenUrl"}}
+                            ]},
+                            {"name": "Data", "description": "", "props": []}
+                        ],
+                        "actions": [
+                            {"name": "Begin", "description": "", "params": [
+                                {"name": "q", "type": pair(action_type)},
+                                {"name": "local", "type": named("ActionOnly", in_object(json!({"kind": "string"})))}
+                            ]},
+                            {"name": "Later", "description": "", "params": [
+                                {"name": "local", "type": named("ActionOnly", in_object(json!({"kind": action_type})))}
+                            ]}
+                        ],
+                        "functions": [{"name": "F", "description": "", "params": [
+                            {"name": "p", "type": pair("number")},
+                            {"name": "slot", "type": {"kind": "action", "name": "Begin"}}
+                        ], "returns": pair("number")}]
+                    });
+                    let schema = define(&definition).unwrap().to_json_schema();
+                    let written = parse_json(&stringify_json(&schema)).unwrap();
+                    let defs = &written["$defs"];
+                    let mut visited = HashSet::new();
+                    for component in definition["components"].as_array().unwrap() {
+                        let name = component["name"].as_str().unwrap();
+                        check_generated_type(
+                            &json!({"kind": "component", "name": name}),
+                            &written["properties"][name],
+                            defs,
+                            &mut visited,
+                        );
+                        check_generated_fields(
+                            component["props"].as_array().unwrap(),
+                            &defs[name],
+                            defs,
+                            &mut visited,
+                        );
+                    }
+                    for action in definition["actions"].as_array().unwrap() {
+                        let name = action["name"].as_str().unwrap();
+                        assert_eq!(
+                            defs[name]["properties"]["type"],
+                            json!({"type": "string", "const": name})
+                        );
+                        for params in [
+                            &defs[name]["properties"]["params"],
+                            &written["actions"][name]["params"],
+                        ] {
+                            check_generated_fields(
+                                action["params"].as_array().unwrap(),
+                                params,
+                                defs,
+                                &mut visited,
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        defs["OpenUrl"],
+                        json!({
+                            "type": "object",
+                            "properties": {"type": {"type": "string", "const": "open_url"}, "url": {"type": "string"}},
+                            "required": ["type", "url"],
+                            "additionalProperties": false
+                        })
+                    );
+                    let function = &definition["functions"][0];
+                    check_generated_fields(
+                        function["params"].as_array().unwrap(),
+                        &written["functions"]["F"]["params"],
+                        defs,
+                        &mut visited,
+                    );
+                    check_generated_type(
+                        &function["returns"],
+                        &written["functions"]["F"]["returns"],
+                        defs,
+                        &mut visited,
+                    );
+                    assert_eq!(visited.len(), defs.as_object().unwrap().len(), "{defs}");
+                }
+            }
+        }
+    }
 }
 
 /// The action slot at the deepest level, under `depth - 1` arrays, with a
