@@ -16,14 +16,14 @@ Reference: `@openuidev/lang-core 1.3.0` at commit `fa0fc4132318cb869f4bca0d31931
 
 | Compared with the reference | Cases | Checks | Cases by source |
 |---|---:|---:|---|
-| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 988 | 1,488,535 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 342 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
-| Stages on every prefix: preprocessing, tokens, statements and expression trees | 986 | 480,534 prefixes | the parse corpus, less its largest synthetic programs |
+| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 998 | 1,490,400 results | 7 benchmark, 107 docs, 46 examples, 14 fuzz, 352 hand-written, 152 recorded, 259 reference-test, 58 spec-fixture, 3 synthetic |
+| Stages on every prefix: preprocessing, tokens, statements and expression trees | 996 | 481,080 prefixes | the parse corpus, less its largest synthetic programs |
 | System prompts | 66 | 66 | |
 | Edit-mode merges | 3,269 | 3,269 | 3,179 generated, 53 hand-written, 31 recorded, 1 reference-test, 5 spec-fixture |
-| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 988 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
-| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 988 programs | lang-core pin |
+| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 998 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
+| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 998 programs | lang-core pin |
 | Element trees back to source | 959 | 959 | 1 fuzz, 77 hand-written, 850 parse corpus root, 31 reference-test |
-| Enriched errors | 517 | 517 | every parse corpus case with errors |
+| Enriched errors | 527 | 527 | every parse corpus case with errors |
 
 Quirks recorded: 31.
 Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids.
@@ -83,13 +83,13 @@ keeps the number through delivery and draws `"Max: Infinity"`.
 [Upstream draw](reference/tool-provider.test.ts) · [WebAssembly delivery](crates/openui-wasm/js/mcp-results.test.ts)
 
 <!-- runtime-counts -->
-Runtime trees: 1199 total, 140 matching, 1059 pending, 12 divergences.
+Runtime trees: 1209 total, 150 matching, 1059 pending, 12 divergences.
 
 Runtime pending: #34=0, #35=0, #36=0, #38=0, component id=1059.
 
-Runtime coverage: 559 dynamic, 187 reading state, 587 referencing statements, 80 with runtime errors; 1505677 streaming steps per scenario, 157365 differing observations, 14832 differing trees.
+Runtime coverage: 559 dynamic, 187 reading state, 587 referencing statements, 80 with runtime errors; 1507532 streaming steps per scenario, 157365 differing observations, 14832 differing trees.
 
-Original runtime coverage: 985 cases, 366 dynamic, 73 reading state, 512 referencing statements, 16 with runtime errors; recorded: 152 cases, 2 declaring state.
+Original runtime coverage: 995 cases, 366 dynamic, 73 reading state, 512 referencing statements, 16 with runtime errors; recorded: 152 cases, 2 declaring state.
 
 Runtime pending partial comparison: 0 one-shot observations, 0 props.
 

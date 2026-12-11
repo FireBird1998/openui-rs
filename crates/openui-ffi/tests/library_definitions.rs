@@ -151,16 +151,11 @@ fn programs(library: &ComponentLibrary) -> Vec<String> {
 }
 
 /// Each sample's defined library parses, one shot and streamed, exactly as
-/// the same library supplied as upstream's JSON Schema, but for the samples
-/// pending in `conformance/pending/library-definition.txt`.
+/// the same library supplied as upstream's JSON Schema.
 #[test]
 fn a_defined_library_parses_as_the_same_library_supplied_as_json() {
-    let pending = Pending::load("library-definition");
     for case in golden().iter().filter(|c| c.get("schema").is_some()) {
         let name = case["name"].as_str().unwrap();
-        if pending.contains(name) {
-            continue;
-        }
         let defined = define(&case["definition"]).unwrap();
         let upstream = from_upstream(case);
         assert_eq!(

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- A library JSON Schema's named types are read as lang-core 1.3 reads them
+  (#486, spec #482): every non-component `$defs` entry is followed, keys
+  written beside a `$ref` override the target's, and defaults and enum
+  hints come from the resolved schema. An enum value outside a named type's
+  values is now an error, and a hint prints the type's values. Nine hand
+  cases with reference goldens cover this, through the C and wasm bindings
+  too, and a `schema` fuzz target generates such schemas. Following a
+  named type is charged to the parse's work allowance, and checking a
+  scalar against an enum no longer expands its object members, so a
+  hostile schema cannot multiply the work by the number of values checked.
 - A tree printed back to OpenUI Lang matches lang-core 1.3 byte for byte
   (#488, spec #482): the printer adds the parentheses an operand needs,
   quotes an object key inside an expression that is not a plain name, and

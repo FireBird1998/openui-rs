@@ -2,15 +2,12 @@
 //! reference parser's `validateSchemaValue` and `resolveInvalidValue`, with
 //! every message worded exactly as the reference words it.
 
-use std::borrow::Cow;
-
 use serde_json::Value as Json;
 
 use crate::js::{
-    JsObject, OBJECT_PROTOTYPE_KEYS, js_string, json_entries, json_string, json_value_string,
-    write_json_number,
+    JsObject, OBJECT_PROTOTYPE_KEYS, js_string, json_string, json_value_string, write_json_number,
 };
-use crate::library::{Library, Param, SchemaNode};
+use crate::library::{Param, SchemaData, SchemaNode};
 use crate::materialize::{Ctx, js_strict_eq};
 use crate::result::{Severity, ValidationErrorCode, Value};
 
@@ -142,29 +139,88 @@ impl Issue {
 
 /// A typed signature such as `Header(title*: string, variant: "a"|"b")`; `*`
 /// marks required params, which are `library`'s.
-pub(crate) fn params_signature(library: &Library, component: &str, params: &[Param]) -> String {
-    let rendered: Vec<String> = params
-        .iter()
-        .map(|p| {
-            let marked = if p.required {
-                format!("{}*", p.name)
-            } else {
-                p.name.clone()
-            };
-            match type_from_schema(&library.schema_root(&p.schema)) {
-                Some(ty) if !ty.is_empty() => format!("{marked}: {ty}"),
-                _ => marked,
+pub(crate) fn params_signature(ctx: &mut Ctx, component: &str, params: &[Param]) -> Option<String> {
+    if ctx
+        .schema_work
+        .is_some_and(|work| !work.charge(component.len().saturating_add(params.len())))
+    {
+        ctx.schema_work_cut();
+        return None;
+    }
+    let mut room = ctx.schema_room();
+    let mut rendered = Vec::with_capacity(params.len());
+    for p in params {
+        if ctx
+            .schema_work
+            .is_some_and(|work| !work.charge(p.name.len()))
+        {
+            ctx.schema_work_cut();
+            return None;
+        }
+        let mut marked = p.name.clone();
+        if p.required {
+            marked.push('*');
+        }
+        let schema = ctx.library.schema_root(&p.schema, ctx.schema_work);
+        match type_from_schema(&schema, ctx, &mut room) {
+            Ok(Some(ty)) if !ty.is_empty() => {
+                marked.push_str(": ");
+                marked.push_str(&ty);
             }
-        })
-        .collect();
-    format!("{component}({})", rendered.join(", "))
+            Ok(_) => {}
+            Err(()) => {
+                return None;
+            }
+        }
+        rendered.push(marked);
+    }
+    (!ctx.schema_work_cut()).then(|| format!("{component}({})", rendered.join(", ")))
 }
 
 /// A schema leaf's allowed literal values, or its scalar type.
 enum Leaf<'a> {
-    Enum(Vec<Cow<'a, Json>>),
+    Enum(SchemaNode<'a>, &'a [Json]),
+    Const(SchemaNode<'a>),
     Type(&'static str),
     Unchecked,
+}
+
+impl<'a> Leaf<'a> {
+    /// A reference always resolves to an object. Its contents cannot affect
+    /// a scalar membership check, even when the reference stays as written.
+    fn includes(&self, value: &Value) -> bool {
+        match self {
+            Self::Enum(schema, items) => {
+                for item in *items {
+                    match enum_member(schema, item, value) {
+                        Some(false) => {}
+                        Some(true) => return true,
+                        None => break,
+                    }
+                }
+                false
+            }
+            Self::Const(schema) => enum_member(schema, schema.json, value).unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    fn literals(&self, ctx: &mut Ctx, room: &mut usize) -> Option<Vec<SchemaData<'a>>> {
+        match self {
+            Self::Enum(schema, items) => {
+                if !schema.charge(items.len()) {
+                    ctx.schema_work_cut();
+                    return None;
+                }
+                items
+                    .iter()
+                    .map(|item| ctx.schema_data_in(&schema.child(item), room))
+                    .collect()
+            }
+            Self::Const(schema) => Some(vec![ctx.schema_data_in(schema, room)?]),
+            _ => unreachable!("only enum and const have literal values"),
+        }
+    }
 }
 
 /// The reference's `getScalarTypeInfo`: `enum`, then `const`, then `type`.
@@ -172,10 +228,10 @@ fn scalar_leaf<'a>(s: &SchemaNode<'a>) -> Leaf<'a> {
     if let Some(values) = s.get("enum")
         && let Json::Array(items) = values.json
     {
-        return Leaf::Enum(items.iter().map(|v| values.child(v).data()).collect());
+        return Leaf::Enum(values, items);
     }
     if let Some(value) = s.get("const") {
-        return Leaf::Enum(vec![value.data()]);
+        return Leaf::Const(value);
     }
     match s.get("type").and_then(|t| t.as_str()) {
         Some("string") => Leaf::Type("string"),
@@ -186,16 +242,24 @@ fn scalar_leaf<'a>(s: &SchemaNode<'a>) -> Leaf<'a> {
 }
 
 /// The type hint for a param's schema, as the reference `getTypeFromSchema`.
-fn type_from_schema(schema: &SchemaNode<'_>) -> Option<String> {
-    schema.object()?;
+fn type_from_schema(
+    schema: &SchemaNode<'_>,
+    ctx: &mut Ctx,
+    room: &mut usize,
+) -> Result<Option<String>, ()> {
     if let Some(r) = schema.get("$ref").and_then(|r| r.as_str())
         && let Some(name) = r.rsplit('/').next().filter(|name| !name.is_empty())
     {
-        return Some(name.to_owned());
+        return schema
+            .charge(name.len())
+            .then(|| Some(name.to_owned()))
+            .ok_or(());
     }
-    match scalar_leaf(schema) {
-        Leaf::Enum(values) => Some(
-            values
+    let leaf = scalar_leaf(schema);
+    Ok(match leaf {
+        Leaf::Enum(..) | Leaf::Const(_) => Some(
+            leaf.literals(ctx, room)
+                .ok_or(())?
                 .iter()
                 .map(|v| json_value_string(v))
                 .collect::<Vec<_>>()
@@ -205,8 +269,9 @@ fn type_from_schema(schema: &SchemaNode<'_>) -> Option<String> {
         Leaf::Unchecked => schema
             .get("type")
             .and_then(|t| t.as_str())
+            .filter(|name| schema.charge(name.len()))
             .map(str::to_owned),
-    }
+    })
 }
 
 /// `typeof value` in JavaScript.
@@ -244,9 +309,17 @@ fn scalar_json(value: &Value) -> String {
 /// `enumValues.includes(value)` uses SameValueZero, not `===`. Schema JSON
 /// numbers are finite, so numeric equality suffices: a parsed NaN never
 /// matches, while +0 and -0 do.
-fn enum_includes(values: &[Cow<'_, Json>], value: &Value) -> bool {
-    values.iter().any(|v| match (v.as_ref(), value) {
-        (Json::String(a), Value::Str(b)) => a == b,
+fn enum_member(schema: &SchemaNode<'_>, literal: &Json, value: &Value) -> Option<bool> {
+    if !schema.charge(1) {
+        return None;
+    }
+    Some(match (literal, value) {
+        (Json::String(a), Value::Str(b)) if a.len() == b.len() => {
+            if !schema.charge(a.len()) {
+                return None;
+            }
+            a == b
+        }
         (Json::Number(a), Value::Num(b)) => crate::js::json_number(a) == *b,
         (Json::Bool(a), Value::Bool(b)) => a == b,
         _ => false,
@@ -398,10 +471,8 @@ fn object_property<'a, const BOUNDED: bool>(
 }
 
 /// A schema's `default`, as the expanded copy has it.
-fn schema_default<'a>(schema: Option<&SchemaNode<'a>>) -> Option<Cow<'a, Json>> {
-    let schema = schema?;
-    schema.object()?;
-    Some(schema.get("default")?.data())
+fn schema_default<'a>(schema: Option<&SchemaNode<'a>>, ctx: &mut Ctx) -> Option<SchemaData<'a>> {
+    ctx.schema_data(&schema?.get("default")?)
 }
 
 /// Validate `value` against a JSON Schema fragment, reporting every problem
@@ -409,7 +480,7 @@ fn schema_default<'a>(schema: Option<&SchemaNode<'a>>) -> Option<Cow<'a, Json>> 
 /// and its parent must resolve it.
 ///
 /// `schema` is a param's schema of `ctx.library`, read as the reference's
-/// expanded copy, with the library's action shapes followed where it refers
+/// expanded copy, with the library's data shapes followed where it refers
 /// to them.
 #[inline(always)]
 pub(crate) fn validate_schema_value(
@@ -420,8 +491,10 @@ pub(crate) fn validate_schema_value(
     ctx: &mut Ctx,
 ) -> bool {
     let library = ctx.library;
-    let root = library.schema_root(schema);
-    validate_schema_value_in::<false>(value, &root, component, path, ctx, None)
+    let root = library.schema_root(schema, ctx.schema_work);
+    let invalid = validate_schema_value_in::<false>(value, &root, component, path, ctx, None);
+    ctx.schema_work_cut();
+    invalid
 }
 pub(crate) fn validate_bounded_value(
     value: &mut Value,
@@ -447,9 +520,9 @@ fn validate_schema_value_in<'s, const BOUNDED: bool>(
         ctx.stack_cut = true;
         return false;
     }
-    let Some(s) = schema.object() else {
+    if ctx.schema_work_cut() || !schema.json.is_object() {
         return false;
-    };
+    }
     if matches!(value, Value::Null) || is_ast_node(value) {
         return false; // absence is the parent's concern; runtime values resolve later
     }
@@ -457,7 +530,7 @@ fn validate_schema_value_in<'s, const BOUNDED: bool>(
         let type_name = type_name.to_owned();
         return validate_element_position(&type_name, schema, component, path, ctx);
     }
-    if is_composite(s) {
+    if is_composite(|key| schema.contains(key)) {
         // Composite shapes can't be matched to one plain value, but data in a
         // slot that takes only components is a mismatch.
         let Some(expected) = component_slot(schema, ctx) else {
@@ -482,10 +555,10 @@ fn validate_schema_value_in<'s, const BOUNDED: bool>(
 }
 
 /// `isCompositeSchema`: a `$ref` or a union, which no one plain value matches.
-fn is_composite(s: &serde_json::Map<String, Json>) -> bool {
+fn is_composite(contains: impl Fn(&str) -> bool) -> bool {
     ["$ref", "anyOf", "oneOf", "allOf"]
-        .iter()
-        .any(|k| s.contains_key(*k))
+        .into_iter()
+        .any(contains)
 }
 
 /// For a slot that takes only components (`isOnlyComponentSlot`: every option
@@ -502,11 +575,11 @@ fn component_slot(s: &SchemaNode<'_>, ctx: &Ctx) -> Option<String> {
     let options: Vec<SchemaNode<'_>> = match union {
         None => vec![s.clone()],
         Some(union) => match union.json {
-            Json::Array(options) => options
+            Json::Array(options) if union.charge(options.len()) => options
                 .iter()
                 .map(|o| {
                     let option = union.child(o);
-                    option.object().map(|_| option)
+                    option.json.is_object().then_some(option)
                 })
                 .collect::<Option<_>>()?,
             _ => return None,
@@ -515,7 +588,11 @@ fn component_slot(s: &SchemaNode<'_>, ctx: &Ctx) -> Option<String> {
     // `refName`: the last segment of a string `$ref`.
     let names: Vec<&str> = options
         .iter()
-        .map(|o| o.get("$ref")?.as_str()?.rsplit('/').next())
+        .map(|o| {
+            let reference = o.get("$ref")?.as_str()?;
+            o.charge(reference.len()).then_some(())?;
+            reference.rsplit('/').next()
+        })
         .collect::<Option<_>>()?;
     let library = ctx.library;
     let only_components = !names.is_empty() && names.iter().all(|n| library.component(n).is_some());
@@ -531,16 +608,16 @@ fn validate_element_position(
     path: &str,
     ctx: &mut Ctx,
 ) -> bool {
-    let Some(s) = schema.object() else {
+    if !schema.json.is_object() {
         return false;
-    };
-    if is_composite(s) {
+    }
+    if is_composite(|key| schema.contains(key)) {
         return false;
     }
     let ty = schema.get("type").and_then(|t| t.as_str());
     if ty.is_some()
         || matches!(schema.get("enum").map(|e| e.json), Some(Json::Array(_)))
-        || s.contains_key("const")
+        || schema.contains("const")
     {
         let expected = ty.unwrap_or("a literal value").to_owned();
         let actual = format!("component \"{type_name}\"");
@@ -558,9 +635,6 @@ fn validate_object<'s, const BOUNDED: bool>(
     ctx: &mut Ctx,
     prepared: Option<&PreparedValidationSchema<'s>>,
 ) -> bool {
-    let Some(s) = schema.object() else {
-        return false;
-    };
     let Value::Obj(obj) = value else {
         let actual = js_type(value).to_owned();
         ctx.push_issue(
@@ -576,7 +650,7 @@ fn validate_object<'s, const BOUNDED: bool>(
     // Match the reference's lazy copy: unchanged containers keep identity.
     let mut out: Option<JsObject<Value>> = None;
     let cached = if BOUNDED {
-        prepared.and_then(|p| p.object(s))
+        prepared.and_then(|p| p.object(schema.json.as_object()?))
     } else {
         None
     };
@@ -584,31 +658,28 @@ fn validate_object<'s, const BOUNDED: bool>(
     // a property's schema is read through `properties` when it's used. The
     // cached indexes (bounded validation only) read the schema as written.
     let properties = schema.get("properties").filter(|_| cached.is_none());
-    let property = |raw: &'s Json| match &properties {
-        Some(properties) => properties.child(raw),
+    let owned_props = properties
+        .as_ref()
+        .map_or_else(Vec::new, SchemaNode::properties);
+    let property = |raw: &'s Json, sibling| match &properties {
+        Some(properties) => properties.property(raw, sibling),
         None => SchemaNode::verbatim(raw),
     };
-    let owned_props: Vec<(String, &Json)> = match properties.as_ref().map(|p| p.json) {
-        Some(Json::Object(m)) => json_entries(m)
-            .into_iter()
-            .map(|(k, v)| (k.clone(), v))
-            .collect(),
-        Some(Json::Array(items)) => items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (i.to_string(), v))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let props = cached.map_or(owned_props.as_slice(), |c| c.props.as_slice());
     let prop = |key: &str| {
         if let Some(c) = cached {
             c.prop(key).map(SchemaNode::verbatim)
         } else {
-            props
+            if !schema.charge(
+                owned_props
+                    .len()
+                    .saturating_mul(key.len().saturating_add(1)),
+            ) {
+                return None;
+            }
+            owned_props
                 .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| property(v))
+                .find(|(k, _, _)| k == key)
+                .map(|(_, v, sibling)| property(v, *sibling))
         }
     };
     let required_node = schema.get("required").filter(|_| cached.is_none());
@@ -620,23 +691,31 @@ fn validate_object<'s, const BOUNDED: bool>(
         Some(required) => required.child(raw),
         None => SchemaNode::verbatim(raw),
     };
-    let owned_required: Vec<String> = required_items
-        .iter()
-        .map(|r| {
-            let item = required_item(r);
-            match item.json {
-                // `String(object)`, whatever the object holds.
-                Json::Object(_) => "[object Object]".to_owned(),
-                _ => js_string(&item.data()),
-            }
-        })
-        .collect();
+    if !schema.charge(required_items.len()) || ctx.schema_work_cut() {
+        return false;
+    }
+    let mut owned_required = Vec::with_capacity(required_items.len());
+    for raw in required_items {
+        let item = required_item(raw);
+        let key = if item.json.is_object() {
+            "[object Object]".to_owned()
+        } else if let Some(data) = ctx.schema_data(&item) {
+            js_string(&data)
+        } else {
+            return false;
+        };
+        owned_required.push(key);
+    }
     let required = cached.map_or(owned_required.as_slice(), |c| c.required.as_slice());
     let is_required = |key: &str| {
         if let Some(c) = cached {
             c.is_required(key)
         } else {
-            required_items
+            schema.charge(
+                required_items
+                    .len()
+                    .saturating_mul(key.len().saturating_add(1)),
+            ) && required_items
                 .iter()
                 .any(|r| required_item(r).as_str() == Some(key))
         }
@@ -653,7 +732,7 @@ fn validate_object<'s, const BOUNDED: bool>(
                 ctx.stack_cut = true;
                 break;
             }
-            if ctx.stack_cut {
+            if ctx.stack_cut || ctx.schema_work_cut() {
                 break;
             }
             let present = obj.has(key);
@@ -661,7 +740,7 @@ fn validate_object<'s, const BOUNDED: bool>(
                 if present && cached.is_some_and(|schema| schema.accepts_projected_null(key)) {
                     continue;
                 }
-                if let Some(fallback) = schema_default(prop(key).as_ref()) {
+                if let Some(fallback) = schema_default(prop(key).as_ref(), ctx) {
                     if BOUNDED && !crate::evaluate::validation_default(&fallback) {
                         ctx.stack_cut = true;
                         break;
@@ -697,7 +776,7 @@ fn validate_object<'s, const BOUNDED: bool>(
     let count = if cached.is_some() {
         order.len()
     } else {
-        props.len()
+        owned_props.len()
     };
     let mut filled_index = std::collections::BTreeSet::new();
     if BOUNDED {
@@ -711,11 +790,22 @@ fn validate_object<'s, const BOUNDED: bool>(
         } else {
             Some(offset)
         };
-        let Some((key, sub)) = index.and_then(|i| props.get(i)) else {
+        let entry = index.and_then(|i| {
+            if let Some(c) = cached {
+                c.props
+                    .get(i)
+                    .map(|(key, raw)| (key, SchemaNode::verbatim(raw)))
+            } else {
+                owned_props
+                    .get(i)
+                    .map(|(key, raw, sibling)| (key, property(raw, *sibling)))
+            }
+        });
+        let Some((key, sub)) = entry else {
             break;
         };
-        let sub = &property(sub);
-        if ctx.stack_cut {
+        let sub = &sub;
+        if ctx.stack_cut || ctx.schema_work_cut() {
             break;
         }
         if if BOUNDED {
@@ -733,7 +823,7 @@ fn validate_object<'s, const BOUNDED: bool>(
                 && OBJECT_PROTOTYPE_KEYS.contains(&key.as_str())
                 && validate_inherited_function::<BOUNDED>(sub, component, &child_path, ctx)
                 && (!BOUNDED
-                    || schema_default(Some(sub)).is_none_or(|d| {
+                    || schema_default(Some(sub), ctx).is_none_or(|d| {
                         let ok = crate::evaluate::validation_default(&d);
                         if !ok {
                             ctx.stack_cut = true;
@@ -744,7 +834,7 @@ fn validate_object<'s, const BOUNDED: bool>(
                     copied(&mut out, obj),
                     key,
                     is_required(key),
-                    schema_default(Some(sub)).as_deref(),
+                    schema_default(Some(sub), ctx).as_deref(),
                     ctx,
                 )
             {
@@ -761,7 +851,7 @@ fn validate_object<'s, const BOUNDED: bool>(
             ctx,
             prepared,
         ) {
-            let default = schema_default(Some(sub));
+            let default = schema_default(Some(sub), ctx);
             match invalid_fallback(is_required(key), default.as_deref()) {
                 Fallback::Default(default) => {
                     if BOUNDED && !crate::evaluate::validation_default(default) {
@@ -803,10 +893,10 @@ fn validate_inherited_function<const BOUNDED: bool>(
         ctx.stack_cut = true;
         return false;
     }
-    let Some(s) = schema.object() else {
+    if !schema.json.is_object() {
         return false;
-    };
-    if is_composite(s) {
+    }
+    if is_composite(|key| schema.contains(key)) {
         let Some(expected) = component_slot(schema, ctx) else {
             return false;
         };
@@ -859,7 +949,7 @@ fn validate_array<'s, const BOUNDED: bool>(
     };
     let mut out = None;
     for (i, before) in items.iter().enumerate() {
-        if ctx.stack_cut {
+        if ctx.stack_cut || ctx.schema_work_cut() {
             break;
         }
         let mut next = before.clone();
@@ -896,14 +986,18 @@ fn validate_leaf<const BOUNDED: bool>(
     path: &str,
     ctx: &mut Ctx,
 ) -> bool {
-    let issue = match scalar_leaf(schema) {
+    let leaf = scalar_leaf(schema);
+    let issue = match leaf {
         Leaf::Unchecked => return false,
-        Leaf::Enum(_) if ctx.partial => return false,
-        Leaf::Enum(values) => {
+        Leaf::Enum(..) | Leaf::Const(_) if ctx.partial => return false,
+        Leaf::Enum(..) | Leaf::Const(_) => {
             let scalar = matches!(value, Value::Str(_) | Value::Num(_) | Value::Bool(_));
-            if !scalar || enum_includes(&values, value) {
+            if !scalar || leaf.includes(value) || ctx.schema_work_cut() {
                 return false;
             }
+            let Some(values) = leaf.literals(ctx, &mut ctx.schema_room()) else {
+                return false;
+            };
             if BOUNDED {
                 for value in &values {
                     if !crate::evaluate::validation_default(value) {

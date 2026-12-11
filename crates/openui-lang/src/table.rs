@@ -514,6 +514,8 @@ pub(crate) struct Entry {
     pub side_size: usize,
     /// Room needed while building it, including temporary call arguments.
     pub peak: usize,
+    /// Referenced-schema work, counted again on each reuse.
+    pub schema_work: usize,
     /// For a state default's value: the statement its errors were attributed
     /// to (the entry's), which a reuse must share. `None` for the rest.
     pub context: Option<String>,

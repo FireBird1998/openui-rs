@@ -2,34 +2,17 @@
 //! `compileSchema` does: its components, and the calls programs may make with
 //! `@`, built-in and the library's own.
 //!
-//! # Action shapes are shared, not copied
-//!
-//! The reference copies each action shape into every param schema that
-//! refers to it (`inlineActionRefs`), so a param's schema is that expanded
-//! copy. A chain of actions each referring to the next makes those copies
-//! quadratic, an action naming the next one twice doubles them with each
-//! action, and many params referring to one large action multiply it.
-//!
-//! The compiled library keeps each param's schema as the library wrote it
-//! and each action shape once, shared by every param that refers to it.
-//! Validation reads a param's schema through [`SchemaNode`], which follows a
-//! `$ref` to an action shape where the expanded copy would have the shape,
-//! so it sees exactly the expanded copy, node for node, without anyone
-//! making it. Compiling therefore costs time and memory in step with the
-//! schema's size, and nothing in the library is deeper than the schema.
-//!
-//! The expanded copy stops at a cycle: inside a shape's copy, a `$ref` to a
-//! shape already being copied on the way there is kept as the `$ref`. The
-//! reader keeps that same path, the shapes entered from the param's root to
-//! the node, and treats a `$ref` to one of them as the plain `$ref` too. A
-//! path holds each shape at most once, so following references always ends,
-//! and the path is a list from the node back to the root that nothing in the
-//! library holds, so sharing makes no reference cycle.
+//! A data definition is held once, shared by every param referring to it.
+//! [`SchemaNode`] reads the same schema as the reference's `inlineDataRefs`
+//! without building its potentially exponential copy. It follows a reference
+//! in the target's scope, then reads any sibling keys as written. An unknown
+//! reference or one already on the current path stays as written.
 //!
 //! The library frees and clones its JSON with loops (ADR 0002), so dropping
 //! or cloning it needs no stack however deep its schemas nest.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,11 +30,13 @@ pub struct Param {
     pub name: String,
     /// Listed in the component's `required`.
     pub required: bool,
-    /// The schema's `default`, used when a required prop is missing or null.
+    /// The default written directly on this param. Defaults reached through
+    /// data definitions are read from the shared schema during validation.
+    /// `None` here therefore does not imply that validation has no default.
     pub default: Option<Json>,
     /// The raw JSON Schema fragment for this param, as the library wrote it;
     /// `null` for a built-in's. A `$ref` in it to one of the library's
-    /// action shapes stands for that shape, which the library holds once:
+    /// data definitions stands for that shape, which the library holds once:
     /// validation follows it where the reference parser would have copied
     /// the shape in (see the module docs).
     pub schema: Json,
@@ -115,8 +100,8 @@ pub struct Call {
 pub struct Library {
     components: IndexMap<String, Component>,
     calls: IndexMap<String, Call>,
-    /// The action shapes params refer to, each held once.
-    shapes: Arc<ActionShapes>,
+    /// The data shapes params refer to, each held once.
+    shapes: Arc<DataShapes>,
 }
 
 impl Default for Library {
@@ -136,13 +121,10 @@ impl Library {
     /// - **Components:** the `$defs` entries that `properties` names, or
     ///   every `$defs` entry when there's no `properties`, except the action
     ///   shapes. Params come in `properties` order.
-    /// - **Action shapes:** `ActionExpression`, `OpenUrl`, `ToAssistant` and
-    ///   the library's own actions, when `$defs` has them. A param schema's
-    ///   `$ref` to one stands for the shape, so an action slot validates as
-    ///   its union. Each shape is held once and shared by every param that
-    ///   refers to it, where the reference copies it into each (see the
-    ///   module docs): compiling costs time and memory in step with the
-    ///   schema's size.
+    /// - **Data shapes:** with `properties`, the definitions it does not name.
+    ///   Without it, only built-in and library action definitions are data.
+    ///   The reference leaves generated `__schemaN` definitions as references.
+    ///   Each data shape is held once and read through the references to it.
     /// - **Calls:** the built-ins, then `functions`, then `actions`.
     ///
     /// Everything is read with `Object.entries` and `Object.keys`, as the
@@ -159,32 +141,40 @@ impl Library {
             .get("properties")
             .filter(|p| truthy(Some(p)))
             .map(|p| keys(p).into_iter().collect());
-        let is_component = |name: &str| components.as_ref().is_some_and(|c| c.contains(name));
-        let defs = schema.get("$defs");
-
-        let action_names = ACTION_SHAPES
+        let action_names: HashSet<_> = ACTION_SHAPES
             .iter()
             .map(|&name| name.to_owned())
-            .chain(schema.get("actions").map(keys).unwrap_or_default());
-        let mut shapes: IndexMap<String, Json> = IndexMap::new();
-        for name in action_names {
-            if let Some(body) = member(defs, &name).filter(|body| truthy(Some(body)))
-                && !is_component(&name)
-            {
-                // A name met twice names the same body.
-                shapes
-                    .entry(format!("#/$defs/{name}"))
-                    .or_insert_with(|| clone_json(body));
-            }
-        }
+            .chain(schema.get("actions").map(keys).unwrap_or_default())
+            .collect();
 
         let mut library = Library::default();
-        for (name, def) in defs.map(entries).unwrap_or_default() {
-            let skip = match &components {
-                Some(components) => !components.contains(&name),
-                None => shapes.contains_key(&format!("#/$defs/{name}")),
-            };
-            if !skip {
+        let mut shapes = IndexMap::new();
+        for (name, def) in schema.get("$defs").map(entries).unwrap_or_default() {
+            let generated = name.strip_prefix("__schema").is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+            });
+            let is_data = !generated
+                && components.as_ref().map_or_else(
+                    || action_names.contains(&name),
+                    |components| !components.contains(&name),
+                );
+            if is_data {
+                // A followed target is object-spread even if its body is
+                // false, an array or a string.
+                let body = match def.as_ref() {
+                    Json::Object(_) => clone_json(&def),
+                    other => Json::Object(
+                        entries(other)
+                            .into_iter()
+                            .map(|(key, value)| (key, clone_json(&value)))
+                            .collect(),
+                    ),
+                };
+                shapes.insert(format!("#/$defs/{name}"), body);
+            } else if components
+                .as_ref()
+                .is_none_or(|names| names.contains(&name))
+            {
                 let params = compile_params(&def);
                 library.components.insert(name, Component { params });
             }
@@ -205,7 +195,7 @@ impl Library {
                 library.calls.insert(name, call);
             }
         }
-        library.shapes = Arc::new(ActionShapes { bodies: shapes });
+        library.shapes = Arc::new(DataShapes { bodies: shapes });
         library
     }
 
@@ -229,10 +219,29 @@ impl Library {
         self.calls.iter().map(|(name, call)| (name.as_str(), call))
     }
 
+    pub(crate) fn has_data_shapes(&self) -> bool {
+        !self.shapes.bodies.is_empty()
+    }
+
+    pub(crate) fn param_default<'a>(
+        &'a self,
+        param: &'a Param,
+        work: Option<&'a SchemaWork>,
+    ) -> Option<SchemaNode<'a>> {
+        if self.shapes.bodies.is_empty() {
+            return param.default.as_ref().map(SchemaNode::verbatim);
+        }
+        self.schema_root(&param.schema, work).get("default")
+    }
+
     /// A param's schema, `schema` (one of this library's [`Param::schema`]),
-    /// as the reference's expanded copy has it: its root, with the action
+    /// as the reference's expanded copy has it: its root, with the data
     /// shapes it refers to followed (see the module docs).
-    pub(crate) fn schema_root<'a>(&'a self, schema: &'a Json) -> SchemaNode<'a> {
+    pub(crate) fn schema_root<'a>(
+        &'a self,
+        schema: &'a Json,
+        work: Option<&'a SchemaWork>,
+    ) -> SchemaNode<'a> {
         if self.shapes.bodies.is_empty() {
             return SchemaNode::verbatim(schema);
         }
@@ -240,18 +249,18 @@ impl Library {
             shapes: &self.shapes,
             entered: None,
         }
-        .at(schema)
+        .at(schema, work)
     }
 }
 
 /// The action shapes a library's params refer to: each one's `$ref` target
 /// (`#/$defs/<name>`) and body, in the order the reference collects them.
 #[derive(Debug, Default, PartialEq)]
-struct ActionShapes {
+struct DataShapes {
     bodies: IndexMap<String, Json>,
 }
 
-impl Drop for ActionShapes {
+impl Drop for DataShapes {
     /// Frees each body with a loop, whatever its depth.
     fn drop(&mut self) {
         for (_, body) in std::mem::take(&mut self.bodies) {
@@ -260,33 +269,25 @@ impl Drop for ActionShapes {
     }
 }
 
-/// A node of a param's schema as the reference's expanded copy has it
-/// (`inlineActionRefs`), read in place: `json` is the node, and where the
-/// copy has an action shape in place of a `$ref`, `json` is the shape.
-///
-/// Reading a child with [`SchemaNode::get`] or [`SchemaNode::child`] follows
-/// the child's `$ref` the way the copy does, so every read sees what the
-/// copy holds there. [`SchemaNode::data`] gives a value read as data (a
-/// default, an enum member) as the copy has it.
+/// A node of the reference's expanded schema. A resolved reference can
+/// overlay sibling keys on its target's object. Each layer borrows the
+/// original object and excludes the reference that introduced it.
 #[derive(Clone)]
 pub(crate) struct SchemaNode<'a> {
-    /// The node: the param's own JSON, or a shape's.
     pub(crate) json: &'a Json,
     scope: Scope<'a>,
+    fields: Option<Rc<Fields<'a>>>,
+    work: Option<&'a SchemaWork>,
+    inlined: bool,
 }
 
-/// How a node's children are read.
+/// How to read a node's children.
 #[derive(Clone)]
 enum Scope<'a> {
-    /// As they are: the expanded copy has this node as written. A library
-    /// with no action shapes, a `$ref` the copy keeps (to something that is
-    /// not an action shape, or to a shape already entered on the way here),
-    /// and everything below such a `$ref`.
+    /// Used below unresolved references and for siblings of a followed ref.
     Verbatim,
-    /// With a `$ref` to an action shape followed, unless the shape is one
-    /// already entered on the way from the param's root.
     Inlining {
-        shapes: &'a ActionShapes,
+        shapes: &'a DataShapes,
         entered: Option<Rc<Entered>>,
     },
 }
@@ -294,11 +295,8 @@ enum Scope<'a> {
 /// The shapes entered on the way from a param's root to a node, innermost
 /// first: the reference's `inlining` stack at that node.
 struct Entered {
-    /// The shape's index in [`ActionShapes::bodies`].
+    /// The shape's index in [`DataShapes::bodies`].
     shape: usize,
-    /// One bit per shape index modulo 128, for this shape and every outer
-    /// one: a clear bit means the shape is not on the path.
-    mask: u128,
     outer: Option<Rc<Entered>>,
 }
 
@@ -316,188 +314,415 @@ impl Drop for Entered {
     }
 }
 
-fn mask_bit(shape: usize) -> u128 {
-    1u128 << (shape % 128)
-}
+/// Temporary schema work shares one allowance across the parse. The result
+/// allowance still applies independently to any expanded data we build.
+pub(crate) struct SchemaWork(Cell<Option<usize>>);
 
-/// Whether `shape` was entered on the way to a node.
-fn on_path(entered: &Option<Rc<Entered>>, shape: usize) -> bool {
-    let bit = mask_bit(shape);
-    let mut part = entered.as_deref();
-    if part.is_none_or(|p| p.mask & bit == 0) {
-        return false;
+impl SchemaWork {
+    pub(crate) fn new(steps: usize) -> Self {
+        Self(Cell::new(Some(steps)))
     }
-    while let Some(p) = part {
-        if p.shape == shape {
-            return true;
-        }
-        part = p.outer.as_deref();
+
+    pub(crate) fn charge(&self, steps: usize) -> bool {
+        let left = self.0.get().and_then(|room| room.checked_sub(steps));
+        self.0.set(left);
+        left.is_some()
     }
-    false
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.0.get().unwrap_or(0)
+    }
+
+    pub(crate) fn exhausted(&self) -> bool {
+        self.0.get().is_none()
+    }
 }
 
 impl<'a> Scope<'a> {
-    /// The node the expanded copy has for `json`, a child of a node read in
-    /// this scope: `json` itself, or, for a `$ref` to an action shape not yet
-    /// entered, the shape, its own `$ref` followed in turn.
-    fn at(&self, json: &'a Json) -> SchemaNode<'a> {
+    fn at(&self, json: &'a Json, work: Option<&'a SchemaWork>) -> SchemaNode<'a> {
         let Scope::Inlining { shapes, entered } = self else {
-            return SchemaNode::verbatim(json);
+            return SchemaNode::verbatim(json).with_work(work);
         };
-        let mut json = json;
-        let mut entered = entered.clone();
-        // Each turn enters a shape not on the path yet, so there are at most
-        // as many turns as shapes, and the last one returns.
-        for _ in 0..=shapes.bodies.len() {
-            let Some(target) = json
+        // A failed admission leaves an inert node. The parse reports the
+        // work cut, and no child walk can reopen the allowance.
+        Self::follow(json, shapes, entered.clone(), work)
+            .unwrap_or_else(|| SchemaNode::verbatim(&Json::Null).with_work(work))
+    }
+
+    fn follow(
+        mut json: &'a Json,
+        shapes: &'a DataShapes,
+        mut entered: Option<Rc<Entered>>,
+        work: Option<&'a SchemaWork>,
+    ) -> Option<SchemaNode<'a>> {
+        let mut visited = None;
+        let mut siblings = Vec::new();
+        let scope = loop {
+            let Some((map, target)) = json
                 .as_object()
-                .and_then(|map| map.get("$ref"))
-                .and_then(Json::as_str)
+                .and_then(|map| Some((map, map.get("$ref")?.as_str()?)))
             else {
-                return SchemaNode {
-                    json,
-                    scope: Scope::Inlining { shapes, entered },
+                break Scope::Inlining {
+                    shapes,
+                    entered: entered.clone(),
                 };
             };
-            match shapes.bodies.get_full(target) {
-                Some((shape, _, body)) if !on_path(&entered, shape) => {
-                    let mask = entered.as_ref().map_or(0, |e| e.mask) | mask_bit(shape);
-                    entered = Some(Rc::new(Entered {
-                        shape,
-                        mask,
-                        outer: entered,
-                    }));
-                    json = body;
-                }
-                // Kept as written: not an action shape, or one already
-                // entered on the way here.
-                _ => return SchemaNode::verbatim(json),
+            if !charge(work, target.len().saturating_add(1)) {
+                return None;
             }
-        }
-        SchemaNode::verbatim(json)
+            let Some((shape, _, body)) = shapes.bodies.get_full(target) else {
+                break Scope::Verbatim;
+            };
+            if visited.is_none() {
+                let mut seen = HashSet::new();
+                let mut part = entered.as_deref();
+                while let Some(p) = part {
+                    if !charge(work, 1) {
+                        return None;
+                    }
+                    seen.insert(p.shape);
+                    part = p.outer.as_deref();
+                }
+                visited = Some(seen);
+            }
+            if !visited
+                .as_mut()
+                .expect("started following refs")
+                .insert(shape)
+            {
+                break Scope::Verbatim;
+            }
+            if map.len() > 1 {
+                siblings.push(map);
+            }
+            entered = Some(Rc::new(Entered {
+                shape,
+                outer: entered,
+            }));
+            json = body;
+        };
+        let fields = if siblings.is_empty() {
+            None
+        } else {
+            let map = json
+                .as_object()
+                .expect("data definitions are stored as objects");
+            let mut fields = Fields::new();
+            for (layer, sibling) in std::iter::once((map, false))
+                .chain(siblings.into_iter().rev().map(|layer| (layer, true)))
+            {
+                for (key, value) in layer {
+                    if !charge(work, key.len().saturating_add(1)) {
+                        return None;
+                    }
+                    if !sibling || key != "$ref" {
+                        fields.insert(key.as_str(), (value, sibling));
+                    }
+                }
+            }
+            Some(Rc::new(fields))
+        };
+        Some(SchemaNode {
+            json,
+            scope,
+            fields,
+            work,
+            inlined: entered.is_some(),
+        })
     }
 }
 
+fn charge(work: Option<&SchemaWork>, steps: usize) -> bool {
+    work.is_none_or(|work| work.charge(steps))
+}
+
+type Fields<'a> = IndexMap<&'a str, (&'a Json, bool)>;
+
 impl<'a> SchemaNode<'a> {
-    /// `json`, read as written all the way down.
     pub(crate) fn verbatim(json: &'a Json) -> SchemaNode<'a> {
         SchemaNode {
             json,
             scope: Scope::Verbatim,
+            fields: None,
+            work: None,
+            inlined: false,
         }
     }
 
-    /// The node as an object, its keys as the expanded copy has them.
-    pub(crate) fn object(&self) -> Option<&'a Map<String, Json>> {
-        self.json.as_object()
-    }
-
-    /// The node's string, if it is one.
     pub(crate) fn as_str(&self) -> Option<&'a str> {
         self.json.as_str()
     }
 
-    /// `node[key]` of an object node, as the expanded copy has it.
+    fn with_work(mut self, work: Option<&'a SchemaWork>) -> Self {
+        self.work = work;
+        self
+    }
+
+    pub(crate) fn charge(&self, steps: usize) -> bool {
+        charge(self.work, steps)
+    }
+
+    fn field(&self, key: &str) -> Option<(&'a Json, bool)> {
+        match &self.fields {
+            Some(fields) => fields.get(key).copied(),
+            None => Some((self.json.as_object()?.get(key)?, false)),
+        }
+    }
+
+    pub(crate) fn contains(&self, key: &str) -> bool {
+        self.field(key).is_some()
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<SchemaNode<'a>> {
-        let child = self.json.as_object()?.get(key)?;
-        Some(self.scope.at(child))
+        let (child, sibling) = self.field(key)?;
+        Some(self.property(child, sibling))
     }
 
-    /// `child`, a value inside this node's own JSON reached through objects
-    /// and arrays with no `$ref` on the way (a property of a `properties`
-    /// node, a member of an `anyOf` array), as the expanded copy has it.
+    pub(crate) fn property(&self, child: &'a Json, sibling: bool) -> SchemaNode<'a> {
+        let mut node = if sibling {
+            Self::verbatim(child).with_work(self.work)
+        } else {
+            self.scope.at(child, self.work)
+        };
+        node.inlined |= self.inlined;
+        node
+    }
+
     pub(crate) fn child(&self, child: &'a Json) -> SchemaNode<'a> {
-        self.scope.at(child)
+        self.property(child, false)
     }
 
-    /// The value at this node, as the expanded copy holds it: borrowed when
-    /// it is the same as written, copied with its references followed
-    /// otherwise.
-    pub(crate) fn data(&self) -> Cow<'a, Json> {
-        match (&self.scope, self.json) {
-            (Scope::Verbatim, json)
-            | (_, json @ (Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_))) => {
-                Cow::Borrowed(json)
+    /// Enumerate a properties map in JavaScript key order. Keep the field's
+    /// scope so validation can resolve only the fields it actually uses.
+    pub(crate) fn properties(&self) -> Vec<(String, &'a Json, bool)> {
+        if let Some(fields) = &self.fields {
+            if !self.charge_order(fields.keys().copied()) {
+                return Vec::new();
             }
-            _ => Cow::Owned(copy_tree(self.clone())),
+            let mut fields: Vec<_> = fields
+                .iter()
+                .map(|(&k, &(v, sibling))| (k.to_owned(), v, sibling))
+                .collect();
+            fields.sort_by_key(|(k, _, _)| crate::js::array_index(k).unwrap_or(u32::MAX));
+            return fields;
+        }
+        match self.json {
+            Json::Object(map) if self.charge_order(map.keys().map(String::as_str)) => {
+                json_entries(map)
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), v, false))
+                    .collect()
+            }
+            Json::Array(items) if self.charge(items.len()) => items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (i.to_string(), v, false))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn charge_order(&self, mut keys: impl ExactSizeIterator<Item = &'a str>) -> bool {
+        if self.work.is_none() {
+            return true;
+        }
+        let sort = keys.len().checked_ilog2().unwrap_or(0) as usize + 1;
+        keys.all(|key| self.charge(key.len().saturating_add(sort)))
+    }
+
+    /// Read data such as a default or enum member. Only expanded data
+    /// consumes room here. Unexpanded JSON keeps its existing accounting.
+    pub(crate) fn data(&self, room: &mut usize) -> Option<SchemaData<'a>> {
+        let scalar = !self.json.is_object() && !self.json.is_array();
+        if scalar
+            || self.work.is_none() && self.fields.is_none() && matches!(self.scope, Scope::Verbatim)
+        {
+            if (self.inlined || self.work.is_some()) && !self.spend_scalar(room, self.json) {
+                return None;
+            }
+            return Some(SchemaData(Cow::Borrowed(self.json)));
+        }
+        copy_tree(self.clone(), room).map(|json| SchemaData(Cow::Owned(json)))
+    }
+
+    fn spend_scalar(&self, room: &mut usize, value: &Json) -> bool {
+        let raw = value.as_str().map_or(0, str::len);
+        self.charge(raw) && self.spend_data(room, crate::materialize::default_json_len(value))
+    }
+
+    fn spend_data(&self, room: &mut usize, bytes: usize) -> bool {
+        self.charge(bytes) && (!self.inlined || spend_room(room, bytes).is_some())
+    }
+}
+
+/// Expanded data can be deeper than the schema's own JSON.
+pub(crate) struct SchemaData<'a>(Cow<'a, Json>);
+
+impl std::ops::Deref for SchemaData<'_> {
+    type Target = Json;
+
+    fn deref(&self) -> &Json {
+        &self.0
+    }
+}
+
+impl Drop for SchemaData<'_> {
+    fn drop(&mut self) {
+        if let Cow::Owned(json) = std::mem::replace(&mut self.0, Cow::Borrowed(&Json::Null)) {
+            free(json);
         }
     }
 }
 
-/// A copy of the tree at `root` as the expanded copy has it, made with a
-/// loop: each container's children are read in its scope.
-fn copy_tree(root: SchemaNode<'_>) -> Json {
+fn spend_room(room: &mut usize, bytes: usize) -> Option<()> {
+    *room = room.checked_sub(bytes)?;
+    Some(())
+}
+
+/// Copy with an explicit stack. The result allowance stops materializing
+/// large expansions, even when their reference graph is small.
+fn copy_tree(root: SchemaNode<'_>, room: &mut usize) -> Option<Json> {
+    enum ObjectFields<'a> {
+        Plain(serde_json::map::Iter<'a>),
+        Merged(std::vec::IntoIter<(&'a str, &'a Json, bool)>),
+    }
+
+    impl<'a> Iterator for ObjectFields<'a> {
+        type Item = (&'a str, &'a Json, bool);
+
+        fn next(&mut self) -> Option<Self::Item> {
+            match self {
+                Self::Plain(iter) => iter.next().map(|(key, value)| (key.as_str(), value, false)),
+                Self::Merged(iter) => iter.next(),
+            }
+        }
+    }
+
     enum Open<'a> {
-        Object(
-            serde_json::map::Iter<'a>,
-            Scope<'a>,
-            Map<String, Json>,
-            String,
-        ),
-        Array(std::slice::Iter<'a, Json>, Scope<'a>, Vec<Json>),
+        Object(ObjectFields<'a>, SchemaNode<'a>, Map<String, Json>, String),
+        Array(std::slice::Iter<'a, Json>, SchemaNode<'a>, Vec<Json>),
     }
+
     let mut open: Vec<Open<'_>> = Vec::new();
-    let mut next = Some(root);
-    // Each turn opens a container or finishes a scalar, then hands finished
-    // values up until a container has another child to visit: every turn
-    // consumes one child, so the walk ends after the copy's node count.
-    loop {
-        let mut done = None;
-        if let Some(node) = next.take() {
-            match node.json {
-                Json::Object(map) => open.push(Open::Object(
-                    map.iter(),
-                    node.scope,
-                    Map::with_capacity(map.len()),
-                    String::new(),
-                )),
-                Json::Array(items) => open.push(Open::Array(
-                    items.iter(),
-                    node.scope,
-                    Vec::with_capacity(items.len()),
-                )),
-                scalar => done = Some(scalar.clone()),
+    let result = (|| {
+        let mut next = root;
+        loop {
+            let mut done = match next.json {
+                Json::Object(map) => {
+                    if !next.spend_data(room, 2) {
+                        return None;
+                    }
+                    let (fields, len) = if let Some(merged) = &next.fields {
+                        if !next.charge_order(merged.keys().copied()) {
+                            return None;
+                        }
+                        let mut fields: Vec<_> = merged
+                            .iter()
+                            .map(|(&key, &(value, sibling))| (key, value, sibling))
+                            .collect();
+                        fields.sort_by_key(|(key, _, _)| {
+                            crate::js::array_index(key).unwrap_or(u32::MAX)
+                        });
+                        let len = fields.len();
+                        (ObjectFields::Merged(fields.into_iter()), len)
+                    } else {
+                        if !next.charge_order(map.keys().map(String::as_str)) {
+                            return None;
+                        }
+                        (ObjectFields::Plain(map.iter()), map.len())
+                    };
+                    let capacity = if next.inlined || next.work.is_some() {
+                        0
+                    } else {
+                        len
+                    };
+                    open.push(Open::Object(
+                        fields,
+                        next,
+                        Map::with_capacity(capacity),
+                        String::new(),
+                    ));
+                    None
+                }
+                Json::Array(items) => {
+                    if !next.spend_data(room, 2 + items.len().saturating_sub(1)) {
+                        return None;
+                    }
+                    open.push(Open::Array(
+                        items.iter(),
+                        next,
+                        Vec::with_capacity(items.len()),
+                    ));
+                    None
+                }
+                scalar => {
+                    if (next.inlined || next.work.is_some()) && !next.spend_scalar(room, scalar) {
+                        return None;
+                    }
+                    Some(scalar.clone())
+                }
+            };
+            loop {
+                if let Some(value) = done.take() {
+                    match open.last_mut() {
+                        None => return Some(value),
+                        Some(Open::Object(_, _, out, key)) => {
+                            out.insert(std::mem::take(key), value);
+                        }
+                        Some(Open::Array(_, _, out)) => out.push(value),
+                    }
+                }
+                match open.last_mut() {
+                    Some(Open::Object(entries, node, out, key)) => {
+                        if let Some((k, v, sibling)) = entries.next() {
+                            if (node.inlined || node.work.is_some())
+                                && !(node.charge(k.len())
+                                    && node.spend_data(
+                                        room,
+                                        crate::js::json_string_len(k)
+                                            .saturating_add(1 + usize::from(!out.is_empty())),
+                                    ))
+                            {
+                                return None;
+                            }
+                            key.push_str(k);
+                            next = node.property(v, sibling);
+                            break;
+                        }
+                    }
+                    Some(Open::Array(items, node, _)) => {
+                        if let Some(v) = items.next() {
+                            next = node.child(v);
+                            break;
+                        }
+                    }
+                    None => unreachable!("the root has either a value or an open container"),
+                }
+                done = match open.pop() {
+                    Some(Open::Object(_, _, out, _)) => Some(Json::Object(out)),
+                    Some(Open::Array(_, _, out)) => Some(Json::Array(out)),
+                    None => unreachable!("an open container just finished"),
+                };
             }
         }
-        loop {
-            if let Some(value) = done.take() {
-                match open.last_mut() {
-                    None => return value,
-                    Some(Open::Object(_, _, out, key)) => {
-                        out.insert(std::mem::take(key), value);
-                    }
-                    Some(Open::Array(_, _, out)) => out.push(value),
-                }
-            }
-            match open.last_mut() {
-                None => return Json::Null,
-                Some(Open::Object(entries, scope, _, key)) => {
-                    if let Some((k, v)) = entries.next() {
-                        k.clone_into(key);
-                        next = Some(scope.at(v));
-                        break;
-                    }
-                }
-                Some(Open::Array(items, scope, _)) => {
-                    if let Some(v) = items.next() {
-                        next = Some(scope.at(v));
-                        break;
-                    }
-                }
-            }
-            done = match open.pop() {
-                Some(Open::Object(_, _, out, _)) => Some(Json::Object(out)),
-                Some(Open::Array(_, _, out)) => Some(Json::Array(out)),
-                None => return Json::Null,
-            };
+    })();
+    for container in open {
+        match container {
+            Open::Object(_, _, out, _) => free(Json::Object(out)),
+            Open::Array(_, _, out) => free(Json::Array(out)),
         }
     }
+    result
 }
 
 /// A deep copy of `json`, made with a loop: serde_json's own clone recurses.
 pub(crate) fn clone_json(json: &Json) -> Json {
     match json {
-        Json::Array(_) | Json::Object(_) => copy_tree(SchemaNode::verbatim(json)),
+        Json::Array(_) | Json::Object(_) => {
+            let mut room = usize::MAX;
+            copy_tree(SchemaNode::verbatim(json), &mut room)
+                .expect("verbatim copy spends no expansion room")
+        }
         scalar => scalar.clone(),
     }
 }
@@ -598,28 +823,16 @@ pub fn read_host_json(text: &str) -> Result<Json, serde_json::Error> {
     stacker::grow(HOST_JSON_SEGMENT, || serde_json::from_str(text))
 }
 
-/// `$defs[name]` the way JavaScript reads it from parsed JSON: an own key of
-/// an object, or an index of an array.
-fn member<'a>(value: Option<&'a Json>, name: &str) -> Option<&'a Json> {
-    match value? {
-        Json::Object(map) => map.get(name),
-        Json::Array(items) => {
-            let i: usize = name.parse().ok()?;
-            (i.to_string() == name).then(|| items.get(i)).flatten()
-        }
-        _ => None,
-    }
-}
+#[cfg(test)]
+mod fuzz_schema;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The reference's `inlineActionRefs` as this library ran it before
-    /// shapes were shared: the expanded copy, made eagerly. Kept as the
-    /// oracle the shared form is checked against.
-    fn inline_action_shapes(
+    /// The reference's `inlineDataRefs`: the expanded copy, made eagerly.
+    fn inline_data_shapes(
         node: &Json,
         shapes: &IndexMap<String, Json>,
         inlining: &mut Vec<String>,
@@ -634,20 +847,29 @@ mod tests {
                         return node.clone();
                     }
                     inlining.push(target.clone());
-                    let inlined = inline_action_shapes(shape, shapes, inlining);
+                    let inlined = inline_data_shapes(shape, shapes, inlining);
                     inlining.pop();
-                    return inlined;
+                    let mut merged: Map<_, _> = entries(&inlined)
+                        .into_iter()
+                        .map(|(k, v)| (k, v.into_owned()))
+                        .collect();
+                    merged.extend(
+                        map.iter()
+                            .filter(|(k, _)| *k != "$ref")
+                            .map(|(k, v)| (k.clone(), v.clone())),
+                    );
+                    return Json::Object(merged);
                 }
                 Json::Object(
                     map.iter()
-                        .map(|(k, v)| (k.clone(), inline_action_shapes(v, shapes, inlining)))
+                        .map(|(k, v)| (k.clone(), inline_data_shapes(v, shapes, inlining)))
                         .collect(),
                 )
             }
             Json::Array(items) => Json::Array(
                 items
                     .iter()
-                    .map(|v| inline_action_shapes(v, shapes, inlining))
+                    .map(|v| inline_data_shapes(v, shapes, inlining))
                     .collect(),
             ),
             _ => node.clone(),
@@ -667,82 +889,103 @@ mod tests {
             let expected = if library.shapes.bodies.is_empty() {
                 param.schema.clone()
             } else {
-                inline_action_shapes(&param.schema, &library.shapes.bodies, &mut Vec::new())
+                inline_data_shapes(&param.schema, &library.shapes.bodies, &mut Vec::new())
             };
-            let read = library.schema_root(&param.schema).data().into_owned();
-            assert_eq!(read, expected, "{}: {schema}", param.name);
-        }
-    }
-
-    struct Rng(u64);
-    impl Rng {
-        fn below(&mut self, n: usize) -> usize {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            (self.0 % n.max(1) as u64) as usize
-        }
-    }
-
-    fn random_node(rng: &mut Rng, names: &[&str], depth: usize) -> Json {
-        let target = |rng: &mut Rng| json!(format!("#/$defs/{}", names[rng.below(names.len())]));
-        match rng.below(if depth == 0 { 4 } else { 9 }) {
-            0 => json!({"type": "string"}),
-            1 => json!({"$ref": target(rng)}),
-            2 => json!(rng.below(3)),
-            3 => json!("text"),
-            4 => json!({"$ref": target(rng), "sibling": random_node(rng, names, depth - 1)}),
-            5 => {
-                json!({"$ref": random_node(rng, names, depth - 1), "x": random_node(rng, names, depth - 1)})
-            }
-            6 => json!([
-                random_node(rng, names, depth - 1),
-                random_node(rng, names, depth - 1)
-            ]),
-            7 => json!({"anyOf": [random_node(rng, names, depth - 1), {"$ref": target(rng)}]}),
-            _ => json!({
-                "type": "object",
-                "properties": {"a": random_node(rng, names, depth - 1), "b": random_node(rng, names, depth - 1)},
-                "default": random_node(rng, names, depth - 1),
-            }),
+            let mut room = usize::MAX;
+            let read = library
+                .schema_root(&param.schema, None)
+                .data(&mut room)
+                .unwrap();
+            assert_eq!(*read, expected, "{}: {schema}", param.name);
         }
     }
 
     #[test]
     fn shared_shapes_read_as_the_reference_expands_them() {
-        let names = [
-            "A",
-            "B",
-            "C",
-            "ActionExpression",
-            "OpenUrl",
-            "Box",
-            "Missing",
-        ];
-        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-        for _ in 0..3000 {
-            let mut defs = Map::new();
-            let mut actions = Map::new();
-            for name in ["A", "B", "C", "ActionExpression", "OpenUrl", "Box"] {
-                if rng.below(5) > 0 {
-                    defs.insert(name.into(), random_node(&mut rng, &names, 3));
-                }
-                if name.len() == 1 {
-                    actions.insert(
-                        name.into(),
-                        json!({"params": {"type": "object", "properties": {
-                            "p": random_node(&mut rng, &names, 3),
-                            "q": random_node(&mut rng, &names, 3),
-                        }}}),
-                    );
-                }
-            }
-            let mut schema = json!({"$defs": defs, "actions": actions});
-            if rng.below(2) == 0 {
-                schema["properties"] = json!({"Box": {}});
-            }
+        for seed in 0..3000 {
+            let schema = fuzz_schema::schema(0x2545_F491_4F6C_DD1D ^ seed);
             assert_reads_as_expanded(&schema);
         }
+    }
+
+    #[test]
+    fn siblings_override_target_keys_and_keep_their_values_as_written() {
+        let schema: Json =
+            serde_json::from_str(include_str!("../../../conformance/schemas/named-defs.json"))
+                .unwrap();
+        let library = Library::from_json_schema(&schema);
+        let param = &library.call("Override").unwrap().params[0];
+        let node = library.schema_root(&param.schema, None);
+        assert_eq!(
+            node.get("description").unwrap().as_str(),
+            Some("overriding description")
+        );
+        assert_eq!(node.get("type").unwrap().as_str(), Some("string"));
+        assert_eq!(node.get("default").unwrap().as_str(), Some("percent"));
+
+        let node = json!({
+            "$ref": "#/$defs/Empty",
+            "default": {"$ref": "#/$defs/Format"},
+        });
+        let root = library.schema_root(&node, None);
+        assert_eq!(
+            root.get("default").unwrap().get("$ref").unwrap().as_str(),
+            Some("#/$defs/Format")
+        );
+    }
+
+    #[test]
+    fn a_spread_data_object_copies_index_keys_first() {
+        let schema: Json =
+            serde_json::from_str(include_str!("../../../conformance/schemas/named-defs.json"))
+                .unwrap();
+        let library = Library::from_json_schema(&schema);
+        let param = &library.call("Order").unwrap().params[0];
+        let root = library.schema_root(&param.schema, None);
+        let members = root.get("enum").unwrap();
+        let mut room = usize::MAX;
+        let data = members.child(&members.json[0]).data(&mut room).unwrap();
+        let keys: Vec<_> = data
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            ["1", "3", "4", "10", "02", "same", "tail", "4294967295"]
+        );
+    }
+
+    #[test]
+    fn expanded_defaults_spend_the_existing_result_room() {
+        let mut defs = Map::new();
+        defs.insert("Leaf".into(), json!({"value": "leaf"}));
+        let mut previous = "Leaf".to_owned();
+        for i in 0..60 {
+            let name = format!("Pair{i}");
+            let child = format!("#/$defs/{previous}");
+            defs.insert(
+                name.clone(),
+                json!({"a": {"$ref": child}, "b": {"$ref": child}}),
+            );
+            previous = name;
+        }
+        defs.insert(
+            "Box".into(),
+            json!({"properties": {
+            "value": {"default": {"$ref": format!("#/$defs/{previous}")}},
+        }, "required": ["value"]}),
+        );
+        let library = Library::from_json_schema(&json!({
+            "properties": {"Box": {}},
+            "$defs": defs,
+        }));
+        let limits = crate::Limits::DEFAULT.with_result_size(512);
+        let result = crate::parse_with_limits("root = Box()", &library, None, limits);
+        assert!(result.size_limited);
+        assert!(result.root.is_none());
+        assert!(result.meta.errors.is_empty());
     }
 
     #[test]
@@ -760,10 +1003,8 @@ mod tests {
         assert_reads_as_expanded(&schema);
     }
 
-    /// More shapes than the path's mask has bits: the mask only filters, the
-    /// list decides.
     #[test]
-    fn long_paths_past_the_mask_width_stop_where_the_reference_stops() {
+    fn long_paths_stop_where_the_reference_stops() {
         let mut defs = Map::new();
         let mut actions = Map::new();
         for i in 0..300 {
@@ -784,7 +1025,7 @@ mod tests {
         let library = Library::from_json_schema(&schema);
         let param = &library.component("Box").unwrap().params[0];
         // Walk `next` 300 times: the 300th returns to A0, already entered.
-        let mut node = library.schema_root(&param.schema);
+        let mut node = library.schema_root(&param.schema, None);
         for i in 0..300 {
             let next = node.get("properties").unwrap().get("next").unwrap();
             if i < 299 {

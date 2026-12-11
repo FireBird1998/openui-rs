@@ -1,0 +1,1 @@
+q = Query("sample", {value: @Cycle({format:"bogus", next:{format:"keep"}})})
