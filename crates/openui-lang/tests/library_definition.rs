@@ -145,15 +145,87 @@ fn real_library_bytes(
     );
 }
 
+/// The checks `conformance/pending/real-library.txt` lists, `<library>/<check>`.
+fn real_library_pending() -> BTreeSet<String> {
+    let listed: BTreeSet<String> = read(&conformance_dir().join("pending/real-library.txt"))
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    for check in &listed {
+        assert!(
+            ["intelligent-ui/read", "intelligent-ui/written"].contains(&check.as_str()),
+            "{check} is in pending/real-library.txt but isn't a check"
+        );
+    }
+    listed
+}
+
+/// The names under a JSON Schema's `$defs`.
+fn defs_names(schema: &Value) -> BTreeSet<String> {
+    schema["$defs"]
+        .as_object()
+        .map(|defs| defs.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// `schema` as lang-core 1.1 wrote it: each `$defs` entry not in `keep` (a
+/// type named with tagSchemaId) written in place of every `$ref` to it, and
+/// taken out of `$defs`.
+fn inline_named_types(schema: &Value, keep: &BTreeSet<String>) -> Value {
+    fn walk(
+        value: &Value,
+        defs: &serde_json::Map<String, Value>,
+        keep: &BTreeSet<String>,
+        depth: usize,
+    ) -> Value {
+        assert!(depth < 64, "a named type that refers to itself");
+        match value {
+            Value::Object(object) => {
+                let named = (object.get("$ref").and_then(Value::as_str))
+                    .and_then(|r| r.strip_prefix("#/$defs/"))
+                    .filter(|name| !keep.contains(*name));
+                if let Some(name) = named {
+                    assert_eq!(object.len(), 1, "a $ref to {name} with keys beside it");
+                    return walk(&defs[name], defs, keep, depth + 1);
+                }
+                Value::Object(
+                    (object.iter())
+                        .map(|(k, v)| (k.clone(), walk(v, defs, keep, depth)))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|v| walk(v, defs, keep, depth)).collect())
+            }
+            other => other.clone(),
+        }
+    }
+    let defs = schema["$defs"].as_object().cloned().unwrap_or_default();
+    let mut inlined = walk(schema, &defs, keep, 0);
+    if let Some(Value::Object(defs)) = inlined.get_mut("$defs") {
+        defs.retain(|name, _| keep.contains(name));
+    }
+    inlined
+}
+
 #[test]
 fn intelligent_ui_matches_upstream_byte_for_byte() {
     let f = fixture("real-libraries/intelligent-ui.json");
-    real_library_bytes(
-        "intelligent-ui",
-        &define(&f["definition"]).unwrap(),
-        &f["schema"],
-        &f["spec"],
-    );
+    let library = define(&f["definition"]).unwrap();
+    let (mut schema, mut spec) = (f["schema"].clone(), f["spec"].clone());
+    if real_library_pending().contains("intelligent-ui/written") {
+        assert!(
+            stringify_json(&library.to_json_schema()) != stringify_json(&schema)
+                || stringify_json(&library.to_spec()) != stringify_json(&spec),
+            "intelligent-ui/written matches upstream now: remove it from pending/real-library.txt"
+        );
+        let keep = defs_names(&library.to_json_schema());
+        schema = inline_named_types(&schema, &keep);
+        spec["schema"] = inline_named_types(&spec["schema"], &keep);
+    }
+    real_library_bytes("intelligent-ui", &library, &schema, &spec);
     assert_eq!(f["spec"]["components"].as_object().unwrap().len(), 52);
     assert_eq!(f["spec"]["functions"].as_object().unwrap().len(), 59);
     // The prompt the package's own library writes with its exported prompt
@@ -1252,8 +1324,17 @@ fn a_defined_library_parses_the_corpus_as_the_same_library_as_json() {
 #[test]
 fn intelligent_ui_parses_the_whole_corpus_as_json() {
     let f = fixture("real-libraries/intelligent-ui.json");
-    let defined = define(&f["definition"]).unwrap().library();
-    let from_json = Library::from_json_schema(&f["schema"]);
+    let library = define(&f["definition"]).unwrap();
+    let defined = library.library();
+    let mut schema = f["schema"].clone();
+    if real_library_pending().contains("intelligent-ui/read") {
+        assert!(
+            Library::from_json_schema(&schema) != defined,
+            "intelligent-ui/read matches upstream now: remove it from pending/real-library.txt"
+        );
+        schema = inline_named_types(&schema, &defs_names(&library.to_json_schema()));
+    }
+    let from_json = Library::from_json_schema(&schema);
     assert_parse_equivalence(defined, from_json, &load_corpus().cases);
 }
 
