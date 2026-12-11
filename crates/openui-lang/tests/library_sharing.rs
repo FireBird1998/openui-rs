@@ -22,8 +22,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openui_lang::{
-    Library, LibraryDefinition, StreamParser, create_library, free_json, parse, parse_json,
-    stringify_json,
+    Library, LibraryDefinition, LibraryDefinitionError, Limits, StreamParser, create_library,
+    create_library_with_limits, free_json, parse, parse_json, stringify_json,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -675,4 +675,214 @@ fn a_definition_at_the_depth_limit_compiles_parses_and_drops_on_a_small_stack() 
             drop(defined);
         });
     }
+}
+
+fn named_type(name: &str, body: Json) -> Json {
+    let mut ty = json!({"kind": "named", "name": name});
+    ty["type"] = body;
+    ty
+}
+
+fn named_props(props: Vec<Json>) -> LibraryDefinition {
+    let mut component = json!({"name": "C", "description": ""});
+    component["props"] = Json::Array(props);
+    let mut definition = json!({});
+    definition["components"] = Json::Array(vec![component]);
+    let read = LibraryDefinition::from_json(&definition).unwrap();
+    free_json(definition);
+    read
+}
+
+fn named_pair(body: Json) -> LibraryDefinition {
+    let copy = parse_json(&stringify_json(&body)).unwrap();
+    named_bodies(copy, body)
+}
+
+fn named_bodies(a: Json, b: Json) -> LibraryDefinition {
+    let mut first = json!({"name": "first"});
+    first["type"] = named_type("N", a);
+    let mut second = json!({"name": "second"});
+    second["type"] = named_type("N", b);
+    named_props(vec![first, second])
+}
+
+fn check_definition_work(definition: LibraryDefinition, work: usize) -> Json {
+    let limits = Limits::DEFAULT;
+    assert_eq!(
+        create_library_with_limits(definition.clone(), limits.with_work(work - 1)).unwrap_err(),
+        LibraryDefinitionError::WorkLimited
+    );
+    create_library_with_limits(definition, limits.with_work(work))
+        .unwrap()
+        .to_json_schema()
+}
+
+#[test]
+fn comparing_equal_named_bodies_spends_work_at_every_depth_and_across_wide_types() {
+    on_small_stack(|| {
+        // One component and two props cost 22 steps before walking or
+        // comparing their named body. Only the owner needs an order walk.
+        for depth in [128, 255] {
+            let mut body = json!({"kind": "string"});
+            for _ in 1..depth {
+                let mut parent = json!({"kind": "array"});
+                parent["items"] = body;
+                body = parent;
+            }
+            let schema = check_definition_work(named_pair(body), 22 + 2 * depth);
+            assert_eq!(schema["$defs"].as_object().unwrap().len(), 2);
+            assert_eq!(
+                schema["$defs"]["C"]["properties"]["second"]["$ref"],
+                "#/$defs/N"
+            );
+            free_json(schema);
+        }
+        for width in [4_096, 8_192] {
+            let body = json!({"kind": "union", "options": vec![json!({"kind": "string"}); width]});
+            // The comparison pays for the whole child list before queuing it.
+            let schema = check_definition_work(named_pair(body), 24 + 3 * width);
+            assert_eq!(schema["$defs"]["N"], json!({"type": "string"}));
+        }
+    });
+}
+
+#[test]
+fn named_body_comparison_charges_json_defaults_and_string_bytes() {
+    for width in [256, 512] {
+        let value = "x".repeat(128);
+        let body = json!({"kind": "object", "fields": [{
+            "name": "p", "type": {"kind": "array", "items": {"kind": "string"}},
+            "default": vec![&value; width],
+        }]});
+        // The array type adds one visit in each walk. Its default costs one
+        // list entry and one scalar visit plus 128 bytes for each item.
+        let schema = check_definition_work(named_pair(body), 35 + width * 130);
+        assert_eq!(
+            schema["$defs"]["N"]["properties"]["p"]["default"],
+            json!(vec![&value; width])
+        );
+    }
+}
+
+#[test]
+fn comparing_named_fields_charges_both_declarations_before_ordering() {
+    for width in [4_096, 8_192] {
+        let names: Vec<_> = (0..width).map(|i| i.to_string()).collect();
+        let bytes: usize = names.iter().map(String::len).sum();
+        let fields: Vec<_> = names
+            .iter()
+            .map(|name| json!({"name": name, "type": {"kind": "string"}, "optional": true}))
+            .collect();
+        let first = json!({"kind": "object", "fields": fields});
+        let later =
+            json!({"kind": "object", "fields": fields.into_iter().rev().collect::<Vec<_>>()});
+        let schema = check_definition_work(named_bodies(first, later), 24 + 5 * width + 3 * bytes);
+        let properties = schema["$defs"]["N"]["properties"].as_object().unwrap();
+        assert!(properties.keys().eq(&names));
+    }
+}
+
+#[test]
+fn many_small_aliases_do_not_revisit_the_first_declaration() {
+    use openui_lang::{FieldDefinition, TypeDescription};
+
+    for (count, duplicates) in [(128, 4_096), (256, 8_192)] {
+        let props = (0..count)
+            .map(|i| {
+                json!({
+                    "name": format!("p{i:04}"),
+                    "type": named_type("N", json!({"kind": "object", "fields": [{
+                        "name": "x", "type": {"kind": "string"}, "optional": true,
+                    }]})),
+                })
+            })
+            .collect();
+        let mut object = named_props(props);
+        let TypeDescription::Named(_, body) = &mut object.components[0].props[0].ty else {
+            unreachable!();
+        };
+        **body = TypeDescription::Object(vec![
+            FieldDefinition {
+                name: "x".into(),
+                ty: TypeDescription::String,
+                optional: true
+            };
+            duplicates
+        ]);
+        let schema = create_library_with_limits(
+            object,
+            Limits::DEFAULT.with_work(25 * count + 5 * duplicates),
+        )
+        .unwrap()
+        .to_json_schema();
+        assert_eq!(
+            schema["$defs"]["N"]["properties"],
+            json!({"x": {"type": "string"}})
+        );
+    }
+}
+
+#[test]
+fn names_spend_work_before_the_definition_table_grows() {
+    for count in [2_048, 4_096] {
+        let props = (0..count)
+            .map(|i| json!({"name": format!("p{i:04}"), "type": named_type(&format!("N{i:04}"), json!({"kind": "boolean"}))}))
+            .collect();
+        // Per prop: order its key (6), queue the tagged type (6), look
+        // up or add its name (6), and visit its boolean body (1).
+        let schema = check_definition_work(named_props(props), 1 + 19 * count);
+        assert_eq!(schema["$defs"].as_object().unwrap().len(), count + 1);
+        assert_eq!(
+            schema["$defs"][format!("N{:04}", count - 1)],
+            json!({"type": "boolean"})
+        );
+    }
+}
+
+#[test]
+fn comparing_named_types_does_not_expand_shared_component_references() {
+    on_small_stack(|| {
+        for count in [128, 256] {
+            let mut definition = named_pair(
+                json!({"kind": "array", "items": {"kind": "component", "name": "C0000"}}),
+            );
+            for i in 0..count {
+                let name = format!("C{i:04}");
+                let props = if i + 1 == count {
+                    vec![]
+                } else {
+                    let next = format!("C{:04}", i + 1);
+                    vec![
+                        openui_lang::PropDefinition {
+                            name: "left".into(),
+                            ty: openui_lang::TypeDescription::Component(next.clone()),
+                            optional: false,
+                            binding: false,
+                        },
+                        openui_lang::PropDefinition {
+                            name: "right".into(),
+                            ty: openui_lang::TypeDescription::Component(next),
+                            optional: false,
+                            binding: false,
+                        },
+                    ]
+                };
+                definition
+                    .components
+                    .push(openui_lang::ComponentDefinition {
+                        name,
+                        description: String::new(),
+                        props,
+                    });
+            }
+            // A chain that references its next component twice per node
+            // visits 128 or 256 components, even though its expansion is exponential.
+            let schema =
+                create_library_with_limits(definition, Limits::DEFAULT.with_work(32 * count))
+                    .unwrap()
+                    .to_json_schema();
+            assert_eq!(schema["$defs"].as_object().unwrap().len(), count + 2);
+            assert_eq!(schema["$defs"]["N"]["items"]["$ref"], "#/$defs/C0000");
+        }
+    });
 }

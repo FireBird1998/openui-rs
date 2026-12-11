@@ -77,9 +77,10 @@ UTF-16 length), before the text is read: one byte over is refused with
 `LimitExceeded` and the message `host input byte limit`, and a definition of
 exactly the limit is accepted. It is then read as JSON under
 `limits.evaluation`, whose `depth` (256 by default) is also how deep types
-may nest, a prop's own type being the first level. The other `RuntimeLimits`
-fields are accepted and ignored by `fromDefinitionWithLimits`: only
-`maxJsonBytes` and `evaluation.depth` apply to a definition. A library
+may nest, a prop's own type being the first level. The schema definition
+walk and the comparison of repeated named types use `evaluation.work`,
+which scales by the definition's UTF-8 bytes when unset. The other
+`RuntimeLimits` fields are accepted and ignored by `fromDefinitionWithLimits`. A library
 supplied as JSON Schema is held to the same limit, in the same way, by the
 plain constructor (the default) and `fromSchemaWithLimits` (#140).
 
@@ -98,6 +99,9 @@ dedicated kind for a refused definition is tracked on #146.
 | Types nested past the depth limit | `library definition: <path>: types nest deeper than 256 levels` |
 | A root that is not a component | upstream's: `[createLibrary] Root component "B" was not found in components. Available components: A` |
 | A function or action name that collides | upstream's: `[createLibrary] Function "A" collides with a built-in, component, function, or action of the same name. Rename it.` |
+| Different types with the same name | Swift's: `Two different types are named "Color" (@OpenUIName); give one of them another name` |
+| A type named like a component | Swift's: `Type name "Item" (@OpenUIName) is also a component's name; give one of them another name` |
+| Schema definition work exhausted | `library definition: schema definition work limit` |
 | A reference to a name that is no component | `library definition: <path>: "X" is not a component of the library` |
 | An action slot naming an action it can't name | `library definition: <path>: "X" is not an action a slot can name (the built-in ones are OpenUrl and ToAssistant, and the library's own actions)` |
 
@@ -244,11 +248,23 @@ Schema written for it and how the signature prints it (for a prop named
 | one built-in action | `{"kind": "action", "name": "OpenUrl"}` (or `ToAssistant`) | `steps.OpenUrl.ref` | `{"$ref":"#/$defs/OpenUrl"}` | `p: @OpenUrl` |
 | one library action | `{"kind": "action", "name": "Copy"}` | `copy.ref` | `{"$ref":"#/$defs/Copy"}`, whose entry is `{"type":"object","properties":{"type":{"type":"string","const":"Copy"},"params":...},"required":["type","params"],"additionalProperties":false}` | `p: @Copy` |
 | binding | `"binding": true` on the prop | `reactive(...)` | unchanged | `p: $binding<string>` |
-| named type | `{"kind": "named", "name": "Color", "type": {"kind": "string"}}` | `tagSchemaId(z.string(), "Color")` | the inner type's: `{"type":"string"}` | `p: Color` |
+| named type | `{"kind": "named", "name": "Color", "type": {"kind": "string"}}` | `tagSchemaId(z.string(), "Color")` | `{"$ref":"#/$defs/Color"}` | `p: Color` |
+
+A named type's first occurrence defines its body in `$defs`. Later occurrences
+in component props share the entry when their schema bodies compare equal
+under Swift's rules. Defaults compare as doubles or ordered JSON values, enum
+lists retain their declaration order and multiplicity in the comparison, and
+an object's `required` list follows its declaration order. An empty name, a
+reserved action id or `"promptOnly": true` leaves the body inline. A prompt-only
+name is used, for example, for the inline props of a component outside the
+library. Standalone function and action params and function returns also
+write named types inline. A named action parameter that shares a component's
+name is also inline in the action's `$defs` entry when a prop uses the action.
 
 A default can be any JSON value, including `null`, an object or an array.
 It marks the signature with `?`. Adding `"optional": true` also omits the
 field from `required`, as with `.default(value).optional()`.
+Inside a named type body, Swift counts a field with a default as required.
 The converter takes the tightest of repeated array minima. A custom
 refinement on a component's props uses the same ordered props as the ordinary
 object. Upstream emits the fields and signature without running the predicate.

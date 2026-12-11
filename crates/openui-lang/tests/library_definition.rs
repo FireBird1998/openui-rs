@@ -14,13 +14,12 @@
 
 mod common;
 
-use common::{Case, Pending, conformance_dir, golden_dir, load_corpus, read};
+use common::{Case, conformance_dir, golden_dir, load_corpus, read};
 use openui_lang::{
     CallKind, Library, LibraryDefinition, LibraryDefinitionError, Limits, StreamParser,
     TypeDescription, create_library, free_json, parse, parse_json, stringify_json,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 fn golden() -> Vec<Value> {
@@ -42,18 +41,12 @@ fn define(definition: &Value) -> Result<openui_lang::DefinedLibrary, LibraryDefi
     create_library(LibraryDefinition::from_json(definition)?)
 }
 
-/// Samples listed in `conformance/pending/library-definition.txt` may give
-/// another JSON Schema or spec for now; one that matches again fails.
 #[test]
 fn every_sample_matches_upstream_byte_for_byte() {
     let cases = golden();
     assert!(cases.len() >= 10, "the golden lost its samples");
-    let pending = Pending::load("library-definition");
-    let (mut checked, mut failing) = (BTreeSet::new(), BTreeSet::new());
-    let mut report = String::new();
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        checked.insert(name.to_owned());
         let result = define(&case["definition"]);
         match case.get("error") {
             Some(error) => {
@@ -68,27 +61,157 @@ fn every_sample_matches_upstream_byte_for_byte() {
                     ("JSON Schema", library.to_json_schema(), &case["schema"]),
                     ("prompt spec", library.to_spec(), &case["spec"]),
                 ] {
-                    let (actual, expected) = (stringify_json(&actual), stringify_json(expected));
-                    if actual == expected {
-                        continue;
-                    }
-                    failing.insert(name.to_owned());
-                    if !pending.contains(name) {
-                        report.push_str(&format!(
-                            "\n✗ {name}: {what}\n  core:     {actual}\n  upstream: {expected}\n"
-                        ));
-                    }
+                    assert_eq!(
+                        stringify_json(&actual),
+                        stringify_json(expected),
+                        "{name}: {what}"
+                    );
                 }
             }
         }
     }
-    let Some(problems) = pending.settle(&checked, &failing) else {
-        return;
-    };
-    report.push_str(&problems);
-    assert!(
-        report.is_empty(),
-        "library definitions don't match pending/library-definition.txt:\n{report}"
+}
+
+#[test]
+fn named_types_share_the_first_definition() {
+    let sample = case("290-named-type-order-and-defaults");
+    let schema = define(&sample["definition"]).unwrap().to_json_schema();
+    let defs = schema["$defs"].as_object().unwrap();
+    assert_eq!(
+        defs.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "Page",
+            "Item",
+            "Format/~",
+            "Amount",
+            "CopyAmount",
+            "CopyValue"
+        ]
+    );
+    assert_eq!(
+        defs["Item"]["properties"]["format"],
+        json!({"default": "number", "$ref": "#/$defs/Format~1~0"})
+    );
+    assert_eq!(
+        defs["Page"]["properties"]["format"],
+        json!({"$ref": "#/$defs/Format~1~0"})
+    );
+    assert_eq!(
+        defs["Amount"]["properties"]["format"],
+        json!({"$ref": "#/$defs/Format~1~0"})
+    );
+    assert_eq!(
+        defs["Format/~"],
+        json!({"type": "string", "enum": ["number", "percent"]})
+    );
+}
+
+#[test]
+fn named_type_collisions_are_refused_at_build_with_swifts_messages() {
+    let cases = fixture("library-definition-refusals.json");
+    for case in cases.as_array().unwrap() {
+        let name = case["tag"].as_str().unwrap().to_owned();
+        let expected = if case["collision"] == "component" {
+            LibraryDefinitionError::NamedTypeComponentCollision { name }
+        } else {
+            LibraryDefinitionError::NamedTypeCollision { name }
+        };
+        let err = define(&case["definition"]).unwrap_err();
+        assert_eq!(err, expected, "{}", case["name"]);
+        assert_eq!(err.to_string(), case["message"].as_str().unwrap());
+    }
+    assert_eq!(cases.as_array().unwrap().len(), 8);
+}
+
+#[test]
+fn named_types_that_write_the_same_swift_schema_share_one_definition() {
+    // Keep the different number representations at the typed Rust entry
+    // point. The binding's JS-style reader already parses both as doubles.
+    let cases: Vec<Value> = serde_json::from_str(&read(
+        &conformance_dir().join("library-definition-accepted-pairs.json"),
+    ))
+    .unwrap();
+    assert_eq!(cases.len(), 13);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let definition = json!({"components": [{
+            "name": "Page", "description": "", "props": [
+                {"name": "first", "type": {"kind": "named", "name": "N", "type": case["first"]}},
+                {"name": "later", "type": {"kind": "named", "name": "N", "type": case["later"]}},
+            ],
+        }], "root": "Page"});
+        let result = define(&definition);
+        match case["core"].as_str() {
+            Some("field-description-unavailable") => {
+                assert_eq!(
+                    result.unwrap_err(),
+                    LibraryDefinitionError::Invalid {
+                        path: "components[0].props[0].type.type.fields[0].description".into(),
+                        problem: "unknown field".into(),
+                    },
+                    "{name}"
+                );
+                continue;
+            }
+            Some("unicode-normalization-unavailable") => {
+                assert_eq!(
+                    result.unwrap_err(),
+                    LibraryDefinitionError::NamedTypeCollision { name: "N".into() },
+                    "{name}"
+                );
+                continue;
+            }
+            other => assert_eq!(other, None, "{name}"),
+        }
+        let library = result.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let schema = library.to_json_schema();
+        let defs = schema["$defs"].as_object().unwrap();
+        assert_eq!(
+            defs.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["Page", "N"],
+            "{name}"
+        );
+        for prop in ["first", "later"] {
+            assert_eq!(
+                defs["Page"]["properties"][prop],
+                json!({"$ref": "#/$defs/N"}),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            stringify_json(&defs["N"]),
+            stringify_json(&case["body"]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_action_param_named_as_a_component_is_inline_even_when_the_action_is_used() {
+    // OpenUILibrary.swift:122–125 only checks component props.
+    // LibrarySpec.swift:150,217 writes the named param's body inline.
+    let definition = json!({"components": [{
+        "name": "Page", "description": "", "props": [
+            {"name": "click", "type": {"kind": "action", "name": "Copy"}},
+        ],
+    }, {"name": "Data", "description": "", "props": []}], "root": "Page", "actions": [{
+        "name": "Copy", "description": "", "params": [
+            {"name": "value", "type": {"kind": "named", "name": "Data", "type": {"kind": "string"}}},
+        ],
+    }]});
+    let schema = define(&definition).unwrap().to_json_schema();
+    assert_eq!(
+        schema["$defs"]["Data"],
+        json!({"type": "object", "properties": {}, "additionalProperties": false})
+    );
+    let inline = json!({"type": "string"});
+    assert_eq!(
+        schema["actions"]["Copy"]["params"]["properties"]["value"],
+        inline
+    );
+    assert_eq!(
+        schema["$defs"]["Copy"]["properties"]["params"]["properties"]["value"],
+        inline
     );
 }
 
@@ -145,87 +268,11 @@ fn real_library_bytes(
     );
 }
 
-/// The checks `conformance/pending/real-library.txt` lists, `<library>/<check>`.
-fn real_library_pending() -> BTreeSet<String> {
-    let listed: BTreeSet<String> = read(&conformance_dir().join("pending/real-library.txt"))
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_owned)
-        .collect();
-    for check in &listed {
-        assert!(
-            ["intelligent-ui/read", "intelligent-ui/written"].contains(&check.as_str()),
-            "{check} is in pending/real-library.txt but isn't a check"
-        );
-    }
-    listed
-}
-
-/// The names under a JSON Schema's `$defs`.
-fn defs_names(schema: &Value) -> BTreeSet<String> {
-    schema["$defs"]
-        .as_object()
-        .map(|defs| defs.keys().cloned().collect())
-        .unwrap_or_default()
-}
-
-/// `schema` as lang-core 1.1 wrote it: each `$defs` entry not in `keep` (a
-/// type named with tagSchemaId) written in place of every `$ref` to it, and
-/// taken out of `$defs`.
-fn inline_named_types(schema: &Value, keep: &BTreeSet<String>) -> Value {
-    fn walk(
-        value: &Value,
-        defs: &serde_json::Map<String, Value>,
-        keep: &BTreeSet<String>,
-        depth: usize,
-    ) -> Value {
-        assert!(depth < 64, "a named type that refers to itself");
-        match value {
-            Value::Object(object) => {
-                let named = (object.get("$ref").and_then(Value::as_str))
-                    .and_then(|r| r.strip_prefix("#/$defs/"))
-                    .filter(|name| !keep.contains(*name));
-                if let Some(name) = named {
-                    assert_eq!(object.len(), 1, "a $ref to {name} with keys beside it");
-                    return walk(&defs[name], defs, keep, depth + 1);
-                }
-                Value::Object(
-                    (object.iter())
-                        .map(|(k, v)| (k.clone(), walk(v, defs, keep, depth)))
-                        .collect(),
-                )
-            }
-            Value::Array(items) => {
-                Value::Array(items.iter().map(|v| walk(v, defs, keep, depth)).collect())
-            }
-            other => other.clone(),
-        }
-    }
-    let defs = schema["$defs"].as_object().cloned().unwrap_or_default();
-    let mut inlined = walk(schema, &defs, keep, 0);
-    if let Some(Value::Object(defs)) = inlined.get_mut("$defs") {
-        defs.retain(|name, _| keep.contains(name));
-    }
-    inlined
-}
-
 #[test]
 fn intelligent_ui_matches_upstream_byte_for_byte() {
     let f = fixture("real-libraries/intelligent-ui.json");
     let library = define(&f["definition"]).unwrap();
-    let (mut schema, mut spec) = (f["schema"].clone(), f["spec"].clone());
-    if real_library_pending().contains("intelligent-ui/written") {
-        assert!(
-            stringify_json(&library.to_json_schema()) != stringify_json(&schema)
-                || stringify_json(&library.to_spec()) != stringify_json(&spec),
-            "intelligent-ui/written matches upstream now: remove it from pending/real-library.txt"
-        );
-        let keep = defs_names(&library.to_json_schema());
-        schema = inline_named_types(&schema, &keep);
-        spec["schema"] = inline_named_types(&spec["schema"], &keep);
-    }
-    real_library_bytes("intelligent-ui", &library, &schema, &spec);
+    real_library_bytes("intelligent-ui", &library, &f["schema"], &f["spec"]);
     assert_eq!(f["spec"]["components"].as_object().unwrap().len(), 52);
     assert_eq!(f["spec"]["functions"].as_object().unwrap().len(), 59);
     // The prompt the package's own library writes with its exported prompt
@@ -893,11 +940,10 @@ fn object_fields_come_in_javascript_order_whatever_order_they_are_listed_in() {
     );
 }
 
-/// Compare compiled libraries structurally where the schema writer matches.
-/// The five named-type writer cases compare how both libraries parse instead.
+/// Compile each sample's schema again from the emitted text and compare
+/// both compiled libraries with the one read from the upstream golden.
 #[test]
 fn every_sample_compiles_to_the_library_of_upstreams_schema() {
-    let pending = Pending::load("library-definition");
     let corpus = load_corpus();
     let programs: Vec<_> = corpus
         .cases
@@ -908,12 +954,13 @@ fn every_sample_compiles_to_the_library_of_upstreams_schema() {
     assert_eq!(programs.len(), 3);
     for case in golden().iter().filter(|c| c.get("schema").is_some()) {
         let name = case["name"].as_str().unwrap();
-        let defined = define(&case["definition"]).unwrap().library();
+        let definition = define(&case["definition"]).unwrap();
+        let defined = definition.library();
+        let emitted = stringify_json(&definition.to_json_schema());
+        let round_trip = Library::from_json_schema(&parse_json(&emitted).unwrap());
+        assert_eq!(defined, round_trip, "{name}: emitted schema round trip");
         let upstream = Library::from_json_schema(&case["schema"]);
-        if !pending.contains(name) {
-            assert_eq!(defined, upstream, "{name}");
-            continue;
-        }
+        assert_eq!(defined, upstream, "{name}: upstream compiled schema");
 
         assert_eq!(
             defined.component_names().collect::<Vec<_>>(),
@@ -1009,7 +1056,11 @@ fn in_named(ty: Value) -> Value {
         return in_nullable(ty);
     }
     let mut named = holding("named", "type", ty);
-    named["name"] = json!("N");
+    let index = named["type"]["type"]["name"]
+        .as_str()
+        .and_then(|name| name.strip_prefix('N')?.parse::<usize>().ok())
+        .unwrap_or(0);
+    named["name"] = json!(format!("N{}", index + 1));
     named
 }
 
@@ -1326,15 +1377,8 @@ fn intelligent_ui_parses_the_whole_corpus_as_json() {
     let f = fixture("real-libraries/intelligent-ui.json");
     let library = define(&f["definition"]).unwrap();
     let defined = library.library();
-    let mut schema = f["schema"].clone();
-    if real_library_pending().contains("intelligent-ui/read") {
-        assert!(
-            Library::from_json_schema(&schema) != defined,
-            "intelligent-ui/read matches upstream now: remove it from pending/real-library.txt"
-        );
-        schema = inline_named_types(&schema, &defs_names(&library.to_json_schema()));
-    }
-    let from_json = Library::from_json_schema(&schema);
+    let from_json = Library::from_json_schema(&f["schema"]);
+    assert_eq!(defined, from_json);
     assert_parse_equivalence(defined, from_json, &load_corpus().cases);
 }
 
@@ -1844,21 +1888,15 @@ fn every_prompt_from_a_defined_library_is_upstreams() {
 /// `generateSystemPrompt({cloud: true, library: library.toSpec(),
 /// promptOptions, instructions})`, byte for byte, or its error with its
 /// message, for every sample createLibrary accepts.
-///
-/// Samples listed in `conformance/pending/cloud-config.txt` may give another
-/// config for now; one that matches again fails.
+
 #[test]
 fn every_cloud_config_from_a_defined_library_is_upstreams() {
     let golden = prompt_golden();
     let cloud = golden["cloud"].as_array().unwrap();
     assert!(cloud.len() >= 70, "the golden lost its cloud configs");
-    let pending = Pending::load("cloud-config");
-    let (mut checked, mut failing) = (BTreeSet::new(), BTreeSet::new());
-    let mut report = String::new();
     let (mut configs, mut errors) = (0, 0);
     for entry in cloud {
         let name = entry["name"].as_str().unwrap();
-        checked.insert(name.to_owned());
         let library = define(&case(name)["definition"]).unwrap();
         let result = library.cloud_config(
             entry.get("promptOptions").cloned(),
@@ -1866,15 +1904,7 @@ fn every_cloud_config_from_a_defined_library_is_upstreams() {
         );
         match (result, entry.get("config"), entry.get("error")) {
             (Ok(config), Some(expected), None) => {
-                let expected = expected.as_str().unwrap();
-                if config != expected {
-                    failing.insert(name.to_owned());
-                    if !pending.contains(name) {
-                        report.push_str(&format!(
-                            "\n✗ {name}\n  core:     {config}\n  upstream: {expected}\n"
-                        ));
-                    }
-                }
+                assert_eq!(config, expected.as_str().unwrap(), "{name}");
                 configs += 1;
             }
             (Err(e), None, Some(expected)) => {
@@ -1887,14 +1917,6 @@ fn every_cloud_config_from_a_defined_library_is_upstreams() {
     assert!(
         configs > 60 && errors > 5,
         "{configs} configs, {errors} errors"
-    );
-    let Some(problems) = pending.settle(&checked, &failing) else {
-        return;
-    };
-    report.push_str(&problems);
-    assert!(
-        report.is_empty(),
-        "cloud configs don't match pending/cloud-config.txt:\n{report}"
     );
 }
 

@@ -81,7 +81,7 @@
 //!   | `{"kind": "action"}` | `action()` | `{"$ref": "#/$defs/ActionExpression"}` | `ActionExpression`, `(ActionExpression)[]` in an array |
 //!   | `{"kind": "action", "name": "OpenUrl"}` | `steps.OpenUrl.ref` | `{"$ref": "#/$defs/OpenUrl"}` | `@OpenUrl` |
 //!   | `{"kind": "action", "name": "Copy"}` | `copy.ref` (a library action) | `{"$ref": "#/$defs/Copy"}` | `@Copy` |
-//!   | `{"kind": "named", "name": "Color", "type": T}` | `tagSchemaId(T, "Color")` | `T` | `Color` |
+//!   | `{"kind": "named", "name": "Color", "type": T}` | `tagSchemaId(T, "Color")` | `{"$ref": "#/$defs/Color"}` | `Color` |
 //!
 //!   As zod 4.6.7 does, an `anyOf` whose members are all bare types
 //!   (`{"type": ...}` and nothing else) is written as one `type` list, each
@@ -122,8 +122,14 @@
 //!     entry is `{"type": "object", "properties": {"type": {"type": "string",
 //!     "const": name}, "params": ...}, "required": ["type", "params"],
 //!     "additionalProperties": false}`, as upstream's `defineAction` makes it.
-//!   - A **named type** prints its name in the signature and is written as
-//!     its `type` in the schema. Its `type` may not be a component
+//!   - A **named type** prints its name in the signature. In the main
+//!     schema it refers to its first definition under `$defs`. Later
+//!     occurrences share that entry when their written bodies agree under
+//!     the Swift port's schema comparison. Component props with different
+//!     types of one name or a type named as a component are refused with
+//!     the Swift port's messages. An empty name, an
+//!     action id, or `"promptOnly": true` leaves the type inline, as do
+//!     standalone call params and returns. Its `type` may not be a component
 //!     reference, an action slot or another named type. As in upstream, the
 //!     name belongs to the type it tags: a named nullable prints its inner
 //!     type's annotation (upstream unwraps the nullable first), an empty name
@@ -214,7 +220,10 @@
 //! and [`DefinedLibrary::library`](crate::DefinedLibrary::library) frees
 //! and compiles the schema with loops. Otherwise a definition's time and
 //! memory grow with its size, nothing more; it is already in the caller's
-//! memory. References make the library a graph, which may have cycles;
+//! memory. Before writing, the definition-order walk and named-type
+//! equality share the existing work allowance. They pay before ordering
+//! fields, looking up names, comparing bytes or adding children to the
+//! traversal. References make the library a graph, which may have cycles;
 //! nothing follows one: a reference is written as a `$ref` and printed as a
 //! name, the `$defs` order is found visiting each component once, with a
 //! loop, and the compiled library shares each action's shape between the
@@ -232,9 +241,10 @@
 //! free them with [`crate::free_json`].
 use std::fmt;
 
+use indexmap::IndexMap;
 use serde_json::{Map, Value as Json};
 
-use crate::js::JsObject;
+use crate::js::array_index;
 use crate::library::clone_json;
 use crate::{CallKind, Limits};
 
@@ -317,6 +327,12 @@ pub struct FieldDefinition {
     pub optional: bool,
 }
 
+impl FieldDefinition {
+    pub(crate) fn has_default(&self) -> bool {
+        matches!(self.ty, TypeDescription::Default(..))
+    }
+}
+
 /// What a prop holds. Later versions add kinds; see the module docs.
 #[non_exhaustive]
 pub enum TypeDescription {
@@ -353,8 +369,10 @@ pub enum TypeDescription {
     /// `action()`: any action, or with a name that one action: a built-in
     /// one (`steps.OpenUrl.ref`) or one of the library's (`copy.ref`).
     Action(Option<String>),
-    /// `tagSchemaId(T, name)`: `T`, shown by this name in the signature.
+    /// `tagSchemaId(T, name)`: `T`, named in the signature and schema.
     Named(String, Box<TypeDescription>),
+    /// `tagPromptName(T, name)`: `T`, named only in the signature.
+    PromptNamed(String, Box<TypeDescription>),
 }
 
 impl Clone for TypeDescription {
@@ -381,6 +399,7 @@ impl Clone for TypeDescription {
             Self::Component(name) => Self::Component(name.clone()),
             Self::Action(name) => Self::Action(name.clone()),
             Self::Named(name, ty) => Self::Named(name.clone(), ty.clone()),
+            Self::PromptNamed(name, ty) => Self::PromptNamed(name.clone(), ty.clone()),
         }
     }
 }
@@ -440,10 +459,17 @@ impl TypeDescription {
                 g.ty(ty)?;
                 g.entry(|f, indent| value.debug(f, indent))
             }),
-            Self::Named(name, ty) => debug_group(f, indent, "Named(", ")", |g| {
-                g.value(name)?;
-                g.ty(ty)
-            }),
+            Self::Named(name, ty) | Self::PromptNamed(name, ty) => {
+                let label = if matches!(self, Self::Named(..)) {
+                    "Named("
+                } else {
+                    "PromptNamed("
+                };
+                debug_group(f, indent, label, ")", |g| {
+                    g.value(name)?;
+                    g.ty(ty)
+                })
+            }
             Self::Union(options) => debug_group(f, indent, "Union(", ")", |g| {
                 g.entry(|f, indent| {
                     debug_group(f, indent, "[", "]", |g| {
@@ -664,8 +690,8 @@ fn types_equal_here<'a>(
         | (T::Any, T::Any)
         | (T::Unknown, T::Unknown) => true,
         (T::Enum(a), T::Enum(b)) => a == b,
-        (T::Component(a), T::Component(b)) => a == b,
-        (T::Action(a), T::Action(b)) => a == b,
+        (T::Component(a), T::Component(b)) | (T::Action(Some(a)), T::Action(Some(b))) => a == b,
+        (T::Action(None), T::Action(None)) => true,
         (T::Array(a), T::Array(b))
         | (T::Record(a), T::Record(b))
         | (T::Nullable(a), T::Nullable(b)) => {
@@ -676,7 +702,8 @@ fn types_equal_here<'a>(
             work.push(Pair::Types(a, b));
             min_a == min_b
         }
-        (T::Named(name_a, a), T::Named(name_b, b)) => {
+        (T::Named(name_a, a), T::Named(name_b, b))
+        | (T::PromptNamed(name_a, a), T::PromptNamed(name_b, b)) => {
             work.push(Pair::Types(a, b));
             name_a == name_b
         }
@@ -686,15 +713,23 @@ fn types_equal_here<'a>(
             true
         }
         (T::Union(a), T::Union(b)) => {
+            if a.len() != b.len() {
+                return false;
+            }
             work.extend(a.iter().zip(b).map(|(a, b)| Pair::Types(a, b)));
-            a.len() == b.len()
+            true
         }
         (T::Object(a), T::Object(b)) => {
-            work.extend(a.iter().zip(b).map(|(a, b)| Pair::Types(&a.ty, &b.ty)));
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|(a, b)| a.name == b.name && a.optional == b.optional)
+            if a.len() != b.len() {
+                return false;
+            }
+            a.iter().zip(b).all(|(a, b)| {
+                if a.optional != b.optional || a.name != b.name {
+                    return false;
+                }
+                work.push(Pair::Types(&a.ty, &b.ty));
+                true
+            })
         }
         _ => false,
     }
@@ -703,8 +738,11 @@ fn types_equal_here<'a>(
 fn json_equal_here<'a>(a: &'a Json, b: &'a Json, work: &mut Vec<Pair<'a>>) -> bool {
     match (a, b) {
         (Json::Array(a), Json::Array(b)) => {
+            if a.len() != b.len() {
+                return false;
+            }
             work.extend(a.iter().zip(b).map(|(a, b)| Pair::Json(a, b)));
-            a.len() == b.len()
+            true
         }
         (Json::Object(a), Json::Object(b)) => {
             a.len() == b.len()
@@ -754,7 +792,8 @@ impl TypeDescription {
             | TypeDescription::Default(inner, _)
             | TypeDescription::Record(inner)
             | TypeDescription::Nullable(inner)
-            | TypeDescription::Named(_, inner) => {
+            | TypeDescription::Named(_, inner)
+            | TypeDescription::PromptNamed(_, inner) => {
                 if !inner.is_leaf() {
                     rest.push(std::mem::replace(&mut **inner, TypeDescription::Any));
                 }
@@ -787,6 +826,7 @@ impl TypeDescription {
                 | TypeDescription::Record(_)
                 | TypeDescription::Nullable(_)
                 | TypeDescription::Named(..)
+                | TypeDescription::PromptNamed(..)
                 | TypeDescription::Union(_)
                 | TypeDescription::Object(_)
         )
@@ -847,6 +887,18 @@ pub enum LibraryDefinitionError {
         /// The name.
         name: String,
     },
+    /// Two structurally different types claim the same name.
+    NamedTypeCollision {
+        /// The name both types claim.
+        name: String,
+    },
+    /// A named type claims the name of a component.
+    NamedTypeComponentCollision {
+        /// The name both declarations claim.
+        name: String,
+    },
+    /// The work allowance ran out while planning the schema's definitions.
+    WorkLimited,
     /// An action slot names an action a slot can't name.
     UnknownAction {
         /// Where, as `components[0].props[1].type`.
@@ -899,6 +951,17 @@ impl fmt::Display for LibraryDefinitionError {
                     f,
                     "[createLibrary] {kind} \"{name}\" collides with a built-in, component, function, or action of the same name. Rename it."
                 )
+            }
+            LibraryDefinitionError::NamedTypeCollision { name } => write!(
+                f,
+                "Two different types are named \"{name}\" (@OpenUIName); give one of them another name"
+            ),
+            LibraryDefinitionError::NamedTypeComponentCollision { name } => write!(
+                f,
+                "Type name \"{name}\" (@OpenUIName) is also a component's name; give one of them another name"
+            ),
+            LibraryDefinitionError::WorkLimited => {
+                f.write_str("library definition: schema definition work limit")
             }
             LibraryDefinitionError::UnknownAction { path, name } => {
                 let name = crate::stringify_json(&Json::String(name.clone()));
@@ -1118,11 +1181,49 @@ pub(crate) fn in_property_order<'a, T>(
     items: &'a [T],
     name: impl Fn(&'a T) -> &'a str,
 ) -> Vec<&'a T> {
-    let mut shape: JsObject<&T> = JsObject::with_capacity(items.len());
-    for item in items {
-        shape.define(name(item), item);
+    let shape: IndexMap<_, _> = items.iter().map(|item| (name(item), item)).collect();
+    let mut indices = Vec::new();
+    let mut other = Vec::with_capacity(shape.len());
+    for (name, item) in shape {
+        if let Some(index) = array_index(name) {
+            indices.push((index, item));
+        } else {
+            other.push(item);
+        }
     }
-    shape.values().copied().collect()
+    // The comparison and definition-order work is linear in the size of
+    // the declarations. Order the bounded-width numeric keys in radix passes.
+    if !indices.is_sorted_by_key(|&(index, _)| index) {
+        let mut scratch = indices.clone();
+        for shift in [0, 8, 16, 24] {
+            let bucket = |index: u32| ((index >> shift) & 255) as usize;
+            let mut offsets = [0; 256];
+            for &(index, _) in &indices {
+                offsets[bucket(index)] += 1;
+            }
+            let mut start = 0;
+            for offset in &mut offsets {
+                let count = *offset;
+                *offset = start;
+                start += count;
+            }
+            for &entry in &indices {
+                let offset = &mut offsets[bucket(entry.0)];
+                scratch[*offset] = entry;
+                *offset += 1;
+            }
+            std::mem::swap(&mut indices, &mut scratch);
+        }
+    }
+    if indices.is_empty() {
+        other
+    } else {
+        indices
+            .into_iter()
+            .map(|(_, item)| item)
+            .chain(other)
+            .collect()
+    }
 }
 
 impl LibraryDefinition {
@@ -1315,7 +1416,7 @@ impl TypeDescription {
             "object" => &["kind", "fields"],
             "nullable" => &["kind", "type"],
             "component" | "action" => &["kind", "name"],
-            "named" => &["kind", "name", "type"],
+            "named" => &["kind", "name", "type", "promptOnly"],
             _ => {
                 return Err(LibraryDefinitionError::UnsupportedKind {
                     path: at.text(),
@@ -1361,7 +1462,12 @@ impl TypeDescription {
             "named" => {
                 let (value, name) = field("name")?;
                 let name = string(value, Path::Field(&at, name))?;
-                TypeDescription::Named(name, inner("type")?)
+                let inner = inner("type")?;
+                if flag(map, at, "promptOnly")? {
+                    TypeDescription::PromptNamed(name, inner)
+                } else {
+                    TypeDescription::Named(name, inner)
+                }
             }
             "union" => {
                 let (value, name) = field("options")?;
@@ -1497,13 +1603,14 @@ fn check_type(ty: &TypeDescription, at: Path<'_>, names: &Names<'_>) -> Read<()>
         | TypeDescription::Any
         | TypeDescription::Unknown
         | TypeDescription::Enum(_) => Ok(()),
-        TypeDescription::Named(_, inner) => {
+        TypeDescription::Named(_, inner) | TypeDescription::PromptNamed(_, inner) => {
             let inner_at = Path::Field(&at, "type");
             if matches!(
                 **inner,
                 TypeDescription::Component(_)
                     | TypeDescription::Action(_)
                     | TypeDescription::Named(..)
+                    | TypeDescription::PromptNamed(..)
             ) {
                 return Err(inner_at.invalid(
                     "a named type names a data type, not a component reference, an action slot or another named type",

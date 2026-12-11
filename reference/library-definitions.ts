@@ -23,7 +23,7 @@ const { createLibrary, defineComponent, defineAction, defineFunction } = await i
 const { toLibraryDefinition } = await import("./library-definition");
 const { action, steps } = await import("./lang-core/src/parser/builtins");
 const { markReactive } = await import("./lang-core/src/reactive");
-const { tagSchemaId } = await import("./lang-core/src/signature");
+const { tagPromptName, tagSchemaId } = await import("./lang-core/src/signature");
 
 const CONFORMANCE = join(import.meta.dir, "..", "conformance");
 
@@ -542,45 +542,91 @@ const samples: [string, () => Input][] = [
       };
     },
   ],
-  // A named type prints its name and writes its structure. The name sits on
-  // the schema it tags: lost under .nullable() (upstream unwraps it first),
-  // empty means none, and an array of a named union keeps the parentheses.
+  // Each tag names one schema. Optionality and nullability can wrap a
+  // shared schema; a tag can also name a nullable type itself.
   [
     "named-type",
-    () => one({
-      color: named(z.string(), "Color"),
-      optional: named(z.string(), "Color").optional(),
-      nullable: named(z.string(), "Color").nullable(),
-      tagNullable: named(z.string().nullable(), "Color"),
-      shape: named(z.object({ r: z.number() }), "Rgb"),
-      list: named(z.array(z.string()), "List"),
-      nothing: named(z.enum([] as any), "Nothing"),
-      empty: named(z.string(), ""),
-      emptyList: named(z.array(z.enum([] as any)), ""),
-      noUnion: named(z.union([] as any), "U"),
-      boundLength: bound(named(z.number(), "Length")),
-    }),
+    () => {
+      const color = named(z.string(), "Color");
+      return one({
+        color,
+        optional: color.optional(),
+        nullable: color.nullable(),
+        tagNullable: named(z.string().nullable(), "NullableColor"),
+        shape: named(z.object({ r: z.number() }), "Rgb"),
+        list: named(z.array(z.string()), "List"),
+        nothing: named(z.enum([] as any), "Nothing"),
+        empty: named(z.string(), ""),
+        emptyList: named(z.array(z.enum([] as any)), ""),
+        noUnion: named(z.union([] as any), "U"),
+        boundLength: bound(named(z.number(), "Length")),
+      });
+    },
   ],
   [
     "named-type-in-containers",
-    () => one({
-      colors: z.array(named(z.string(), "Color")),
-      either: z.union([named(z.string(), "Color"), z.number()]),
-      lengths: z.array(named(z.union([z.string(), z.number()]), "Length")),
-      byKey: z.record(z.string(), named(z.number(), "Length")),
-      nullableItems: z.array(named(z.string().nullable(), "Color")),
-      field: z.object({ c: named(z.string(), "Color").optional(), n: named(z.string().nullable(), "Color") }),
-    }),
+    () => {
+      const color = named(z.string(), "Color");
+      const length = named(z.union([z.string(), z.number()]), "Length");
+      const nullableColor = named(z.string().nullable(), "NullableColor");
+      return one({
+        colors: z.array(color),
+        either: z.union([color, z.number()]),
+        lengths: z.array(length),
+        byKey: z.record(z.string(), length),
+        nullableItems: z.array(nullableColor),
+        field: z.object({ c: color.optional(), n: nullableColor }),
+      });
+    },
   ],
-  // One name over two structures, and a name that is also a component's.
+  // Keep the original prompt labels while using only one schema per name.
   [
     "named-type-collisions",
-    () => ({
-      components: [
-        component("A", "a", { text: named(z.string(), "Color"), rgb: named(z.object({ r: z.number() }), "Color"), b: named(z.boolean(), "B") }),
-        component("B", "b", {}),
-      ],
-    }),
+    () => {
+      const rgb = z.object({ r: z.number() });
+      const b = z.boolean();
+      tagPromptName(rgb, "Color");
+      tagPromptName(b, "B");
+      return {
+        components: [
+          component("A", "a", { text: named(z.string(), "Color"), rgb, b }),
+          component("B", "b", {}),
+        ],
+      };
+    },
+  ],
+  // The TypeScript registry reserves action ids, even unused ones, so
+  // those tags still print their names and leave their bodies inline.
+  [
+    "291-named-types-with-reserved-action-ids",
+    () => {
+      const copy = act("Copy", "Copies text.", { text: z.string() });
+      return {
+        components: [component("A", "a", {
+          generic: named(z.string(), "ActionExpression"),
+          open: named(z.object({ r: z.number() }), "OpenUrl"),
+          copy: named(z.boolean(), "Copy"),
+          action: copy.ref,
+        }), component("B", "b", { unusedId: named(z.number(), "ToAssistant") })],
+        actions: [copy],
+      };
+    },
+  ],
+  [
+    "290-named-type-order-and-defaults",
+    () => {
+      const format = named(z.enum(["number", "percent"]), "Format/~");
+      const amount = named(z.object({ format, value: z.number() }), "Amount");
+      const copy = act("CopyAmount", "", { value: named(z.string(), "CopyValue") });
+      const item = component("Item", "An amount.", { format: format.default("number"), amount, copy: copy.ref });
+      const page = component("Page", "", { items: z.array(item.ref), format: format.optional() });
+      return {
+        components: [page, item],
+        root: "Page",
+        functions: [fn("EchoAmount", "", { amount }, amount)],
+        actions: [copy],
+      };
+    },
   ],
   // Functions and actions (#134). A function's signature is its params' as
   // a component's, with " → T" when it declares a return type; its JSON

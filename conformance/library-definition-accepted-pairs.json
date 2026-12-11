@@ -1,0 +1,106 @@
+[
+  {
+    "name": "default-integer-and-decimal",
+    "comment": "LibrarySpec.swift:179–186 and OrderedJSON.swift:29–33",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 1}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 1.0}]},
+    "body": {"type": "object", "properties": {"value": {"default": 1, "type": "number"}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "default-exponent-and-integer",
+    "comment": "LibrarySpec.swift:179–186 and OrderedJSON.swift:29–33",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 1e2}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 100}]},
+    "body": {"type": "object", "properties": {"value": {"default": 100, "type": "number"}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "default-negative-zero",
+    "comment": "OrderedJSON.swift:32 and JSCoercion.swift:4–9",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": -0.0}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 0}]},
+    "body": {"type": "object", "properties": {"value": {"default": 0, "type": "number"}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "default-rounded-large-integer",
+    "comment": "PropValues.swift:203 and OrderedJSON.swift:219",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 9007199254740993}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 9007199254740992}]},
+    "body": {"type": "object", "properties": {"value": {"default": 9007199254740992, "type": "number"}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "default-equivalent-string-escapes",
+    "comment": "OrderedJSON.swift:33, 69–101, 229–261",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "string"}, "default": "\"\/\\\n\t\u0001"}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "string"}, "default": "\u0022/\u005c\u000a\u0009\u0001"}]},
+    "body": {"type": "object", "properties": {"value": {"default": "\"/\\\n\t\u0001", "type": "string"}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "numeric-field-order-with-one-required-field",
+    "comment": "LibrarySpec.swift:210–215 and PropValue.swift:253–285",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "a", "type": {"kind": "string"}}, {"name": "1", "type": {"kind": "string"}, "optional": true}]},
+    "later": {"kind": "object", "fields": [{"name": "1", "type": {"kind": "string"}, "optional": true}, {"name": "a", "type": {"kind": "string"}}]},
+    "body": {"type": "object", "properties": {"1": {"type": "string"}, "a": {"type": "string"}}, "required": ["a"], "additionalProperties": false}
+  },
+  {
+    "name": "numeric-default-key-order",
+    "comment": "OrderedJSON.swift:44–56 and PropValue.swift:277–285",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "any"}, "default": {"a": "word", "1": "number"}}]},
+    "later": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "any"}, "default": {"1": "number", "a": "word"}}]},
+    "body": {"type": "object", "properties": {"value": {"default": {"1": "number", "a": "word"}}}, "required": ["value"], "additionalProperties": false}
+  },
+  {
+    "name": "nested-optional-field-with-default",
+    "comment": "OpenUIProp.swift:10–14 and LibrarySpec.swift:179–186, 210–215",
+    "expected": "same",
+    "first": {"kind": "object", "fields": [{"name": "data", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "optional": true, "default": 1}]}}]},
+    "later": {"kind": "object", "fields": [{"name": "data", "type": {"kind": "object", "fields": [{"name": "value", "type": {"kind": "number"}, "default": 1}]}}]},
+    "body": {"type": "object", "properties": {"data": {"type": "object", "properties": {"value": {"default": 1, "type": "number"}}, "required": ["value"], "additionalProperties": false}}, "required": ["data"], "additionalProperties": false}
+  },
+  {
+    "name": "any-and-unknown",
+    "comment": "LibrarySpec.swift:196 (.any is the Swift counterpart of both unconstrained kinds)",
+    "expected": "same",
+    "first": {"kind": "any"},
+    "later": {"kind": "unknown"},
+    "body": {}
+  },
+  {
+    "name": "prompt-only-metadata",
+    "comment": "LibrarySpec.swift:191–218 (only schema keywords enter the comparison)",
+    "expected": "same",
+    "first": {"kind": "array", "items": {"kind": "named", "name": "Label", "promptOnly": true, "type": {"kind": "string"}}},
+    "later": {"kind": "array", "items": {"kind": "string"}},
+    "body": {"type": "array", "items": {"type": "string"}}
+  },
+  {
+    "name": "empty-field-description",
+    "comment": "OpenUIProp.swift:20–24 and LibrarySpec.swift:179–186",
+    "expected": "same",
+    "core": "field-description-unavailable",
+    "first": {"kind": "object", "fields": [{"name": "field", "type": {"kind": "string"}, "description": ""}]},
+    "later": {"kind": "object", "fields": [{"name": "field", "type": {"kind": "string"}}]}
+  },
+  {
+    "name": "different-field-descriptions",
+    "comment": "LibrarySpec.swift:179–186 writes a nonempty description",
+    "expected": "refused",
+    "core": "field-description-unavailable",
+    "first": {"kind": "object", "fields": [{"name": "field", "type": {"kind": "string"}, "description": "A"}]},
+    "later": {"kind": "object", "fields": [{"name": "field", "type": {"kind": "string"}, "description": "B"}]}
+  },
+  {
+    "name": "canonically-equivalent-enum-strings",
+    "comment": "LibrarySpec.swift:198, 294 and OpenUILibrary.swift:127 compare serialized Swift Strings",
+    "expected": "same",
+    "core": "unicode-normalization-unavailable",
+    "first": {"kind": "enum", "values": ["é"]},
+    "later": {"kind": "enum", "values": ["é"]}
+  }
+]

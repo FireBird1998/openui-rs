@@ -8865,7 +8865,8 @@
            }
           }
          ]
-        }
+        },
+        "promptOnly": true
        }
       },
       {
@@ -8878,7 +8879,8 @@
          "type": {
           "kind": "object",
           "fields": []
-         }
+         },
+         "promptOnly": true
         }
        }
       }
@@ -11019,7 +11021,7 @@
        "name": "tagNullable",
        "type": {
         "kind": "named",
-        "name": "Color",
+        "name": "NullableColor",
         "type": {
          "kind": "nullable",
          "type": {
@@ -11140,19 +11142,20 @@
        "$ref": "#/$defs/Color"
       },
       "optional": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "nullable": {
-       "type": [
-        "string",
-        "null"
+       "anyOf": [
+        {
+         "$ref": "#/$defs/Color"
+        },
+        {
+         "type": "null"
+        }
        ]
       },
       "tagNullable": {
-       "type": [
-        "string",
-        "null"
-       ]
+       "$ref": "#/$defs/NullableColor"
       },
       "shape": {
        "$ref": "#/$defs/Rgb"
@@ -11196,6 +11199,12 @@
     },
     "Color": {
      "type": "string"
+    },
+    "NullableColor": {
+     "type": [
+      "string",
+      "null"
+     ]
     },
     "Rgb": {
      "type": "object",
@@ -11253,19 +11262,20 @@
         "$ref": "#/$defs/Color"
        },
        "optional": {
-        "type": "string"
+        "$ref": "#/$defs/Color"
        },
        "nullable": {
-        "type": [
-         "string",
-         "null"
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Color"
+         },
+         {
+          "type": "null"
+         }
         ]
        },
        "tagNullable": {
-        "type": [
-         "string",
-         "null"
-        ]
+        "$ref": "#/$defs/NullableColor"
        },
        "shape": {
         "$ref": "#/$defs/Rgb"
@@ -11309,6 +11319,12 @@
      },
      "Color": {
       "type": "string"
+     },
+     "NullableColor": {
+      "type": [
+       "string",
+       "null"
+      ]
      },
      "Rgb": {
       "type": "object",
@@ -11409,7 +11425,15 @@
          "kind": "named",
          "name": "Length",
          "type": {
-          "kind": "number"
+          "kind": "union",
+          "options": [
+           {
+            "kind": "string"
+           },
+           {
+            "kind": "number"
+           }
+          ]
          }
         }
        }
@@ -11420,7 +11444,7 @@
         "kind": "array",
         "items": {
          "kind": "named",
-         "name": "Color",
+         "name": "NullableColor",
          "type": {
           "kind": "nullable",
           "type": {
@@ -11450,7 +11474,7 @@
           "name": "n",
           "type": {
            "kind": "named",
-           "name": "Color",
+           "name": "NullableColor",
            "type": {
             "kind": "nullable",
             "type": {
@@ -11489,9 +11513,13 @@
        }
       },
       "either": {
-       "type": [
-        "string",
-        "number"
+       "anyOf": [
+        {
+         "$ref": "#/$defs/Color"
+        },
+        {
+         "type": "number"
+        }
        ]
       },
       "lengths": {
@@ -11506,29 +11534,23 @@
         "type": "string"
        },
        "additionalProperties": {
-        "type": "number"
+        "$ref": "#/$defs/Length"
        }
       },
       "nullableItems": {
        "type": "array",
        "items": {
-        "type": [
-         "string",
-         "null"
-        ]
+        "$ref": "#/$defs/NullableColor"
        }
       },
       "field": {
        "type": "object",
        "properties": {
         "c": {
-         "type": "string"
+         "$ref": "#/$defs/Color"
         },
         "n": {
-         "type": [
-          "string",
-          "null"
-         ]
+         "$ref": "#/$defs/NullableColor"
         }
        },
        "required": [
@@ -11555,6 +11577,12 @@
      "type": [
       "string",
       "number"
+     ]
+    },
+    "NullableColor": {
+     "type": [
+      "string",
+      "null"
      ]
     }
    }
@@ -11589,9 +11617,13 @@
         }
        },
        "either": {
-        "type": [
-         "string",
-         "number"
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Color"
+         },
+         {
+          "type": "number"
+         }
         ]
        },
        "lengths": {
@@ -11606,29 +11638,23 @@
          "type": "string"
         },
         "additionalProperties": {
-         "type": "number"
+         "$ref": "#/$defs/Length"
         }
        },
        "nullableItems": {
         "type": "array",
         "items": {
-         "type": [
-          "string",
-          "null"
-         ]
+         "$ref": "#/$defs/NullableColor"
         }
        },
        "field": {
         "type": "object",
         "properties": {
          "c": {
-          "type": "string"
+          "$ref": "#/$defs/Color"
          },
          "n": {
-          "type": [
-           "string",
-           "null"
-          ]
+          "$ref": "#/$defs/NullableColor"
          }
         },
         "required": [
@@ -11655,6 +11681,12 @@
       "type": [
        "string",
        "number"
+      ]
+     },
+     "NullableColor": {
+      "type": [
+       "string",
+       "null"
       ]
      }
     }
@@ -11694,7 +11726,8 @@
            }
           }
          ]
-        }
+        },
+        "promptOnly": true
        }
       },
       {
@@ -11704,7 +11737,8 @@
         "name": "B",
         "type": {
          "kind": "boolean"
-        }
+        },
+        "promptOnly": true
        }
       }
      ]
@@ -11840,6 +11874,905 @@
       "properties": {},
       "additionalProperties": false,
       "description": "b"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "291-named-types-with-reserved-action-ids",
+  "definition": {
+   "components": [
+    {
+     "name": "A",
+     "description": "a",
+     "props": [
+      {
+       "name": "generic",
+       "type": {
+        "kind": "named",
+        "name": "ActionExpression",
+        "type": {
+         "kind": "string"
+        }
+       }
+      },
+      {
+       "name": "open",
+       "type": {
+        "kind": "named",
+        "name": "OpenUrl",
+        "type": {
+         "kind": "object",
+         "fields": [
+          {
+           "name": "r",
+           "type": {
+            "kind": "number"
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "name": "copy",
+       "type": {
+        "kind": "named",
+        "name": "Copy",
+        "type": {
+         "kind": "boolean"
+        }
+       }
+      },
+      {
+       "name": "action",
+       "type": {
+        "kind": "action",
+        "name": "Copy"
+       }
+      }
+     ]
+    },
+    {
+     "name": "B",
+     "description": "b",
+     "props": [
+      {
+       "name": "unusedId",
+       "type": {
+        "kind": "named",
+        "name": "ToAssistant",
+        "type": {
+         "kind": "number"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "actions": [
+    {
+     "name": "Copy",
+     "description": "Copies text.",
+     "params": [
+      {
+       "name": "text",
+       "type": {
+        "kind": "string"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "A": {
+     "$ref": "#/$defs/A"
+    },
+    "B": {
+     "$ref": "#/$defs/B"
+    }
+   },
+   "required": [
+    "A",
+    "B"
+   ],
+   "additionalProperties": false,
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {
+      "generic": {
+       "type": "string"
+      },
+      "open": {
+       "type": "object",
+       "properties": {
+        "r": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "r"
+       ],
+       "additionalProperties": false
+      },
+      "copy": {
+       "type": "boolean"
+      },
+      "action": {
+       "$ref": "#/$defs/Copy"
+      }
+     },
+     "required": [
+      "generic",
+      "open",
+      "copy",
+      "action"
+     ],
+     "additionalProperties": false,
+     "description": "a"
+    },
+    "Copy": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "const": "Copy"
+      },
+      "params": {
+       "type": "object",
+       "properties": {
+        "text": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "text"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "type",
+      "params"
+     ],
+     "additionalProperties": false
+    },
+    "B": {
+     "type": "object",
+     "properties": {
+      "unusedId": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "unusedId"
+     ],
+     "additionalProperties": false,
+     "description": "b"
+    }
+   },
+   "actions": {
+    "Copy": {
+     "description": "Copies text.",
+     "params": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "text"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  "spec": {
+   "components": {
+    "A": {
+     "signature": "A(generic: ActionExpression, open: OpenUrl, copy: Copy, action: @Copy)",
+     "description": "a"
+    },
+    "B": {
+     "signature": "B(unusedId: ToAssistant)",
+     "description": "b"
+    }
+   },
+   "actions": {
+    "Copy": {
+     "signature": "Copy(text: string)",
+     "description": "Copies text."
+    }
+   },
+   "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "A": {
+      "$ref": "#/$defs/A"
+     },
+     "B": {
+      "$ref": "#/$defs/B"
+     }
+    },
+    "required": [
+     "A",
+     "B"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+     "A": {
+      "type": "object",
+      "properties": {
+       "generic": {
+        "type": "string"
+       },
+       "open": {
+        "type": "object",
+        "properties": {
+         "r": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "r"
+        ],
+        "additionalProperties": false
+       },
+       "copy": {
+        "type": "boolean"
+       },
+       "action": {
+        "$ref": "#/$defs/Copy"
+       }
+      },
+      "required": [
+       "generic",
+       "open",
+       "copy",
+       "action"
+      ],
+      "additionalProperties": false,
+      "description": "a"
+     },
+     "Copy": {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "const": "Copy"
+       },
+       "params": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "type",
+       "params"
+      ],
+      "additionalProperties": false
+     },
+     "B": {
+      "type": "object",
+      "properties": {
+       "unusedId": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "unusedId"
+      ],
+      "additionalProperties": false,
+      "description": "b"
+     }
+    },
+    "actions": {
+     "Copy": {
+      "description": "Copies text.",
+      "params": {
+       "type": "object",
+       "properties": {
+        "text": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "text"
+       ],
+       "additionalProperties": false
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "290-named-type-order-and-defaults",
+  "definition": {
+   "components": [
+    {
+     "name": "Page",
+     "description": "",
+     "props": [
+      {
+       "name": "items",
+       "type": {
+        "kind": "array",
+        "items": {
+         "kind": "component",
+         "name": "Item"
+        }
+       }
+      },
+      {
+       "name": "format",
+       "type": {
+        "kind": "named",
+        "name": "Format/~",
+        "type": {
+         "kind": "enum",
+         "values": [
+          "number",
+          "percent"
+         ]
+        }
+       },
+       "optional": true
+      }
+     ]
+    },
+    {
+     "name": "Item",
+     "description": "An amount.",
+     "props": [
+      {
+       "name": "format",
+       "type": {
+        "kind": "named",
+        "name": "Format/~",
+        "type": {
+         "kind": "enum",
+         "values": [
+          "number",
+          "percent"
+         ]
+        }
+       },
+       "default": "number"
+      },
+      {
+       "name": "amount",
+       "type": {
+        "kind": "named",
+        "name": "Amount",
+        "type": {
+         "kind": "object",
+         "fields": [
+          {
+           "name": "format",
+           "type": {
+            "kind": "named",
+            "name": "Format/~",
+            "type": {
+             "kind": "enum",
+             "values": [
+              "number",
+              "percent"
+             ]
+            }
+           }
+          },
+          {
+           "name": "value",
+           "type": {
+            "kind": "number"
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "name": "copy",
+       "type": {
+        "kind": "action",
+        "name": "CopyAmount"
+       }
+      }
+     ]
+    }
+   ],
+   "functions": [
+    {
+     "name": "EchoAmount",
+     "description": "",
+     "params": [
+      {
+       "name": "amount",
+       "type": {
+        "kind": "named",
+        "name": "Amount",
+        "type": {
+         "kind": "object",
+         "fields": [
+          {
+           "name": "format",
+           "type": {
+            "kind": "named",
+            "name": "Format/~",
+            "type": {
+             "kind": "enum",
+             "values": [
+              "number",
+              "percent"
+             ]
+            }
+           }
+          },
+          {
+           "name": "value",
+           "type": {
+            "kind": "number"
+           }
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "returns": {
+      "kind": "named",
+      "name": "Amount",
+      "type": {
+       "kind": "object",
+       "fields": [
+        {
+         "name": "format",
+         "type": {
+          "kind": "named",
+          "name": "Format/~",
+          "type": {
+           "kind": "enum",
+           "values": [
+            "number",
+            "percent"
+           ]
+          }
+         }
+        },
+        {
+         "name": "value",
+         "type": {
+          "kind": "number"
+         }
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "actions": [
+    {
+     "name": "CopyAmount",
+     "description": "",
+     "params": [
+      {
+       "name": "value",
+       "type": {
+        "kind": "named",
+        "name": "CopyValue",
+        "type": {
+         "kind": "string"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "root": "Page"
+  },
+  "schema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "Page": {
+     "$ref": "#/$defs/Page"
+    },
+    "Item": {
+     "$ref": "#/$defs/Item"
+    }
+   },
+   "required": [
+    "Page",
+    "Item"
+   ],
+   "additionalProperties": false,
+   "$defs": {
+    "Page": {
+     "type": "object",
+     "properties": {
+      "items": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/Item"
+       }
+      },
+      "format": {
+       "$ref": "#/$defs/Format~1~0"
+      }
+     },
+     "required": [
+      "items"
+     ],
+     "additionalProperties": false
+    },
+    "Item": {
+     "type": "object",
+     "properties": {
+      "format": {
+       "default": "number",
+       "$ref": "#/$defs/Format~1~0"
+      },
+      "amount": {
+       "$ref": "#/$defs/Amount"
+      },
+      "copy": {
+       "$ref": "#/$defs/CopyAmount"
+      }
+     },
+     "required": [
+      "format",
+      "amount",
+      "copy"
+     ],
+     "additionalProperties": false,
+     "description": "An amount."
+    },
+    "Format/~": {
+     "type": "string",
+     "enum": [
+      "number",
+      "percent"
+     ]
+    },
+    "Amount": {
+     "type": "object",
+     "properties": {
+      "format": {
+       "$ref": "#/$defs/Format~1~0"
+      },
+      "value": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "format",
+      "value"
+     ],
+     "additionalProperties": false
+    },
+    "CopyAmount": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "const": "CopyAmount"
+      },
+      "params": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "$ref": "#/$defs/CopyValue"
+        }
+       },
+       "required": [
+        "value"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "type",
+      "params"
+     ],
+     "additionalProperties": false
+    },
+    "CopyValue": {
+     "type": "string"
+    }
+   },
+   "functions": {
+    "EchoAmount": {
+     "description": "",
+     "params": {
+      "type": "object",
+      "properties": {
+       "amount": {
+        "type": "object",
+        "properties": {
+         "format": {
+          "type": "string",
+          "enum": [
+           "number",
+           "percent"
+          ]
+         },
+         "value": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "format",
+         "value"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "amount"
+      ],
+      "additionalProperties": false
+     },
+     "returns": {
+      "type": "object",
+      "properties": {
+       "format": {
+        "type": "string",
+        "enum": [
+         "number",
+         "percent"
+        ]
+       },
+       "value": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "format",
+       "value"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "actions": {
+    "CopyAmount": {
+     "description": "",
+     "params": {
+      "type": "object",
+      "properties": {
+       "value": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  "spec": {
+   "root": "Page",
+   "components": {
+    "Page": {
+     "signature": "Page(items: Item[], format?: Format/~)",
+     "description": ""
+    },
+    "Item": {
+     "signature": "Item(format?: Format/~, amount: Amount, copy: @CopyAmount)",
+     "description": "An amount."
+    }
+   },
+   "functions": {
+    "EchoAmount": {
+     "signature": "EchoAmount(amount: Amount) → Amount",
+     "description": ""
+    }
+   },
+   "actions": {
+    "CopyAmount": {
+     "signature": "CopyAmount(value: CopyValue)",
+     "description": ""
+    }
+   },
+   "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "Page": {
+      "$ref": "#/$defs/Page"
+     },
+     "Item": {
+      "$ref": "#/$defs/Item"
+     }
+    },
+    "required": [
+     "Page",
+     "Item"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+     "Page": {
+      "type": "object",
+      "properties": {
+       "items": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/Item"
+        }
+       },
+       "format": {
+        "$ref": "#/$defs/Format~1~0"
+       }
+      },
+      "required": [
+       "items"
+      ],
+      "additionalProperties": false
+     },
+     "Item": {
+      "type": "object",
+      "properties": {
+       "format": {
+        "default": "number",
+        "$ref": "#/$defs/Format~1~0"
+       },
+       "amount": {
+        "$ref": "#/$defs/Amount"
+       },
+       "copy": {
+        "$ref": "#/$defs/CopyAmount"
+       }
+      },
+      "required": [
+       "format",
+       "amount",
+       "copy"
+      ],
+      "additionalProperties": false,
+      "description": "An amount."
+     },
+     "Format/~": {
+      "type": "string",
+      "enum": [
+       "number",
+       "percent"
+      ]
+     },
+     "Amount": {
+      "type": "object",
+      "properties": {
+       "format": {
+        "$ref": "#/$defs/Format~1~0"
+       },
+       "value": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "format",
+       "value"
+      ],
+      "additionalProperties": false
+     },
+     "CopyAmount": {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "const": "CopyAmount"
+       },
+       "params": {
+        "type": "object",
+        "properties": {
+         "value": {
+          "$ref": "#/$defs/CopyValue"
+         }
+        },
+        "required": [
+         "value"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "type",
+       "params"
+      ],
+      "additionalProperties": false
+     },
+     "CopyValue": {
+      "type": "string"
+     }
+    },
+    "functions": {
+     "EchoAmount": {
+      "description": "",
+      "params": {
+       "type": "object",
+       "properties": {
+        "amount": {
+         "type": "object",
+         "properties": {
+          "format": {
+           "type": "string",
+           "enum": [
+            "number",
+            "percent"
+           ]
+          },
+          "value": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "format",
+          "value"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "required": [
+        "amount"
+       ],
+       "additionalProperties": false
+      },
+      "returns": {
+       "type": "object",
+       "properties": {
+        "format": {
+         "type": "string",
+         "enum": [
+          "number",
+          "percent"
+         ]
+        },
+        "value": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "format",
+        "value"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "actions": {
+     "CopyAmount": {
+      "description": "",
+      "params": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "value"
+       ],
+       "additionalProperties": false
+      }
      }
     }
    }

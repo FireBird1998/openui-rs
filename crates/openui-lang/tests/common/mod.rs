@@ -149,7 +149,7 @@ pub fn golden_json(case: &str, suffix: &str) -> Value {
 }
 
 /// Each golden test's pending list in `conformance/pending/`, and what it lists.
-pub const PENDING_LISTS: [(&str, &str); 10] = [
+pub const PENDING_LISTS: [(&str, &str); 8] = [
     ("parse", "parse results"),
     ("tokens", "tokens on every prefix"),
     (
@@ -161,8 +161,6 @@ pub const PENDING_LISTS: [(&str, &str); 10] = [
     ("serialize", "trees back to source"),
     ("enrich", "enriched errors"),
     ("prompt", "system prompts"),
-    ("library-definition", "library definitions"),
-    ("cloud-config", "library definitions' cloud configs"),
 ];
 
 const PENDING_HEADER: &str = "\

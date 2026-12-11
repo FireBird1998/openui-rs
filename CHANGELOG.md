@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A library definition written by the core puts each named type once
+  under `$defs`, as lang-core 1.3 writes it (#491, spec #482): the first use
+  of a name takes the entry and a later use of the same type shares it. Two
+  different types under one name, or a component prop's type named like a
+  component, are refused when the library is built, with the messages of
+  upstream's Swift port; "the same type" follows the Swift port's
+  comparison. The five library definitions and cloud configs pending for it
+  match the reference, the Intelligent UI fixture matches as it is, and the
+  three pending lists are gone. Prompts are unchanged.
 - The component id survives from the parse result to what a host draws
   (#490, spec #482): the evaluator keeps each element's id, including on
   elements produced by a runtime expression or a query's result, the
@@ -14,9 +23,7 @@
   code upstream deleted) and 16 inputs changed, for 1,003 parse cases. A
   react-ui series' values may be null, which upstream's validator leaves
   unchecked, so `hand/252` and `hand/255` no longer expect an error. The
-  Intelligent UI fixture is regenerated with named types under `$defs`; its
-  two checks run with those types inline, listed in
-  `conformance/pending/real-library.txt`, until the writer follows (#491).
+  Intelligent UI fixture is regenerated with named types under `$defs`.
 - A library JSON Schema's named types are read as lang-core 1.3 reads them
   (#486, spec #482): every non-component `$defs` entry is followed, keys
   written beside a `$ref` override the target's, and defaults and enum

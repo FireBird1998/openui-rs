@@ -8,7 +8,8 @@
 use std::sync::Arc;
 
 use openui_lang::{
-    DefinedLibrary, Library, LibraryDefinition, create_library, free_json, stringify_json,
+    DefinedLibrary, Library, LibraryDefinition, create_library_with_limits, free_json,
+    stringify_json,
 };
 
 use crate::{ComponentLibrary, OpenUiError, RuntimeLimits, admit_text};
@@ -94,8 +95,11 @@ pub fn define_library(
     let read = LibraryDefinition::from_json_with_limits(&json, core_limits);
     // The JSON may nest to the reader's limit: free it without recursing.
     free_json(json);
-    let defined = create_library(read.map_err(|e| invalid(e.to_string()))?)
-        .map_err(|e| invalid(e.to_string()))?;
+    let defined = create_library_with_limits(
+        read.map_err(|e| invalid(e.to_string()))?,
+        core_limits.with_work(core_limits.work_for(definition.len())),
+    )
+    .map_err(|e| invalid(e.to_string()))?;
     let schema = defined.to_json_schema();
     let spec = defined.to_spec();
     let json_schema = stringify_json(&schema);

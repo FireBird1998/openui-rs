@@ -8,14 +8,8 @@ import { test, expect } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import golden from '../../../conformance/golden/library-definitions.json';
 import promptGolden from '../../../conformance/golden/library-definition-prompts.json';
+import namedRefusals from '../../../conformance/library-definition-refusals.json';
 import { wasm, kind, loadWith } from './support';
-import { pendingList } from './pending';
-
-// Samples pending in conformance/pending/library-definition.txt and
-// cloud-config.txt may differ from upstream for now; the Rust tests keep the
-// lists exact.
-const pendingDefinitions = pendingList('library-definition');
-const pendingCloud = pendingList('cloud-config');
 
 type Sample = { name: string; definition: any; schema?: any; spec?: any; error?: string };
 const samples = golden as Sample[];
@@ -65,7 +59,7 @@ test.each(['fromDefinition', 'fromDefinitionWithLimits'] as const)(
 );
 
 test('every sample gives upstream\'s schema and spec text, or its error as InvalidJson', () => {
-  expect(samples.length).toBe(99);
+  expect(samples.length).toBe(101);
   let errors = 0, libraries = 0;
   for (const s of samples) {
     if (s.error !== undefined) {
@@ -77,13 +71,31 @@ test('every sample gives upstream\'s schema and spec text, or its error as Inval
     libraries++;
     const library = define(s.definition);
     // JSON.stringify of the parsed golden is upstream's own text.
-    if (!pendingDefinitions.has(s.name)) {
-      expect(library.jsonSchema()).toBe(JSON.stringify(s.schema));
-      expect(library.promptSpec()).toBe(JSON.stringify(s.spec));
-    }
+    expect(library.jsonSchema()).toBe(JSON.stringify(s.schema));
+    expect(library.promptSpec()).toBe(JSON.stringify(s.spec));
     library.free();
   }
-  expect([errors, libraries]).toEqual([23, 76]);
+  expect([errors, libraries]).toEqual([23, 78]);
+});
+
+test('named type collisions reach the binding as InvalidJson', () => {
+  expect(namedRefusals.length).toBe(8);
+  for (const { definition, message } of namedRefusals) {
+    expect(kind(() => define(definition), 'InvalidJson').message).toBe(message);
+  }
+});
+
+test('the binding passes the work limit to definition building', () => {
+  const s = sample('290-named-type-order-and-defaults');
+  using limits = new wasm.RuntimeLimits();
+  using evaluation = limits.evaluation;
+  evaluation.work = 1n;
+  limits.evaluation = evaluation;
+  const text = JSON.stringify(s.definition);
+  expect(kind(() => wasm.ComponentLibrary.fromDefinitionWithLimits(text, limits), 'InvalidJson').message)
+    .toBe('library definition: schema definition work limit');
+  using library = define(s.definition);
+  expect(library.jsonSchema()).toBe(JSON.stringify(s.schema));
 });
 
 test('integer-like component names come first, as JavaScript writes them', () => {
@@ -206,19 +218,19 @@ type CloudEntry = { name: string; promptOptions?: unknown; instructions?: string
 const { prompts, cloud } = promptGolden as { prompts: PromptEntry[]; cloud: CloudEntry[] };
 
 test('a defined library\'s prompt and cloud config are upstream\'s, byte for byte', () => {
-  expect(prompts.length).toBe(131);
+  expect(prompts.length).toBe(135);
   for (const e of prompts) {
     const library = define(sample(e.name).definition);
     expect(library.prompt(e.options === undefined ? undefined : JSON.stringify(e.options))).toBe(e.prompt);
     library.free();
   }
-  expect(cloud.length).toBe(88);
+  expect(cloud.length).toBe(90);
   for (const e of cloud) {
     const library = define(sample(e.name).definition);
     const options = e.promptOptions === undefined ? undefined : JSON.stringify(e.promptOptions);
     if (e.error === undefined) {
       const config = library.cloudConfig(options, e.instructions);
-      if (!pendingCloud.has(e.name)) expect(config).toBe(e.config!);
+      expect(config).toBe(e.config!);
     }
     else expect(kind(() => library.cloudConfig(options, e.instructions), 'Prompt').message).toBe(e.error);
     library.free();

@@ -629,14 +629,19 @@ Everything the tests compare is in `conformance/`:
 - **Other corpora:** `merge.json` (and its generated and imported siblings), `serialize.json`, and `prompts/`. Their goldens are in `golden/edits/` and `golden/prompts/`. Prompt specs for two libraries are written by the import: the spec fixtures' library, and upstream's react-ui library (`react-ui-schema`), which the viewer asked Claude with, plus react-ui's library and options in cloud mode (`react-ui-cloud`), as upstream's openui-cloud template asks for OpenUI Cloud's config block. The import loads react-ui with React and its other dependencies stubbed out (`reference/react-ui-stubs.ts`), so nothing gets installed.
 - **The reference's own oddities:**
   - `QUIRKS.md` lists behaviour the core reproduces on purpose;
-  - `pending/` holds a list per golden test of the cases the core doesn't match yet: `parse`, the three stages (`tokens`, `statements`, `preprocess`), `merge`, `serialize`, `enrich`, `prompt`, `library-definition` and `cloud-config`, each grouped under comments by cause, and `runtime.json`, each runtime case with its reason. A listed case may fail. One that matches again, or a listed name that isn't a case, fails its test, so the lists stay exact. Runtime comparisons include component ids in one-shot, streamed and interaction goldens, including the exact pins for documented divergences. `real-library.txt` lists checks of a real library's fixture (`real-libraries/`), as `<library>/<check>`: a listed check must still fail on the fixture as it is, and is run on the fixture with upstream's named types written back inline in place of their `$defs` entries, so the rest stays exact. The lists are filled while the core moves to lang-core 1.3 (spec #482).
+  - `pending/` holds a list per golden test of the cases the core doesn't match yet: `parse`, the three stages (`tokens`, `statements`, `preprocess`), `merge`, `serialize`, `enrich` and `prompt`, each grouped under comments by cause, and `runtime.json`, each runtime case with its reason. A listed case may fail. One that matches again, or a listed name that isn't a case, fails its test, so the lists stay exact. Runtime comparisons include component ids in one-shot, streamed and interaction goldens, including the exact pins for documented divergences. The lists are filled while the core moves to lang-core 1.3 (spec #482).
 
-The five entries in `pending/library-definition.txt` and the corresponding
-cloud-config entries track writing named types under `$defs` (#491). Rust
-compares one-shot and streamed parse bytes for those five library definitions
-and compares compiled `Library` structs for the other samples. The C and wasm
-reading tests compare one-shot and streamed parse bytes for every sample with
-a schema.
+Rust, C and WebAssembly check each defined-library sample's schema, spec
+and cloud config against the reference. Rust also reads each emitted schema
+back from its JSON text and compares the compiled library with the one read
+from the upstream golden. The Intelligent UI fixture is checked directly.
+`conformance/library-definition-refusals.json` pins the two named-type error
+messages from the upstream Swift port through all three entry points.
+`conformance/library-definition-accepted-pairs.json` checks the corresponding
+shared `$defs` bodies and records the Swift cases the plain-data form cannot
+represent.
+`library_sharing` checks the work boundaries for comparing deep and wide
+types, growth of the named definition table, and sharing references.
 
 ## Reproducing the real library definitions
 

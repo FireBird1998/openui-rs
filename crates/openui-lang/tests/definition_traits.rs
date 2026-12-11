@@ -82,6 +82,19 @@ fn in_named(ty: Value) -> Value {
     named
 }
 
+/// Buildable deep definitions give each nested tag its own name.
+fn in_distinct_named(ty: Value) -> Value {
+    let mut ty = in_named(ty);
+    if ty["kind"] == "named" {
+        let index = ty["type"]["type"]["name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix('N')?.parse::<usize>().ok())
+            .unwrap_or(0);
+        ty["name"] = json!(format!("N{}", index + 1));
+    }
+    ty
+}
+
 type Wrap = fn(Value) -> Value;
 
 const WRAPPERS: [(&str, Wrap); 7] = [
@@ -184,6 +197,9 @@ fn shapes() -> Vec<Shape> {
 
 fn definition_json(shape: Shape, depth: usize, variant: u8) -> Value {
     match shape {
+        Shape::Wrapped("named", _) => {
+            definition_of(chain(depth, in_distinct_named, leaf_kind(variant)), None)
+        }
         Shape::Wrapped(_, wrap) => definition_of(chain(depth, wrap, leaf_kind(variant)), None),
         Shape::JsonDefault => definition_of(
             json!({"kind": "string"}),
@@ -443,7 +459,10 @@ fn reference_equal(a: &TypeDescription, b: &TypeDescription) -> bool {
         }
         (T::Component(a), T::Component(b)) => a == b,
         (T::Action(a), T::Action(b)) => a == b,
-        (T::Named(name_a, a), T::Named(name_b, b)) => name_a == name_b && reference_equal(a, b),
+        (T::Named(name_a, a), T::Named(name_b, b))
+        | (T::PromptNamed(name_a, a), T::PromptNamed(name_b, b)) => {
+            name_a == name_b && reference_equal(a, b)
+        }
         (a, b) => {
             // Every pair of different kinds is unequal; this arm must not
             // hide a kind the match above forgot.

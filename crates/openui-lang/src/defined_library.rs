@@ -32,7 +32,8 @@
 //! components first meets each one. That walk visits each component once,
 //! with a loop and a stack of its own, so a reference chain as long as the
 //! library or a cycle costs nothing more; writing a component's schema stops
-//! at each reference.
+//! at each reference. Named prop types participate in this same walk, and
+//! structurally equal uses share the first definition.
 //!
 //! Functions and actions follow upstream's `createLibrary` too: their names
 //! are claimed in order, functions first, each against the built-ins, the
@@ -44,16 +45,19 @@
 
 use std::collections::{HashMap, HashSet};
 
+use indexmap::{IndexMap, map::Entry as MapEntry};
 use serde_json::{Map, Value as Json, json};
 
 use crate::js::{JsObject, OBJECT_PROTOTYPE_KEYS};
+use crate::library::SchemaWork;
 use crate::library_definition::{
     ActionDefinition, ComponentDefinition, FieldDefinition, FunctionDefinition, LibraryDefinition,
     LibraryDefinitionError, PropDefinition, TypeDescription, check_references, in_property_order,
 };
+use crate::named_definition::SchemaComparison;
 use crate::signature::{Entry, call_signature, enum_words};
 use crate::{
-    CallKind, Library, PromptError, generate_prompt_with_limits,
+    CallKind, Library, Limits, PromptError, generate_prompt_with_limits,
     generate_system_prompt_with_limits, is_builtin, is_reserved_call,
 };
 
@@ -93,9 +97,21 @@ pub struct DefinedLibrary {
 /// and, as invalid, a reference to the component with the empty name and a
 /// named type whose type is a reference, a slot or another named type, a
 /// reference to the library action with the empty name, and a library
-/// action named `ActionExpression`.
+/// action named `ActionExpression`. Finally, refuses different types with
+/// one name or a type with a component's name using the Swift port's messages.
+/// The schema definition walk uses the default work allowance.
 pub fn create_library(
     definition: LibraryDefinition,
+) -> Result<DefinedLibrary, LibraryDefinitionError> {
+    create_library_with_limits(definition, Limits::DEFAULT)
+}
+
+/// Build a library under the supplied work limit. For typed input the
+/// allowance is `limits.work_for(limits.program_size())`. A caller with
+/// original JSON text can pass its scaled allowance with [`Limits::with_work`].
+pub fn create_library_with_limits(
+    definition: LibraryDefinition,
+    limits: Limits,
 ) -> Result<DefinedLibrary, LibraryDefinitionError> {
     // `componentsRecord[comp.name] = comp`
     let mut record: JsObject<usize> = JsObject::with_capacity(definition.components.len());
@@ -139,10 +155,13 @@ pub fn create_library(
     }
     check_references(&definition)?;
     let components = record.values().copied().collect();
-    Ok(DefinedLibrary {
+    let library = DefinedLibrary {
         definition,
         components,
-    })
+    };
+    let work = SchemaWork::new(limits.work_for(limits.program_size()));
+    library.definition_order(&library.registry(), Some(&work))?;
+    Ok(library)
 }
 
 impl DefinedLibrary {
@@ -177,7 +196,11 @@ impl DefinedLibrary {
             properties.insert(component.name.clone(), reference(&component.name));
         }
         let mut defs = Map::new();
-        for node in self.definition_order(&registry) {
+        // Construction admitted this walk on the same immutable definition.
+        for node in self
+            .definition_order(&registry, None)
+            .expect("the definition order was checked when the library was built")
+        {
             match node {
                 Node::Component(i) => {
                     let Some(component) = self.definition.components.get(i) else {
@@ -198,6 +221,9 @@ impl DefinedLibrary {
                         );
                     }
                     defs.insert(component.name.clone(), Json::Object(body));
+                }
+                Node::Named(name, inner, _) => {
+                    defs.insert(name.to_owned(), type_schema(inner, &registry, true));
                 }
                 Node::Action(action) => {
                     defs.insert(action.name().to_owned(), action.schema());
@@ -222,6 +248,10 @@ impl DefinedLibrary {
         }
         // `callSchemas`: each call's description, params and return type,
         // keyed by name; left out when there are none.
+        let registry = Registry {
+            named: false,
+            ..registry
+        };
         let functions = self
             .functions()
             .map(|function| {
@@ -235,7 +265,7 @@ impl DefinedLibrary {
                     Json::Object(params_schema(&function.params, &registry)),
                 );
                 if let Some(returns) = &function.returns {
-                    entry.insert("returns".to_owned(), type_schema(returns, &registry));
+                    entry.insert("returns".to_owned(), type_schema(returns, &registry, false));
                 }
                 (function.name.clone(), Json::Object(entry))
             })
@@ -489,6 +519,7 @@ impl DefinedLibrary {
         }
         Registry {
             last,
+            named: true,
             record: self.components().map(|c| c.name.as_str()).collect(),
             actions: (self.definition.actions.iter().enumerate())
                 .map(|(i, a)| (a.name.as_str(), i))
@@ -501,61 +532,112 @@ impl DefinedLibrary {
     /// order its props hold them. Each node's references are listed once,
     /// when it is first met, and the walk keeps its own stack, so this is
     /// linear in the library's size whatever its references' shape.
-    fn definition_order(&self, registry: &Registry<'_>) -> Vec<Node> {
+    fn definition_order<'a>(
+        &'a self,
+        registry: &Registry<'_>,
+        work: Option<&SchemaWork>,
+    ) -> Result<Vec<Node<'a>>, LibraryDefinitionError> {
         let count = self.definition.components.len();
+        let actions = self.definition.actions.len();
+        admit_definition_work(work, count.saturating_add(actions))?;
         let mut seen_components = vec![false; count];
         let mut seen_actions = [false; 3];
-        let mut seen_custom = vec![false; self.definition.actions.len()];
+        let mut seen_custom = vec![false; actions];
+        let mut named = IndexMap::<&str, Option<&TypeDescription>>::new();
+        let mut comparison = SchemaComparison::default();
         let mut order = Vec::new();
-        let mut stack: Vec<(Vec<Node>, usize)> = Vec::new();
-        let mut visit = |node: Node, order: &mut Vec<Node>| -> Option<Vec<Node>> {
+        let mut stack = Vec::<std::vec::IntoIter<Node<'a>>>::new();
+        let mut visit = |node: Node<'a>, order: &mut Vec<Node<'a>>| {
             let seen = match node {
-                Node::Component(i) => seen_components.get_mut(i)?,
-                Node::Action(action) => seen_actions.get_mut(action as usize)?,
-                Node::CustomAction(i) => seen_custom.get_mut(i)?,
+                Node::Component(i) => &mut seen_components[i],
+                Node::Action(action) => &mut seen_actions[action as usize],
+                Node::CustomAction(i) => &mut seen_custom[i],
+                Node::Named(name, inner, from_component) => {
+                    // Pay before consulting the tables. Swift validates only
+                    // types found in component props, including nested names.
+                    admit_definition_work(work, name.len().saturating_add(1))?;
+                    let mut edges = Vec::new();
+                    let mut first_component_use = false;
+                    let registered = registry.registers_named(name);
+                    let (first_use, component_type) = match named.entry(name) {
+                        MapEntry::Occupied(entry) => (false, entry.into_mut()),
+                        MapEntry::Vacant(entry) => (true, entry.insert(None)),
+                    };
+                    if let Some(work) = work
+                        && from_component
+                    {
+                        if registry.last.contains_key(name) {
+                            return Err(LibraryDefinitionError::NamedTypeComponentCollision {
+                                name: name.to_owned(),
+                            });
+                        }
+                        match *component_type {
+                            Some(first) => {
+                                if !comparison.same_schema(first, inner, work, |name, inner| {
+                                    if registered {
+                                        edges.push(Node::Named(name, inner, true));
+                                    }
+                                })? {
+                                    return Err(LibraryDefinitionError::NamedTypeCollision {
+                                        name: name.to_owned(),
+                                    });
+                                }
+                            }
+                            None => {
+                                *component_type = Some(inner);
+                                first_component_use = true;
+                            }
+                        }
+                    }
+                    if first_use && registered {
+                        order.push(node);
+                    }
+                    if first_use || first_component_use || !registered {
+                        references(inner, registry, work, from_component, &mut edges)?;
+                    }
+                    return Ok(edges);
+                }
             };
             if *seen {
-                return None;
+                return Ok(Vec::new());
             }
             *seen = true;
             order.push(node);
             let mut edges = Vec::new();
             match node {
                 Node::Component(i) => {
-                    if let Some(component) = self.definition.components.get(i) {
-                        for prop in ordered_props(&component.props) {
-                            references(&prop.ty, registry, &mut edges);
-                        }
+                    let props = &self.definition.components[i].props;
+                    admit_fields(work, props.iter().map(|p| p.name.as_str()))?;
+                    for prop in ordered_props(props) {
+                        references(&prop.ty, registry, work, true, &mut edges)?;
                     }
                 }
                 // The action's data: `type` (a literal), then its params.
                 Node::CustomAction(i) => {
-                    if let Some(action) = self.definition.actions.get(i) {
-                        for param in in_property_order(&action.params, |p| &p.name) {
-                            references(&param.ty, registry, &mut edges);
-                        }
+                    let params = &self.definition.actions[i].params;
+                    admit_fields(work, params.iter().map(|p| p.name.as_str()))?;
+                    for param in in_property_order(params, |p| &p.name) {
+                        references(&param.ty, registry, work, false, &mut edges)?;
                     }
                 }
-                Node::Action(_) => {}
+                Node::Action(_) | Node::Named(..) => {}
             }
-            Some(edges)
+            Ok(edges)
         };
         for &root in &self.components {
-            if let Some(edges) = visit(Node::Component(root), &mut order) {
-                stack.push((edges, 0));
-            }
-            while let Some((edges, next)) = stack.last_mut() {
-                let Some(&node) = edges.get(*next) else {
+            stack.push(visit(Node::Component(root), &mut order)?.into_iter());
+            while let Some(edges) = stack.last_mut() {
+                if let Some(node) = edges.next() {
+                    let edges = visit(node, &mut order)?;
+                    if !edges.is_empty() {
+                        stack.push(edges.into_iter());
+                    }
+                } else {
                     stack.pop();
-                    continue;
-                };
-                *next += 1;
-                if let Some(edges) = visit(node, &mut order) {
-                    stack.push((edges, 0));
                 }
             }
         }
-        order
+        Ok(order)
     }
 }
 
@@ -567,6 +649,8 @@ struct Registry<'a> {
     record: HashSet<&'a str>,
     /// The library's own actions by name, each registered under its name.
     actions: HashMap<&'a str, usize>,
+    /// Standalone call schemas use the plain metadata registry.
+    named: bool,
 }
 
 impl Registry<'_> {
@@ -575,17 +659,26 @@ impl Registry<'_> {
     fn registers(&self, action: ActionShape) -> bool {
         !self.record.contains(action.name())
     }
+
+    fn registers_named(&self, name: &str) -> bool {
+        self.named
+            && !name.is_empty()
+            && !self.last.contains_key(name)
+            && !self.actions.contains_key(name)
+            && !matches!(name, "ActionExpression" | "OpenUrl" | "ToAssistant")
+    }
 }
 
 /// A registered schema: a component's props, a built-in action shape, or a
 /// library action's data.
 #[derive(Clone, Copy)]
-enum Node {
+enum Node<'a> {
     /// An index into the definition's components.
     Component(usize),
     Action(ActionShape),
     /// An index into the definition's actions.
     CustomAction(usize),
+    Named(&'a str, &'a TypeDescription, bool),
 }
 
 /// The built-in action shapes, upstream's `ACTION_DEFS`.
@@ -669,43 +762,83 @@ fn to_assistant_data() -> Json {
     })
 }
 
-/// The registered schemas a type uses, in the order zod meets them. The
-/// walk goes as deep as the type and no further: a reference is a node to
-/// visit later, not followed here.
-fn references(ty: &TypeDescription, registry: &Registry<'_>, out: &mut Vec<Node>) {
-    crate::stack::grow_stack!(references(ty, registry, out));
+/// Pay before ordering a shape or hashing its keys.
+fn admit_fields<'a>(
+    work: Option<&SchemaWork>,
+    fields: impl Iterator<Item = &'a str>,
+) -> Result<(), LibraryDefinitionError> {
+    if work.is_some() {
+        for field in fields {
+            admit_definition_work(work, field.len().saturating_add(1))?;
+        }
+    }
+    Ok(())
+}
+
+fn admit_definition_work(
+    work: Option<&SchemaWork>,
+    steps: usize,
+) -> Result<(), LibraryDefinitionError> {
+    if work.is_none_or(|work| work.charge(steps)) {
+        Ok(())
+    } else {
+        Err(LibraryDefinitionError::WorkLimited)
+    }
+}
+
+/// The registered schemas a type uses, in the order zod meets them. A
+/// reference or a named type leaves its body to the definition-order walk.
+fn references<'a>(
+    ty: &'a TypeDescription,
+    registry: &Registry<'_>,
+    work: Option<&SchemaWork>,
+    from_component: bool,
+    out: &mut Vec<Node<'a>>,
+) -> Result<(), LibraryDefinitionError> {
+    crate::stack::grow_stack!(references(ty, registry, work, from_component, out));
+    admit_definition_work(work, 1)?;
     match ty {
         TypeDescription::Component(name) => {
+            admit_definition_work(work, name.len())?;
             if let Some(&i) = registry.last.get(name.as_str()) {
                 out.push(Node::Component(i));
             }
         }
-        TypeDescription::Action(name) => match ActionShape::of(name.as_deref()) {
-            Some(action) => {
-                if registry.registers(action) {
-                    out.push(Node::Action(action));
+        TypeDescription::Action(name) => {
+            admit_definition_work(work, name.as_ref().map_or(0, String::len))?;
+            match ActionShape::of(name.as_deref()) {
+                Some(action) => {
+                    if registry.registers(action) {
+                        out.push(Node::Action(action));
+                    }
+                }
+                None => {
+                    if let Some(&i) = name.as_deref().and_then(|n| registry.actions.get(n)) {
+                        out.push(Node::CustomAction(i));
+                    }
                 }
             }
-            None => {
-                if let Some(&i) = name.as_deref().and_then(|n| registry.actions.get(n)) {
-                    out.push(Node::CustomAction(i));
-                }
-            }
-        },
+        }
+        TypeDescription::Named(name, inner) if !name.is_empty() => {
+            admit_definition_work(work, name.len())?;
+            out.push(Node::Named(name, inner, from_component));
+        }
         TypeDescription::Array(t)
         | TypeDescription::ArrayWithMinimum(t, _)
         | TypeDescription::Default(t, _)
         | TypeDescription::Record(t)
         | TypeDescription::Nullable(t)
-        | TypeDescription::Named(_, t) => references(t, registry, out),
+        | TypeDescription::Named(_, t)
+        | TypeDescription::PromptNamed(_, t) => references(t, registry, work, from_component, out)?,
         TypeDescription::Union(options) => {
             for option in options {
-                references(option, registry, out);
+                references(option, registry, work, from_component, out)?;
             }
         }
         TypeDescription::Object(fields) => {
+            admit_fields(work, fields.iter().map(|f| f.name.as_str()))?;
             for field in in_property_order(fields, |f| &f.name) {
-                references(&field.ty, registry, out);
+                references(&field.ty, registry, work, from_component, out)?;
             }
         }
         TypeDescription::String
@@ -715,6 +848,7 @@ fn references(ty: &TypeDescription, registry: &Registry<'_>, out: &mut Vec<Node>
         | TypeDescription::Unknown
         | TypeDescription::Enum(_) => {}
     }
+    Ok(())
 }
 
 /// `{"$ref": "#/$defs/<name>"}`, the name escaped as a JSON Pointer token.
@@ -756,6 +890,7 @@ fn params_schema(params: &[FieldDefinition], registry: &Registry<'_>) -> Map<Str
             .into_iter()
             .map(|p| (p.name.as_str(), &p.ty, p.optional)),
         registry,
+        None,
     )
 }
 
@@ -779,6 +914,7 @@ fn props_schema(component: &ComponentDefinition, registry: &Registry<'_>) -> Map
             .into_iter()
             .map(|p| (p.name.as_str(), &p.ty, p.optional)),
         registry,
+        None,
     )
 }
 
@@ -788,14 +924,28 @@ fn props_schema(component: &ComponentDefinition, registry: &Registry<'_>) -> Map
 fn object_schema<'a>(
     entries: impl Iterator<Item = (&'a str, &'a TypeDescription, bool)>,
     registry: &Registry<'_>,
+    named_fields: Option<&[FieldDefinition]>,
 ) -> Map<String, Json> {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for (name, ty, optional) in entries {
-        properties.insert(name.to_owned(), type_schema(ty, registry));
-        if !optional {
+        properties.insert(
+            name.to_owned(),
+            type_schema(ty, registry, named_fields.is_some()),
+        );
+        if named_fields.is_none() && !optional {
             required.push(Json::String(name.to_owned()));
         }
+    }
+    if let Some(fields) = named_fields {
+        // Swift takes required from the declarations, including defaults,
+        // independently of how it orders or replaces property keys.
+        required.extend(
+            fields
+                .iter()
+                .filter(|f| !f.optional || f.has_default())
+                .map(|f| Json::String(f.name.clone())),
+        );
     }
     let mut schema = Map::new();
     schema.insert("type".to_owned(), "object".into());
@@ -810,9 +960,9 @@ fn object_schema<'a>(
 /// What zod writes for a type. The walk goes as deep as the type, which
 /// reading bounded (see the `library_definition` module docs), growing the
 /// stack on demand; a reference is written as a `$ref`, not followed.
-fn type_schema(ty: &TypeDescription, registry: &Registry<'_>) -> Json {
-    crate::stack::grow_stack!(type_schema(ty, registry));
-    let schema = |ty| type_schema(ty, registry);
+fn type_schema(ty: &TypeDescription, registry: &Registry<'_>, named_body: bool) -> Json {
+    crate::stack::grow_stack!(type_schema(ty, registry, named_body));
+    let schema = |ty| type_schema(ty, registry, named_body);
     match ty {
         TypeDescription::String => object([("type", "string".into())]),
         TypeDescription::Number => object([("type", "number".into())]),
@@ -844,6 +994,7 @@ fn type_schema(ty: &TypeDescription, registry: &Registry<'_>) -> Json {
                 .into_iter()
                 .map(|f| (f.name.as_str(), &f.ty, f.optional)),
             registry,
+            named_body.then_some(fields),
         )),
         TypeDescription::Record(values) => object([
             ("type", "object".into()),
@@ -864,8 +1015,8 @@ fn type_schema(ty: &TypeDescription, registry: &Registry<'_>) -> Json {
         TypeDescription::Nullable(inner) => {
             any_of(vec![schema(inner), object([("type", "null".into())])])
         }
-        // A name is for the prompt only.
-        TypeDescription::Named(_, inner) => schema(inner),
+        TypeDescription::Named(name, _) if registry.registers_named(name) => reference(name),
+        TypeDescription::Named(_, inner) | TypeDescription::PromptNamed(_, inner) => schema(inner),
         TypeDescription::Component(name) => reference(name),
         TypeDescription::Action(name) => match ActionShape::of(name.as_deref()) {
             Some(action) if registry.registers(action) => reference(action.name()),
