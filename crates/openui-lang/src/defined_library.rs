@@ -45,7 +45,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use indexmap::{IndexMap, map::Entry as MapEntry};
 use serde_json::{Map, Value as Json, json};
 
 use crate::js::{JsObject, OBJECT_PROTOTYPE_KEYS};
@@ -54,7 +53,7 @@ use crate::library_definition::{
     ActionDefinition, ComponentDefinition, FieldDefinition, FunctionDefinition, LibraryDefinition,
     LibraryDefinitionError, PropDefinition, TypeDescription, check_references, in_property_order,
 };
-use crate::named_definition::SchemaComparison;
+use crate::named_definition::{ActionNames, SchemaComparison, SchemaShapes};
 use crate::signature::{Entry, call_signature, enum_words};
 use crate::{
     CallKind, Library, Limits, PromptError, generate_prompt_with_limits,
@@ -160,7 +159,7 @@ pub fn create_library_with_limits(
         components,
     };
     let work = SchemaWork::new(limits.work_for(limits.program_size()));
-    library.definition_order(&library.registry(), Some(&work))?;
+    library.definition_order(&mut library.registry(), Some(&work))?;
     Ok(library)
 }
 
@@ -179,7 +178,11 @@ impl DefinedLibrary {
     /// Upstream's `toJSONSchema()`: the library's JSON Schema, keys in the
     /// order zod writes them.
     pub fn to_json_schema(&self) -> Json {
-        let registry = self.registry();
+        let mut registry = self.registry();
+        // Construction admitted these walks on the same immutable definition.
+        let order = self
+            .definition_order(&mut registry, None)
+            .expect("the definition order was checked when the library was built");
         let mut properties = Map::new();
         let mut required = Vec::new();
         for component in self.components() {
@@ -196,11 +199,7 @@ impl DefinedLibrary {
             properties.insert(component.name.clone(), reference(&component.name));
         }
         let mut defs = Map::new();
-        // Construction admitted this walk on the same immutable definition.
-        for node in self
-            .definition_order(&registry, None)
-            .expect("the definition order was checked when the library was built")
-        {
+        for node in order {
             match node {
                 Node::Component(i) => {
                     let Some(component) = self.definition.components.get(i) else {
@@ -520,6 +519,7 @@ impl DefinedLibrary {
         Registry {
             last,
             named: true,
+            inline_action_types: HashSet::new(),
             record: self.components().map(|c| c.name.as_str()).collect(),
             actions: (self.definition.actions.iter().enumerate())
                 .map(|(i, a)| (a.name.as_str(), i))
@@ -527,15 +527,50 @@ impl DefinedLibrary {
         }
     }
 
+    fn definition_order<'a>(
+        &'a self,
+        registry: &mut Registry<'a>,
+        work: Option<&SchemaWork>,
+    ) -> Result<Vec<Node<'a>>, LibraryDefinitionError> {
+        if self.definition.actions.is_empty() {
+            return self.walk_definitions(registry, work, work.is_some(), None);
+        }
+
+        // The standalone call schemas use the plain registry. Inside a
+        // reached action's $defs entry, a tag can share a definition only
+        // when its projected body agrees with that definition.
+        let unlimited = SchemaWork::new(usize::MAX);
+        let budget = work.unwrap_or(&unlimited);
+        let mut component_types = HashMap::new();
+        let reachable =
+            self.walk_definitions(registry, Some(budget), true, Some(&mut component_types))?;
+        let mut shapes = SchemaShapes::default();
+        let mut action_names = ActionNames::new(component_types);
+        admit_definition_work(Some(budget), reachable.len())?;
+        for node in reachable {
+            if let Node::CustomAction(i) = node {
+                let params = &self.definition.actions[i].params;
+                admit_fields(Some(budget), params.iter().map(|p| p.name.as_str()))?;
+                for param in in_property_order(params, |p| &p.name) {
+                    shapes.type_shape(&param.ty, registry, budget, Some(&mut action_names))?;
+                }
+            }
+        }
+        registry.inline_action_types = action_names.inline;
+        self.walk_definitions(registry, work, false, None)
+    }
+
     /// The registered schemas in the order zod first meets them: depth first
     /// from the record's components in order, each one's references in the
     /// order its props hold them. Each node's references are listed once,
     /// when it is first met, and the walk keeps its own stack, so this is
     /// linear in the library's size whatever its references' shape.
-    fn definition_order<'a>(
+    fn walk_definitions<'a>(
         &'a self,
         registry: &Registry<'_>,
         work: Option<&SchemaWork>,
+        validate: bool,
+        mut component_types: Option<&mut HashMap<&'a str, &'a TypeDescription>>,
     ) -> Result<Vec<Node<'a>>, LibraryDefinitionError> {
         let count = self.definition.components.len();
         let actions = self.definition.actions.len();
@@ -543,7 +578,9 @@ impl DefinedLibrary {
         let mut seen_components = vec![false; count];
         let mut seen_actions = [false; 3];
         let mut seen_custom = vec![false; actions];
-        let mut named = IndexMap::<&str, Option<&TypeDescription>>::new();
+        let planning = component_types.is_some();
+        let mut named = HashSet::new();
+        let mut component_named = HashMap::<&str, &TypeDescription>::new();
         let mut comparison = SchemaComparison::default();
         let mut order = Vec::new();
         let mut stack = Vec::<std::vec::IntoIter<Node<'a>>>::new();
@@ -557,42 +594,39 @@ impl DefinedLibrary {
                     // types found in component props, including nested names.
                     admit_definition_work(work, name.len().saturating_add(1))?;
                     let mut edges = Vec::new();
-                    let mut first_component_use = false;
-                    let registered = registry.registers_named(name);
-                    let (first_use, component_type) = match named.entry(name) {
-                        MapEntry::Occupied(entry) => (false, entry.into_mut()),
-                        MapEntry::Vacant(entry) => (true, entry.insert(None)),
-                    };
-                    if let Some(work) = work
-                        && from_component
-                    {
-                        if registry.last.contains_key(name) {
+                    let registered =
+                        registry.named_reference(name, inner) && (!planning || from_component);
+                    let first_use = registered && named.insert(name);
+                    if validate && from_component {
+                        let work = work.expect("validation has a work allowance");
+                        if registry.named_component_collision(name) {
                             return Err(LibraryDefinitionError::NamedTypeComponentCollision {
                                 name: name.to_owned(),
                             });
                         }
-                        match *component_type {
-                            Some(first) => {
-                                if !comparison.same_schema(first, inner, work, |name, inner| {
-                                    if registered {
+                        if registered {
+                            if let Some(&first) = component_named.get(name) {
+                                comparison.compare(
+                                    (name, first),
+                                    inner,
+                                    registry,
+                                    work,
+                                    |name, inner| {
                                         edges.push(Node::Named(name, inner, true));
-                                    }
-                                })? {
-                                    return Err(LibraryDefinitionError::NamedTypeCollision {
-                                        name: name.to_owned(),
-                                    });
+                                    },
+                                )?;
+                            } else {
+                                component_named.insert(name, inner);
+                                if let Some(types) = &mut component_types {
+                                    types.insert(name, inner);
                                 }
-                            }
-                            None => {
-                                *component_type = Some(inner);
-                                first_component_use = true;
                             }
                         }
                     }
-                    if first_use && registered {
+                    if first_use {
                         order.push(node);
                     }
-                    if first_use || first_component_use || !registered {
+                    if first_use || !registered {
                         references(inner, registry, work, from_component, &mut edges)?;
                     }
                     return Ok(edges);
@@ -642,7 +676,7 @@ impl DefinedLibrary {
 }
 
 /// What a name refers to, as upstream's registry and component record say.
-struct Registry<'a> {
+pub(crate) struct Registry<'a> {
     /// Each component name's last component, the one a reference means.
     last: HashMap<&'a str, usize>,
     /// The names the component record has (all but `__proto__`).
@@ -651,6 +685,7 @@ struct Registry<'a> {
     actions: HashMap<&'a str, usize>,
     /// Standalone call schemas use the plain metadata registry.
     named: bool,
+    inline_action_types: HashSet<*const TypeDescription>,
 }
 
 impl Registry<'_> {
@@ -660,12 +695,36 @@ impl Registry<'_> {
         !self.record.contains(action.name())
     }
 
-    fn registers_named(&self, name: &str) -> bool {
+    pub(crate) fn named_component_collision(&self, name: &str) -> bool {
+        // Both the component and the tag with an empty name are inline.
+        !name.is_empty() && self.last.contains_key(name)
+    }
+
+    pub(crate) fn registers_named(&self, name: &str) -> bool {
         self.named
             && !name.is_empty()
             && !self.last.contains_key(name)
             && !self.actions.contains_key(name)
             && !matches!(name, "ActionExpression" | "OpenUrl" | "ToAssistant")
+    }
+
+    pub(crate) fn named_reference(&self, name: &str, inner: &TypeDescription) -> bool {
+        self.registers_named(name)
+            && !self
+                .inline_action_types
+                .contains(&std::ptr::from_ref(inner))
+    }
+
+    pub(crate) fn type_reference<'a>(&self, ty: &'a TypeDescription) -> Option<&'a str> {
+        match ty {
+            TypeDescription::Named(name, inner) if self.named_reference(name, inner) => Some(name),
+            TypeDescription::Component(name) => Some(name),
+            TypeDescription::Action(name) => match ActionShape::of(name.as_deref()) {
+                Some(action) => self.registers(action).then(|| action.name()),
+                None => name.as_deref(),
+            },
+            _ => None,
+        }
     }
 }
 
@@ -682,15 +741,15 @@ enum Node<'a> {
 }
 
 /// The built-in action shapes, upstream's `ACTION_DEFS`.
-#[derive(Clone, Copy)]
-enum ActionShape {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ActionShape {
     Expression = 0,
     OpenUrl = 1,
     ToAssistant = 2,
 }
 
 impl ActionShape {
-    fn of(name: Option<&str>) -> Option<ActionShape> {
+    pub(crate) fn of(name: Option<&str>) -> Option<ActionShape> {
         match name {
             None => Some(ActionShape::Expression),
             Some("OpenUrl") => Some(ActionShape::OpenUrl),
@@ -763,7 +822,7 @@ fn to_assistant_data() -> Json {
 }
 
 /// Pay before ordering a shape or hashing its keys.
-fn admit_fields<'a>(
+pub(crate) fn admit_fields<'a>(
     work: Option<&SchemaWork>,
     fields: impl Iterator<Item = &'a str>,
 ) -> Result<(), LibraryDefinitionError> {
@@ -775,7 +834,7 @@ fn admit_fields<'a>(
     Ok(())
 }
 
-fn admit_definition_work(
+pub(crate) fn admit_definition_work(
     work: Option<&SchemaWork>,
     steps: usize,
 ) -> Result<(), LibraryDefinitionError> {
@@ -819,7 +878,7 @@ fn references<'a>(
                 }
             }
         }
-        TypeDescription::Named(name, inner) if !name.is_empty() => {
+        TypeDescription::Named(name, inner) => {
             admit_definition_work(work, name.len())?;
             out.push(Node::Named(name, inner, from_component));
         }
@@ -828,7 +887,6 @@ fn references<'a>(
         | TypeDescription::Default(t, _)
         | TypeDescription::Record(t)
         | TypeDescription::Nullable(t)
-        | TypeDescription::Named(_, t)
         | TypeDescription::PromptNamed(_, t) => references(t, registry, work, from_component, out)?,
         TypeDescription::Union(options) => {
             for option in options {
@@ -962,6 +1020,9 @@ fn object_schema<'a>(
 /// stack on demand; a reference is written as a `$ref`, not followed.
 fn type_schema(ty: &TypeDescription, registry: &Registry<'_>, named_body: bool) -> Json {
     crate::stack::grow_stack!(type_schema(ty, registry, named_body));
+    if let Some(name) = registry.type_reference(ty) {
+        return reference(name);
+    }
     let schema = |ty| type_schema(ty, registry, named_body);
     match ty {
         TypeDescription::String => object([("type", "string".into())]),
@@ -1015,16 +1076,11 @@ fn type_schema(ty: &TypeDescription, registry: &Registry<'_>, named_body: bool) 
         TypeDescription::Nullable(inner) => {
             any_of(vec![schema(inner), object([("type", "null".into())])])
         }
-        TypeDescription::Named(name, _) if registry.registers_named(name) => reference(name),
         TypeDescription::Named(_, inner) | TypeDescription::PromptNamed(_, inner) => schema(inner),
-        TypeDescription::Component(name) => reference(name),
-        TypeDescription::Action(name) => match ActionShape::of(name.as_deref()) {
-            Some(action) if registry.registers(action) => reference(action.name()),
-            Some(action) => action.schema(),
-            // A library action, registered under its name; create_library
-            // refused any other name and the empty one.
-            None => reference(name.as_deref().unwrap_or_default()),
-        },
+        TypeDescription::Component(_) => unreachable!("component reference"),
+        TypeDescription::Action(name) => ActionShape::of(name.as_deref())
+            .expect("unregistered built-in action shape")
+            .schema(),
     }
 }
 

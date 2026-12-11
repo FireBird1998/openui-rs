@@ -63,5 +63,26 @@
     "definition": {"components": [{"name": "Page", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "N", "type": {"kind": "array", "items": {"kind": "named", "name": "Inner", "type": {"kind": "string"}}}}}, {"name": "later", "type": {"kind": "named", "name": "N", "type": {"kind": "array", "items": {"kind": "named", "name": "Inner", "type": {"kind": "number"}}}}}]}], "root": "Page"},
     "message": "Two different types are named \"Inner\" (@OpenUIName); give one of them another name",
     "expected": "refused"
+  },
+  {
+    "name": "different-inline-empty-types",
+    "tag": "",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "named", "name": "", "type": {"kind": "string"}}}]}}}, {"name": "later", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "named", "name": "", "type": {"kind": "number"}}}]}}}]}], "root": "C"},
+    "message": "Two different types are named \"\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "custom-action-and-inline-tag-with-same-name",
+    "tag": "X",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "action", "name": "Copy"}}]}}}, {"name": "later", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "named", "name": "Copy", "type": {"kind": "string"}}}]}}}]}], "root": "C", "actions": [{"name": "Copy", "description": "", "params": []}]},
+    "message": "Two different types are named \"X\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
+  },
+  {
+    "name": "builtin-action-and-inline-tag-with-same-name",
+    "tag": "X",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "first", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "action"}}]}}}, {"name": "later", "type": {"kind": "named", "name": "X", "type": {"kind": "object", "fields": [{"name": "f", "type": {"kind": "named", "name": "ActionExpression", "type": {"kind": "string"}}}]}}}]}], "root": "C"},
+    "message": "Two different types are named \"X\" (@OpenUIName); give one of them another name",
+    "expected": "refused"
   }
 ]

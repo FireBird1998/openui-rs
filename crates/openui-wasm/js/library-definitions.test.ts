@@ -79,7 +79,7 @@ test('every sample gives upstream\'s schema and spec text, or its error as Inval
 });
 
 test('named type collisions reach the binding as InvalidJson', () => {
-  expect(namedRefusals.length).toBe(8);
+  expect(namedRefusals.length).toBe(11);
   for (const { definition, message } of namedRefusals) {
     expect(kind(() => define(definition), 'InvalidJson').message).toBe(message);
   }

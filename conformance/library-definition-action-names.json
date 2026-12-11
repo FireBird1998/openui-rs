@@ -1,0 +1,17 @@
+[
+  {
+    "name": "component-and-action-name-conflict",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "a", "type": {"kind": "named", "name": "X", "type": {"kind": "string"}}}, {"name": "go", "type": {"kind": "action", "name": "Copy"}}]}], "root": "C", "actions": [{"name": "Copy", "description": "", "params": [{"name": "q", "type": {"kind": "named", "name": "X", "type": {"kind": "number"}}}]}]},
+    "schema_at": {"/$defs/C/properties/a": {"$ref": "#/$defs/X"}, "/$defs/X": {"type": "string"}, "/$defs/Copy/properties/params/properties/q": {"type": "number"}, "/actions/Copy/params/properties/q": {"type": "number"}}
+  },
+  {
+    "name": "two-actions-name-conflict",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "a", "type": {"kind": "action", "name": "A"}}, {"name": "b", "type": {"kind": "action", "name": "B"}}]}], "root": "C", "actions": [{"name": "A", "description": "", "params": [{"name": "p", "type": {"kind": "named", "name": "X", "type": {"kind": "string"}}}]}, {"name": "B", "description": "", "params": [{"name": "q", "type": {"kind": "named", "name": "X", "type": {"kind": "number"}}}]}]},
+    "schema_at": {"/$defs/X": {"type": "string"}, "/$defs/A/properties/params/properties/p": {"$ref": "#/$defs/X"}, "/actions/A/params/properties/p": {"type": "string"}, "/$defs/B/properties/params/properties/q": {"type": "number"}, "/actions/B/params/properties/q": {"type": "number"}}
+  },
+  {
+    "name": "action-reached-before-conflicting-component-tag",
+    "definition": {"components": [{"name": "C", "description": "", "props": [{"name": "go", "type": {"kind": "action", "name": "Copy"}}, {"name": "a", "type": {"kind": "named", "name": "X", "type": {"kind": "string"}}}]}], "root": "C", "actions": [{"name": "Copy", "description": "", "params": [{"name": "q", "type": {"kind": "named", "name": "X", "type": {"kind": "number"}}}]}]},
+    "schema_at": {"/$defs/C/properties/a": {"$ref": "#/$defs/X"}, "/$defs/X": {"type": "string"}, "/$defs/Copy/properties/params/properties/q": {"type": "number"}, "/actions/Copy/params/properties/q": {"type": "number"}}
+  }
+]
