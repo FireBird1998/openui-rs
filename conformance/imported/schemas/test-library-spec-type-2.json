@@ -1,0 +1,20 @@
+{
+ "properties": {
+  "Box": {
+   "$ref": "#/$defs/Box"
+  }
+ },
+ "$defs": {
+  "Box": {
+   "properties": {
+    "width": {
+     "type": [
+      "number",
+      "string"
+     ]
+    }
+   },
+   "required": []
+  }
+ }
+}

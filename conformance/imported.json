@@ -19,6 +19,10 @@
   "test-extend-4": "imported/schemas/test-extend-4.json",
   "test-functions": "imported/schemas/test-functions.json",
   "test-functions-2": "imported/schemas/test-functions-2.json",
+  "test-library-spec-type": "imported/schemas/test-library-spec-type.json",
+  "test-library-spec-type-2": "imported/schemas/test-library-spec-type-2.json",
+  "test-library-spec-type-3": "imported/schemas/test-library-spec-type-3.json",
+  "test-library-spec-type-4": "imported/schemas/test-library-spec-type-4.json",
   "test-library": "imported/schemas/test-library.json",
   "test-library-2": "imported/schemas/test-library-2.json",
   "test-materialize-validation": "imported/schemas/test-materialize-validation.json",
@@ -565,6 +569,38 @@
    "source": "reference-test",
    "origin": "packages/lang-core/src/runtime/__tests__/functions.test.ts",
    "root": "Text"
+  },
+  {
+   "name": "test/library-spec-type-01",
+   "schema": "test-library-spec-type",
+   "file": "imported/cases/test/library-spec-type-01.oui",
+   "source": "reference-test",
+   "origin": "packages/lang-core/src/parser/__tests__/library-spec-type.test.ts",
+   "root": "Box"
+  },
+  {
+   "name": "test/library-spec-type-02",
+   "schema": "test-library-spec-type-2",
+   "file": "imported/cases/test/library-spec-type-02.oui",
+   "source": "reference-test",
+   "origin": "packages/lang-core/src/parser/__tests__/library-spec-type.test.ts",
+   "root": "Box"
+  },
+  {
+   "name": "test/library-spec-type-03",
+   "schema": "test-library-spec-type-3",
+   "file": "imported/cases/test/library-spec-type-03.oui",
+   "source": "reference-test",
+   "origin": "packages/lang-core/src/parser/__tests__/library-spec-type.test.ts",
+   "root": "Box"
+  },
+  {
+   "name": "test/library-spec-type-04",
+   "schema": "test-library-spec-type-4",
+   "file": "imported/cases/test/library-spec-type-04.oui",
+   "source": "reference-test",
+   "origin": "packages/lang-core/src/parser/__tests__/library-spec-type.test.ts",
+   "root": "Box"
   },
   {
    "name": "test/library-01",
@@ -3248,20 +3284,6 @@
    "origin": "docs/content/docs/openui-lang/whats-new.mdx"
   },
   {
-   "name": "docs/integrations-open-webui-01",
-   "schema": "bench",
-   "file": "imported/cases/docs/integrations-open-webui-01.oui",
-   "source": "docs",
-   "origin": "docs/content/integrations/open-webui.mdx"
-  },
-  {
-   "name": "docs/integrations-open-webui-02",
-   "schema": "bench",
-   "file": "imported/cases/docs/integrations-open-webui-02.oui",
-   "source": "docs",
-   "origin": "docs/content/integrations/open-webui.mdx"
-  },
-  {
    "name": "examples/react-native-library-01",
    "schema": "bench",
    "file": "imported/cases/examples/react-native-library-01.oui",
@@ -3528,6 +3550,20 @@
    "origin": "examples/harnesses/grok-build/src/lib/grok-build-stream.test.ts"
   },
   {
+   "name": "examples/grok-build-grok-build-stream-test-09",
+   "schema": "bench",
+   "file": "imported/cases/examples/grok-build-grok-build-stream-test-09.oui",
+   "source": "examples",
+   "origin": "examples/harnesses/grok-build/src/lib/grok-build-stream.test.ts"
+  },
+  {
+   "name": "examples/grok-build-grok-build-stream-test-10",
+   "schema": "bench",
+   "file": "imported/cases/examples/grok-build-grok-build-stream-test-10.oui",
+   "source": "examples",
+   "origin": "examples/harnesses/grok-build/src/lib/grok-build-stream.test.ts"
+  },
+  {
    "name": "examples/grok-build-openui-output-01",
    "schema": "bench",
    "file": "imported/cases/examples/grok-build-openui-output-01.oui",
@@ -3538,6 +3574,13 @@
    "name": "examples/grok-build-openui-output-02",
    "schema": "bench",
    "file": "imported/cases/examples/grok-build-openui-output-02.oui",
+   "source": "examples",
+   "origin": "examples/harnesses/grok-build/src/lib/openui-output.ts"
+  },
+  {
+   "name": "examples/grok-build-openui-output-03",
+   "schema": "bench",
+   "file": "imported/cases/examples/grok-build-openui-output-03.oui",
    "source": "examples",
    "origin": "examples/harnesses/grok-build/src/lib/openui-output.ts"
   },

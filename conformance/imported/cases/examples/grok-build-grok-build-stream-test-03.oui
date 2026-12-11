@@ -1,2 +1,2 @@
-root = Stack([answer])
-answer = TextContent('literal ) root = Stack([])')
+root = Col([answer])
+answer = Text('literal ) root = Col([])')

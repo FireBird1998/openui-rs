@@ -1,1 +1,1 @@
-root = Stack([summary])
+root = Col([summary])

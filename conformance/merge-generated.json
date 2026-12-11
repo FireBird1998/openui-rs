@@ -6071,6 +6071,102 @@
    "source": "generated"
   },
   {
+   "name": "gen/test/library-spec-type-01/add",
+   "existingCase": "test/library-spec-type-01",
+   "patch": "added = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-01/fenced",
+   "existingCase": "test/library-spec-type-01",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-01/replay",
+   "existingCase": "test/library-spec-type-01",
+   "patch": "root = Box(\"50%\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-01/onto-nothing",
+   "existing": "",
+   "patchCase": "test/library-spec-type-01",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-02/add",
+   "existingCase": "test/library-spec-type-02",
+   "patch": "added = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-02/fenced",
+   "existingCase": "test/library-spec-type-02",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-02/replay",
+   "existingCase": "test/library-spec-type-02",
+   "patch": "root = Box(\"50%\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-02/onto-nothing",
+   "existing": "",
+   "patchCase": "test/library-spec-type-02",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-03/add",
+   "existingCase": "test/library-spec-type-03",
+   "patch": "added = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-03/fenced",
+   "existingCase": "test/library-spec-type-03",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-03/replay",
+   "existingCase": "test/library-spec-type-03",
+   "patch": "root = Box({kind: \"circle\"}, \"auto\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-03/onto-nothing",
+   "existing": "",
+   "patchCase": "test/library-spec-type-03",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-04/add",
+   "existingCase": "test/library-spec-type-04",
+   "patch": "added = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-04/fenced",
+   "existingCase": "test/library-spec-type-04",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-04/replay",
+   "existingCase": "test/library-spec-type-04",
+   "patch": "root = Box({kind: \"circle\"}, \"auto\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/test/library-spec-type-04/onto-nothing",
+   "existing": "",
+   "patchCase": "test/library-spec-type-04",
+   "source": "generated"
+  },
+  {
    "name": "gen/test/library-01/add",
    "existingCase": "test/library-01",
    "patch": "added = Text(\"Added\")",
@@ -17698,13 +17794,13 @@
   {
    "name": "gen/examples/conversational-analytics-prompt-01/edit",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "header = CardHeader(\"Edited\", \"Positive: Driver A faster; negative: Driver B faster. Illustrative values.\")",
+   "patch": "header = Title(\"Edited\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/conversational-analytics-prompt-01/add",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "root = Card([added, header, chart, followUps])\nadded = CardHeader(\"Added\")",
+   "patch": "root = Col([added, Card([header, note, chart]), followUps])\nadded = Title(\"Added\")",
    "source": "generated"
   },
   {
@@ -17716,26 +17812,26 @@
   {
    "name": "gen/examples/conversational-analytics-prompt-01/drop-child",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "root = Card([chart, followUps])",
+   "patch": "root = Col([Card([note, chart]), followUps])",
    "source": "generated"
   },
   {
    "name": "gen/examples/conversational-analytics-prompt-01/fenced",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "Here's the update:\n\n```openui-lang\nheader = CardHeader(\"Edited\", \"Positive: Driver A faster; negative: Driver B faster. Illustrative values.\")\nchart = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nheader = Title(\"Edited\")\nchart = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
    "name": "gen/examples/conversational-analytics-prompt-01/root-header",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "header = CardHeader(\"Edited\", \"Positive: Driver A faster; negative: Driver B faster. Illustrative values.\")",
+   "patch": "header = Title(\"Edited\")",
    "rootId": "header",
    "source": "generated"
   },
   {
    "name": "gen/examples/conversational-analytics-prompt-01/replay",
    "existingCase": "examples/conversational-analytics-prompt-01",
-   "patch": "root = Card([header, chart, followUps])\nheader = CardHeader(\"Driver comparison\", \"Positive: Driver A faster; negative: Driver B faster. Illustrative values.\")\nchart = LineChart([\"1\", \"2\", \"3\"], [Series(\"Driver B minus Driver A\", [0.9, 0.2, -0.2])], \"linear\", \"Lap\", \"Lap time difference (seconds)\")\nfollowUps = FollowUpBlock([FollowUpItem(\"Compare their final ten laps\"), FollowUpItem(\"Add a third driver\")])\n",
+   "patch": "root = Col([Card([header, note, chart]), followUps])\nheader = Title(\"Driver comparison\")\nnote = Text(\"Positive: Driver A faster; negative: Driver B faster. Illustrative values. Lap time difference in seconds.\")\nchart = Chart(\"line\", [{Lap: \"1\", \"Driver B minus Driver A (seconds)\": 0.9}, {Lap: \"2\", \"Driver B minus Driver A (seconds)\": 0.2}, {Lap: \"3\", \"Driver B minus Driver A (seconds)\": -0.2}], \"Lap\", [\"Driver B minus Driver A (seconds)\"])\nfollowUps = Col([Button(\"Compare their final ten laps\", @ToAssistant(\"Compare their final ten laps\"), \"outline\"), Button(\"Add a third driver\", @ToAssistant(\"Add a third driver\"), \"outline\")])\n",
    "source": "generated"
   },
   {
@@ -17747,13 +17843,13 @@
   {
    "name": "gen/examples/document-comparison-prompt-01/edit",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "header = CardHeader(\"Edited\", \"Company A report · Company B report\")",
+   "patch": "header = Title(\"Edited\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-01/add",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "root = Card([added, header, table, chart, gap, followUps], sources)\nadded = CardHeader(\"Added\")",
+   "patch": "root = Col([added, Card([header, table, chart, gap]), sources, followUps])\nadded = Title(\"Added\")",
    "source": "generated"
   },
   {
@@ -17765,26 +17861,26 @@
   {
    "name": "gen/examples/document-comparison-prompt-01/drop-child",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "root = Card([table, chart, gap, followUps], sources)",
+   "patch": "root = Col([Card([table, chart, gap]), sources, followUps])",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-01/fenced",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "Here's the update:\n\n```openui-lang\nheader = CardHeader(\"Edited\", \"Company A report · Company B report\")\ngap = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nheader = Title(\"Edited\")\ngap = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-01/root-header",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "header = CardHeader(\"Edited\", \"Company A report · Company B report\")",
+   "patch": "header = Title(\"Edited\")",
    "rootId": "header",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-01/replay",
    "existingCase": "examples/document-comparison-prompt-01",
-   "patch": "root = Card([header, table, chart, gap, followUps], sources)\nheader = CardHeader(\"Revenue, latest fiscal year\", \"Company A report · Company B report\")\ntable = Table([Col(\"Criterion\", [\"Revenue\", \"Revenue growth\"]), Col(\"Company A\", [\"$10.0 billion (p. 12)\", \"Up 5% (p. 12)\"]), Col(\"Company B\", [\"$8.0 billion (p. 40)\", \"Not found\"])])\nchart = HorizontalBarChart([\"Company A\", \"Company B\"], [Series(\"Revenue (USD billions)\", [10.0, 8.0])], \"grouped\", \"USD billions\", \"Company\")\ngap = Callout(\"info\", \"Growth not reported\", \"Company B's report does not state revenue growth, so it is left out of the comparison.\")\nfollowUps = FollowUpBlock([FollowUpItem(\"Add operating income\"), FollowUpItem(\"Break down revenue by segment\")])\nsources = [{title: \"“Revenue for the fiscal year was $10.0 billion, up 5% from a year ago.”\", sourceName: \"Company A · Page 12\", url: \"https://example.com/company-a.pdf#page=12\"}, {title: \"“Net revenue was $8.0 billion in 2025.”\", sourceName: \"Company B · Page 40\", url: \"https://example.com/company-b.pdf#page=40\"}]\n",
+   "patch": "root = Col([Card([header, table, chart, gap]), sources, followUps])\nheader = Title(\"Revenue, latest fiscal year · Company A and Company B\")\ntable = Table([\"Criterion\", \"Company A\", \"Company B\"], [[\"Revenue\", \"$10.0 billion (p. 12)\", \"$8.0 billion (p. 40)\"], [\"Revenue growth\", \"Up 5% (p. 12)\", \"Not found\"]])\nchart = Chart(\"bar\", [{Company: \"Company A\", \"Revenue (USD billions)\": 10.0}, {Company: \"Company B\", \"Revenue (USD billions)\": 8.0}], \"Company\", [\"Revenue (USD billions)\"])\ngap = Text(\"Growth not reported: Company B's report does not state revenue growth, so it is left out of the comparison.\")\nfollowUps = Col([Button(\"Add operating income\", @ToAssistant(\"Add operating income\"), \"outline\"), Button(\"Break down revenue by segment\", @ToAssistant(\"Break down revenue by segment\"), \"outline\")])\nsources = Col([Title(\"Sources\", \"sm\"), Card([Quote(\"Revenue for the fiscal year was $10.0 billion, up 5% from a year ago.\", \"Company A · Page 12\"), Link(\"Company A · Page 12\", \"https://example.com/company-a.pdf#page=12\")]), Card([Quote(\"Net revenue was $8.0 billion in 2025.\", \"Company B · Page 40\"), Link(\"Company B · Page 40\", \"https://example.com/company-b.pdf#page=40\")])])\n",
    "source": "generated"
   },
   {
@@ -17796,13 +17892,13 @@
   {
    "name": "gen/examples/document-comparison-prompt-02/edit",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "header = CardHeader(\"Edited\", \"Company A report · Company B report\")",
+   "patch": "header = Title(\"Edited\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-02/add",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "root = Card([added, header, trend, breakdown, parts, note, followUps], sources)\nadded = CardHeader(\"Added\")",
+   "patch": "root = Col([added, Card([header, trend, breakdown, parts, note]), sources, followUps])\nadded = Title(\"Added\")",
    "source": "generated"
   },
   {
@@ -17814,26 +17910,26 @@
   {
    "name": "gen/examples/document-comparison-prompt-02/drop-child",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "root = Card([trend, breakdown, parts, note, followUps], sources)",
+   "patch": "root = Col([Card([trend, breakdown, parts, note]), sources, followUps])",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-02/fenced",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "Here's the update:\n\n```openui-lang\nheader = CardHeader(\"Edited\", \"Company A report · Company B report\")\nparts = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nheader = Title(\"Edited\")\nparts = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-02/root-header",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "header = CardHeader(\"Edited\", \"Company A report · Company B report\")",
+   "patch": "header = Title(\"Edited\")",
    "rootId": "header",
    "source": "generated"
   },
   {
    "name": "gen/examples/document-comparison-prompt-02/replay",
    "existingCase": "examples/document-comparison-prompt-02",
-   "patch": "root = Card([header, trend, breakdown, parts, note, followUps], sources)\nheader = CardHeader(\"Revenue trend and segments\", \"Company A report · Company B report\")\ntrend = LineChart([\"2023\", \"2024\", \"2025\"], [Series(\"Company A\", [8.1, 9.5, 10.0]), Series(\"Company B\", [7.2, 7.9, 8.0])], \"linear\", \"Fiscal year\", \"Revenue (USD billions)\")\nbreakdown = HorizontalBarChart([\"Company A · Data center\", \"Company A · Client\", \"Company B · Client\", \"Company B · Data center\", \"Company B · Embedded\"], [Series(\"Revenue (USD billions)\", [6.0, 4.0, 4.1, 3.1, 0.8])], \"grouped\", \"Revenue (USD billions)\", \"Segment\")\nparts = Table([Col(\"Company\", [\"Company A\", \"Company A\", \"Company B\", \"Company B\", \"Company B\"]), Col(\"Segment\", [\"Data center\", \"Client\", \"Client\", \"Data center\", \"Embedded\"]), Col(\"Revenue\", [\"$6.0 billion (p. 47)\", \"$4.0 billion (p. 47)\", \"$4.1 billion (p. 55)\", \"$3.1 billion (p. 55)\", \"$0.8 billion (p. 55)\"])])\nnote = Callout(\"warning\", \"Segments differ\", \"Each company defines its own segments, so compare totals and shares rather than segment names.\")\nfollowUps = FollowUpBlock([FollowUpItem(\"Compare operating margin\"), FollowUpItem(\"Which segment grew fastest?\")])\nsources = [{title: \"“Revenue was $10.0 billion, $9.5 billion, and $8.1 billion in fiscal 2025, 2024, and 2023.”\", sourceName: \"Company A · Page 45\", url: \"https://example.com/company-a.pdf#page=45\"}, {title: \"“Net revenue was $8.0 billion in 2025 and $7.9 billion in 2024.”\", sourceName: \"Company B · Page 52\", url: \"https://example.com/company-b.pdf#page=52\"}, {title: \"“Data center revenue was $6.0 billion.”\", sourceName: \"Company A · Page 47\", url: \"https://example.com/company-a.pdf#page=47\"}, {title: \"“Client segment revenue was $4.1 billion.”\", sourceName: \"Company B · Page 55\", url: \"https://example.com/company-b.pdf#page=55\"}]\n",
+   "patch": "root = Col([Card([header, trend, breakdown, parts, note]), sources, followUps])\nheader = Title(\"Revenue trend and segments · Company A and Company B\")\ntrend = Chart(\"line\", [{\"Fiscal year\": \"2024\", \"Company A\": 9.5, \"Company B\": 7.9}, {\"Fiscal year\": \"2025\", \"Company A\": 10.0, \"Company B\": 8.0}], \"Fiscal year\", [\"Company A\", \"Company B\"])\nbreakdown = Chart(\"bar\", [{Segment: \"Company A · Data center\", \"Revenue (USD billions)\": 6.0}, {Segment: \"Company A · Client\", \"Revenue (USD billions)\": 4.0}, {Segment: \"Company B · Client\", \"Revenue (USD billions)\": 4.1}, {Segment: \"Company B · Data center\", \"Revenue (USD billions)\": 3.1}, {Segment: \"Company B · Embedded\", \"Revenue (USD billions)\": 0.8}], \"Segment\", [\"Revenue (USD billions)\"])\nparts = Table([\"Company\", \"Segment\", \"Revenue\"], [[\"Company A\", \"Data center\", \"$6.0 billion (p. 47)\"], [\"Company A\", \"Client\", \"$4.0 billion (p. 47)\"], [\"Company B\", \"Client\", \"$4.1 billion (p. 55)\"], [\"Company B\", \"Data center\", \"$3.1 billion (p. 55)\"], [\"Company B\", \"Embedded\", \"$0.8 billion (p. 55)\"]])\nnote = Text(\"Revenue in USD billions. The trend uses shared years 2024–2025; only Company A reports 2023 ($8.1 billion, p. 45). Segments differ: each company defines its own segments, so compare totals and shares rather than segment names.\")\nfollowUps = Col([Button(\"Compare operating margin\", @ToAssistant(\"Compare operating margin\"), \"outline\"), Button(\"Which segment grew fastest?\", @ToAssistant(\"Which segment grew fastest?\"), \"outline\")])\nsources = Col([Title(\"Sources\", \"sm\"), Card([Quote(\"Revenue was $10.0 billion, $9.5 billion, and $8.1 billion in fiscal 2025, 2024, and 2023.\", \"Company A · Page 45\"), Link(\"Company A · Page 45\", \"https://example.com/company-a.pdf#page=45\")]), Card([Quote(\"Net revenue was $8.0 billion in 2025 and $7.9 billion in 2024.\", \"Company B · Page 52\"), Link(\"Company B · Page 52\", \"https://example.com/company-b.pdf#page=52\")]), Card([Quote(\"Revenue (USD billions): Data center 6.0; Client 4.0.\", \"Company A · Page 47\"), Link(\"Company A · Page 47\", \"https://example.com/company-a.pdf#page=47\")]), Card([Quote(\"Revenue (USD billions): Client 4.1; Data center 3.1; Embedded 0.8.\", \"Company B · Page 55\"), Link(\"Company B · Page 55\", \"https://example.com/company-b.pdf#page=55\")])])\n",
    "source": "generated"
   },
   {
@@ -18776,13 +18872,13 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-01/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-01",
-   "patch": "root = Stack([added, summary])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added, summary])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-01/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-01",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18794,7 +18890,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-01/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-01",
-   "patch": "root = Stack([summary])",
+   "patch": "root = Col([summary])",
    "source": "generated"
   },
   {
@@ -18806,13 +18902,13 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-02/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-02",
-   "patch": "root = Stack([added, header, layout])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added, header, layout])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-02/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-02",
-   "patch": "root = Stack([layout])",
+   "patch": "root = Col([layout])",
    "source": "generated"
   },
   {
@@ -18824,7 +18920,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-02/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-02",
-   "patch": "root = Stack([header, layout])",
+   "patch": "root = Col([header, layout])",
    "source": "generated"
   },
   {
@@ -18836,7 +18932,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-03/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-03",
-   "patch": "root = Stack([added, answer])\nadded = TextContent(\"Added\")",
+   "patch": "root = Col([added, answer])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
@@ -18848,7 +18944,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-03/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-03",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18860,7 +18956,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-03/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-03",
-   "patch": "root = Stack([answer])\nanswer = TextContent('literal ) root = Stack([])')",
+   "patch": "root = Col([answer])\nanswer = Text('literal ) root = Col([])')",
    "source": "generated"
   },
   {
@@ -18872,13 +18968,13 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-04/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-04",
-   "patch": "root = Stack([added, answer])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added, answer])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-04/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-04",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18890,7 +18986,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-04/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-04",
-   "patch": "root = Stack([answer])",
+   "patch": "root = Col([answer])",
    "source": "generated"
   },
   {
@@ -18902,7 +18998,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-05/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-05",
-   "patch": "root = Stack([added])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
@@ -18914,7 +19010,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-05/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-05",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18926,7 +19022,13 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-06/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-06",
-   "patch": "added = Text(\"Added\")",
+   "patch": "root = Col([added, old])\nadded = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-06/drop-child",
+   "existingCase": "examples/grok-build-grok-build-stream-test-06",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18938,7 +19040,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-06/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-06",
-   "patch": "root = NotAComponent()",
+   "patch": "root = Col([old])",
    "source": "generated"
   },
   {
@@ -18950,13 +19052,13 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-07/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-07",
-   "patch": "root = Stack([added, missing])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added, stale])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-07/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-07",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
@@ -18968,7 +19070,7 @@
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-07/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-07",
-   "patch": "root = Stack([missing])",
+   "patch": "root = Col([stale])",
    "source": "generated"
   },
   {
@@ -18978,46 +19080,27 @@
    "source": "generated"
   },
   {
-   "name": "gen/examples/grok-build-grok-build-stream-test-08/edit",
-   "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "bad = MadeUp(\"Edited\")",
-   "source": "generated"
-  },
-  {
    "name": "gen/examples/grok-build-grok-build-stream-test-08/add",
    "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "root = Stack([added, bad])\nadded = MadeUp(\"Added\")",
-   "source": "generated"
-  },
-  {
-   "name": "gen/examples/grok-build-grok-build-stream-test-08/delete",
-   "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "bad = null",
+   "patch": "root = Col([added, fake])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-08/drop-child",
    "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([])",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-08/fenced",
    "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "Here's the update:\n\n```openui-lang\nbad = MadeUp(\"Edited\")\nbad = null\n```\n\nLet me know if you'd like anything else.",
-   "source": "generated"
-  },
-  {
-   "name": "gen/examples/grok-build-grok-build-stream-test-08/root-bad",
-   "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "bad = MadeUp(\"Edited\")",
-   "rootId": "bad",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-grok-build-stream-test-08/replay",
    "existingCase": "examples/grok-build-grok-build-stream-test-08",
-   "patch": "root = Stack([bad])\nbad = MadeUp(\"nope\")",
+   "patch": "root = Col([fake])",
    "source": "generated"
   },
   {
@@ -19027,15 +19110,69 @@
    "source": "generated"
   },
   {
+   "name": "gen/examples/grok-build-grok-build-stream-test-09/add",
+   "existingCase": "examples/grok-build-grok-build-stream-test-09",
+   "patch": "added = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-09/fenced",
+   "existingCase": "examples/grok-build-grok-build-stream-test-09",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-09/replay",
+   "existingCase": "examples/grok-build-grok-build-stream-test-09",
+   "patch": "root = NotAComponent()",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-09/onto-nothing",
+   "existing": "",
+   "patchCase": "examples/grok-build-grok-build-stream-test-09",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-10/add",
+   "existingCase": "examples/grok-build-grok-build-stream-test-10",
+   "patch": "root = Col([added, missing])\nadded = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-10/drop-child",
+   "existingCase": "examples/grok-build-grok-build-stream-test-10",
+   "patch": "root = Col([])",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-10/fenced",
+   "existingCase": "examples/grok-build-grok-build-stream-test-10",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-10/replay",
+   "existingCase": "examples/grok-build-grok-build-stream-test-10",
+   "patch": "root = Col([missing])",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-grok-build-stream-test-10/onto-nothing",
+   "existing": "",
+   "patchCase": "examples/grok-build-grok-build-stream-test-10",
+   "source": "generated"
+  },
+  {
    "name": "gen/examples/grok-build-openui-output-02/add",
    "existingCase": "examples/grok-build-openui-output-02",
-   "patch": "root = Stack([added, notice])\nadded = Text(\"Added\")",
+   "patch": "root = Col([added, heading, description])\nadded = Text(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/grok-build-openui-output-02/drop-child",
    "existingCase": "examples/grok-build-openui-output-02",
-   "patch": "root = Stack([])",
+   "patch": "root = Col([description])",
    "source": "generated"
   },
   {
@@ -19047,7 +19184,7 @@
   {
    "name": "gen/examples/grok-build-openui-output-02/replay",
    "existingCase": "examples/grok-build-openui-output-02",
-   "patch": "root = Stack([notice])",
+   "patch": "root = Col([heading, description])",
    "source": "generated"
   },
   {
@@ -19057,46 +19194,70 @@
    "source": "generated"
   },
   {
+   "name": "gen/examples/grok-build-openui-output-03/add",
+   "existingCase": "examples/grok-build-openui-output-03",
+   "patch": "root = Col([added, badge, heading, description])\nadded = Text(\"Added\")",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-openui-output-03/drop-child",
+   "existingCase": "examples/grok-build-openui-output-03",
+   "patch": "root = Col([heading, description])",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-openui-output-03/fenced",
+   "existingCase": "examples/grok-build-openui-output-03",
+   "patch": "Here's the update:\n\n```openui-lang\nadded = Text(\"Added\")\n```\n\nLet me know if you'd like anything else.",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-openui-output-03/replay",
+   "existingCase": "examples/grok-build-openui-output-03",
+   "patch": "root = Col([badge, heading, description])",
+   "source": "generated"
+  },
+  {
+   "name": "gen/examples/grok-build-openui-output-03/onto-nothing",
+   "existing": "",
+   "patchCase": "examples/grok-build-openui-output-03",
+   "source": "generated"
+  },
+  {
    "name": "gen/examples/handsontable-spreadsheet-library-01/edit",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
+   "patch": "followups = Row([Button(\"Edited\", @ToAssistant(\"Visualize sales trends\"), \"outline\"), Button(\"Add a new product\", @ToAssistant(\"Add a new product\"), \"outline\")])",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-01/add",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "root = Stack([added, title, info, followups])\nadded = TextContent(\"Added\")",
+   "patch": "root = Col([added, Title(\"Sales Summary\"), Text(\"Your spreadsheet has 5 products with quarterly sales data. Total revenue across all products is $45,350.\"), followups])\nadded = Row(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-01/delete",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "info = null",
-   "source": "generated"
-  },
-  {
-   "name": "gen/examples/handsontable-spreadsheet-library-01/drop-child",
-   "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "root = Stack([info, followups])",
+   "patch": "followups = null",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-01/fenced",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "Here's the update:\n\n```openui-lang\ntitle = TextContent(\"Edited\", \"large-heavy\")\ninfo = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nfollowups = Row([Button(\"Edited\", @ToAssistant(\"Visualize sales trends\"), \"outline\"), Button(\"Add a new product\", @ToAssistant(\"Add a new product\"), \"outline\")])\nfollowups = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
-   "name": "gen/examples/handsontable-spreadsheet-library-01/root-title",
+   "name": "gen/examples/handsontable-spreadsheet-library-01/root-followups",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
-   "rootId": "title",
+   "patch": "followups = Row([Button(\"Edited\", @ToAssistant(\"Visualize sales trends\"), \"outline\"), Button(\"Add a new product\", @ToAssistant(\"Add a new product\"), \"outline\")])",
+   "rootId": "followups",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-01/replay",
    "existingCase": "examples/handsontable-spreadsheet-library-01",
-   "patch": "root = Stack([title, info, followups])\ntitle = TextContent(\"Sales Summary\", \"large-heavy\")\ninfo = TextContent(\"Your spreadsheet has 5 products with quarterly sales data. Total revenue across all products is $45,350.\")\nfollowups = Buttons([Button(\"Visualize sales trends\", null, \"secondary\"), Button(\"Add a new product\", null, \"secondary\"), Button(\"Show top performers\", null, \"secondary\")])",
+   "patch": "root = Col([Title(\"Sales Summary\"), Text(\"Your spreadsheet has 5 products with quarterly sales data. Total revenue across all products is $45,350.\"), followups])\nfollowups = Row([Button(\"Visualize sales trends\", @ToAssistant(\"Visualize sales trends\"), \"outline\"), Button(\"Add a new product\", @ToAssistant(\"Add a new product\"), \"outline\")])",
    "source": "generated"
   },
   {
@@ -19108,44 +19269,38 @@
   {
    "name": "gen/examples/handsontable-spreadsheet-library-02/edit",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
+   "patch": "chart = Chart(\"Edited\", [{quarter: \"Q1\", WidgetA: 1500, WidgetB: 1200}, {quarter: \"Q2\", WidgetA: 1800, WidgetB: 1400}, {quarter: \"Q3\", WidgetA: 2100, WidgetB: 1600}, {quarter: \"Q4\", WidgetA: 2400, WidgetB: 1900}], \"quarter\", [\"WidgetA\", \"WidgetB\"])",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-02/add",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "root = Stack([added, title, chart, followups])\nadded = TextContent(\"Added\")",
+   "patch": "root = Col([added, Title(\"Q1-Q4 Revenue Comparison\"), chart, followups])\nadded = Chart(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-02/delete",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "s1 = null",
-   "source": "generated"
-  },
-  {
-   "name": "gen/examples/handsontable-spreadsheet-library-02/drop-child",
-   "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "root = Stack([chart, followups])",
+   "patch": "followups = null",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-02/fenced",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "Here's the update:\n\n```openui-lang\ntitle = TextContent(\"Edited\", \"large-heavy\")\ns1 = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nchart = Chart(\"Edited\", [{quarter: \"Q1\", WidgetA: 1500, WidgetB: 1200}, {quarter: \"Q2\", WidgetA: 1800, WidgetB: 1400}, {quarter: \"Q3\", WidgetA: 2100, WidgetB: 1600}, {quarter: \"Q4\", WidgetA: 2400, WidgetB: 1900}], \"quarter\", [\"WidgetA\", \"WidgetB\"])\nfollowups = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
-   "name": "gen/examples/handsontable-spreadsheet-library-02/root-title",
+   "name": "gen/examples/handsontable-spreadsheet-library-02/root-chart",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
-   "rootId": "title",
+   "patch": "chart = Chart(\"Edited\", [{quarter: \"Q1\", WidgetA: 1500, WidgetB: 1200}, {quarter: \"Q2\", WidgetA: 1800, WidgetB: 1400}, {quarter: \"Q3\", WidgetA: 2100, WidgetB: 1600}, {quarter: \"Q4\", WidgetA: 2400, WidgetB: 1900}], \"quarter\", [\"WidgetA\", \"WidgetB\"])",
+   "rootId": "chart",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-02/replay",
    "existingCase": "examples/handsontable-spreadsheet-library-02",
-   "patch": "root = Stack([title, chart, followups])\ntitle = TextContent(\"Q1-Q4 Revenue Comparison\", \"large-heavy\")\nchart = BarChart([\"Q1\", \"Q2\", \"Q3\", \"Q4\"], [s1, s2], \"grouped\", \"Quarter\", \"Revenue ($)\")\ns1 = Series(\"Widget A\", [1500, 1800, 2100, 2400])\ns2 = Series(\"Widget B\", [1200, 1400, 1600, 1900])\nfollowups = Buttons([Button(\"Show as a table\", null, \"secondary\"), Button(\"Compare Q1 vs Q4\", null, \"secondary\")])",
+   "patch": "root = Col([Title(\"Q1-Q4 Revenue Comparison\"), chart, followups])\nchart = Chart(\"bar\", [{quarter: \"Q1\", WidgetA: 1500, WidgetB: 1200}, {quarter: \"Q2\", WidgetA: 1800, WidgetB: 1400}, {quarter: \"Q3\", WidgetA: 2100, WidgetB: 1600}, {quarter: \"Q4\", WidgetA: 2400, WidgetB: 1900}], \"quarter\", [\"WidgetA\", \"WidgetB\"])\nfollowups = Row([Button(\"Show as a table\", @ToAssistant(\"Show as a table\"), \"outline\"), Button(\"Compare Q1 vs Q4\", @ToAssistant(\"Compare Q1 vs Q4\"), \"outline\")])",
    "source": "generated"
   },
   {
@@ -19157,44 +19312,38 @@
   {
    "name": "gen/examples/handsontable-spreadsheet-library-03/edit",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
+   "patch": "chart = Chart(\"Edited\", [{category: \"Laptops\", revenue: 236800}, {category: \"Phones\", revenue: 521700}, {category: \"Audio\", revenue: 149200}, {category: \"Tablets\", revenue: 104100}], \"category\", [\"revenue\"])",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-03/add",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "root = Stack([added, title, pie, followups])\nadded = TextContent(\"Added\")",
+   "patch": "root = Col([added, Title(\"Revenue by Category\"), chart, followups])\nadded = Chart(\"Added\")",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-03/delete",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "pie = null",
-   "source": "generated"
-  },
-  {
-   "name": "gen/examples/handsontable-spreadsheet-library-03/drop-child",
-   "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "root = Stack([pie, followups])",
+   "patch": "followups = null",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-03/fenced",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "Here's the update:\n\n```openui-lang\ntitle = TextContent(\"Edited\", \"large-heavy\")\npie = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nchart = Chart(\"Edited\", [{category: \"Laptops\", revenue: 236800}, {category: \"Phones\", revenue: 521700}, {category: \"Audio\", revenue: 149200}, {category: \"Tablets\", revenue: 104100}], \"category\", [\"revenue\"])\nfollowups = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
-   "name": "gen/examples/handsontable-spreadsheet-library-03/root-title",
+   "name": "gen/examples/handsontable-spreadsheet-library-03/root-chart",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "title = TextContent(\"Edited\", \"large-heavy\")",
-   "rootId": "title",
+   "patch": "chart = Chart(\"Edited\", [{category: \"Laptops\", revenue: 236800}, {category: \"Phones\", revenue: 521700}, {category: \"Audio\", revenue: 149200}, {category: \"Tablets\", revenue: 104100}], \"category\", [\"revenue\"])",
+   "rootId": "chart",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-03/replay",
    "existingCase": "examples/handsontable-spreadsheet-library-03",
-   "patch": "root = Stack([title, pie, followups])\ntitle = TextContent(\"Revenue by Category\", \"large-heavy\")\npie = PieChart([\"Laptops\", \"Phones\", \"Audio\", \"Tablets\"], [236800, 521700, 149200, 104100], \"donut\")\nfollowups = Buttons([Button(\"Show as a bar chart\", null, \"secondary\"), Button(\"Break down by quarter\", null, \"secondary\")])",
+   "patch": "root = Col([Title(\"Revenue by Category\"), chart, followups])\nchart = Chart(\"donut\", [{category: \"Laptops\", revenue: 236800}, {category: \"Phones\", revenue: 521700}, {category: \"Audio\", revenue: 149200}, {category: \"Tablets\", revenue: 104100}], \"category\", [\"revenue\"])\nfollowups = Row([Button(\"Show as a bar chart\", @ToAssistant(\"Show as a bar chart\"), \"outline\"), Button(\"Break down by quarter\", @ToAssistant(\"Break down by quarter\"), \"outline\")])",
    "source": "generated"
   },
   {
@@ -19206,13 +19355,13 @@
   {
    "name": "gen/examples/handsontable-spreadsheet-library-04/edit",
    "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "msg = TextContent(\"Edited\")",
+   "patch": "followups = Row([Button(\"Edited\", @ToAssistant(\"Add another product\"), \"outline\"), Button(\"Show updated totals\", @ToAssistant(\"Show updated totals\"), \"outline\")])",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-04/add",
    "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "root = Stack([added, msg, sheet, followups])\nadded = TextContent(\"Added\")",
+   "patch": "root = Col([added, Text(\"Done! I added Widget C with quarterly sales and a SUM formula for Total.\"), followups, sheet])\nadded = Row(\"Added\")",
    "source": "generated"
   },
   {
@@ -19222,28 +19371,22 @@
    "source": "generated"
   },
   {
-   "name": "gen/examples/handsontable-spreadsheet-library-04/drop-child",
-   "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "root = Stack([sheet, followups])",
-   "source": "generated"
-  },
-  {
    "name": "gen/examples/handsontable-spreadsheet-library-04/fenced",
    "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "Here's the update:\n\n```openui-lang\nmsg = TextContent(\"Edited\")\nsheet = null\n```\n\nLet me know if you'd like anything else.",
+   "patch": "Here's the update:\n\n```openui-lang\nfollowups = Row([Button(\"Edited\", @ToAssistant(\"Add another product\"), \"outline\"), Button(\"Show updated totals\", @ToAssistant(\"Show updated totals\"), \"outline\")])\nsheet = null\n```\n\nLet me know if you'd like anything else.",
    "source": "generated"
   },
   {
-   "name": "gen/examples/handsontable-spreadsheet-library-04/root-msg",
+   "name": "gen/examples/handsontable-spreadsheet-library-04/root-followups",
    "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "msg = TextContent(\"Edited\")",
-   "rootId": "msg",
+   "patch": "followups = Row([Button(\"Edited\", @ToAssistant(\"Add another product\"), \"outline\"), Button(\"Show updated totals\", @ToAssistant(\"Show updated totals\"), \"outline\")])",
+   "rootId": "followups",
    "source": "generated"
   },
   {
    "name": "gen/examples/handsontable-spreadsheet-library-04/replay",
    "existingCase": "examples/handsontable-spreadsheet-library-04",
-   "patch": "root = Stack([msg, sheet, followups])\nmsg = TextContent(\"Done! I added Widget C with Q1=500, Q2=600, Q3=700, Q4=800 and a SUM formula for Total.\")\nsheet = SpreadsheetTable([[\"Widget A\", 1500, 1800, 2100, 2400, \"=SUM(B1:E1)\"], [\"Widget B\", 1200, 1400, 1600, 1900, \"=SUM(B2:E2)\"], [\"Widget C\", 500, 600, 700, 800, \"=SUM(B3:E3)\"]], [\"Product\", \"Q1 Sales\", \"Q2 Sales\", \"Q3 Sales\", \"Q4 Sales\", \"Total\"])\nfollowups = Buttons([Button(\"Add another product\", null, \"secondary\"), Button(\"Show updated totals\", null, \"secondary\"), Button(\"Visualize the data\", null, \"secondary\")])",
+   "patch": "root = Col([Text(\"Done! I added Widget C with quarterly sales and a SUM formula for Total.\"), followups, sheet])\nfollowups = Row([Button(\"Add another product\", @ToAssistant(\"Add another product\"), \"outline\"), Button(\"Show updated totals\", @ToAssistant(\"Show updated totals\"), \"outline\")])\nsheet = SpreadsheetTable([[\"Widget A\", 1500, 1800, 2100, 2400, \"=SUM(B1:E1)\"], [\"Widget B\", 1200, 1400, 1600, 1900, \"=SUM(B2:E2)\"], [\"Widget C\", 500, 600, 700, 800, \"=SUM(B3:E3)\"]], [\"Product\", \"Q1 Sales\", \"Q2 Sales\", \"Q3 Sales\", \"Q4 Sales\", \"Total\"])",
    "source": "generated"
   },
   {

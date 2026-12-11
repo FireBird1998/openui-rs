@@ -1,2 +1,1 @@
-root = Stack([bad])
-bad = MadeUp("nope")
+root = Col([fake])

@@ -1,0 +1,1 @@
+{"root":null,"meta":{"incomplete":false,"unresolved":["missing"],"orphaned":[],"statementCount":1,"errors":[{"code":"type-mismatch","component":"Col","path":"/label","message":"field \"/label\" expects string but got array","statementId":"root"}]},"stateDeclarations":{},"queryStatements":[],"mutationStatements":[]}

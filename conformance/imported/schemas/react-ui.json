@@ -764,7 +764,10 @@
     "values": {
      "type": "array",
      "items": {
-      "type": "number"
+      "type": [
+       "number",
+       "null"
+      ]
      }
     }
    },
@@ -773,7 +776,7 @@
     "values"
    ],
    "additionalProperties": false,
-   "description": "One data series"
+   "description": "One data series; use null for a missing value"
   },
   "RadarChart": {
    "type": "object",

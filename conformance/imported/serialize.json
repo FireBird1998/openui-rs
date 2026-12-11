@@ -215,6 +215,7 @@
     },
     "partial": false,
     "hasDynamicProps": true,
+    "componentId": "root",
     "statementId": "root"
    },
    "source": "reference-test",
@@ -726,6 +727,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "source": "reference-test",
@@ -747,6 +749,7 @@
        },
        "partial": false,
        "hasDynamicProps": false,
+       "componentId": "header",
        "statementId": "header"
       },
       {
@@ -766,12 +769,14 @@
        },
        "partial": false,
        "hasDynamicProps": false,
+       "componentId": "tbl",
        "statementId": "tbl"
       }
      ]
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "source": "reference-test",
@@ -788,6 +793,7 @@
     },
     "partial": false,
     "hasDynamicProps": false,
+    "componentId": "root",
     "statementId": "root"
    },
    "source": "reference-test",

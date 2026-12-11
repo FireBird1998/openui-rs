@@ -1,1 +1,1 @@
-root = Stack([notice])
+root = Col([heading, description])

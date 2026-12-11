@@ -1,0 +1,31 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "type": "object",
+ "properties": {
+  "Box": {
+   "$ref": "#/$defs/Box"
+  }
+ },
+ "required": [
+  "Box"
+ ],
+ "additionalProperties": false,
+ "$defs": {
+  "Box": {
+   "type": "object",
+   "properties": {
+    "width": {
+     "$ref": "#/$defs/Length"
+    }
+   },
+   "additionalProperties": false,
+   "description": "A box."
+  },
+  "Length": {
+   "type": [
+    "number",
+    "string"
+   ]
+  }
+ }
+}
