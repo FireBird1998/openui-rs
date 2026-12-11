@@ -180,7 +180,7 @@ cd examples/next-compare && npm ci && npm run compare && npm run build && npm st
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The binding depends on UniFFI, which is under MPL-2.0. The vendored reference in `reference/lang-core/` and the programs imported from upstream in `conformance/imported/` are Thesys Inc.'s, also under MIT; their notice is kept beside them.
+MIT, see [LICENSE](LICENSE). The binding depends on UniFFI, which is under MPL-2.0. The vendored reference in `reference/lang-core/` and the programs imported from upstream in `conformance/imported/` are Thesys Inc.'s, also under MIT; their notice is kept beside them. lang-core's telemetry file carries code from ci-info (MIT); its notice is `reference/ci-info-LICENSE`.
 
 Runtime sessions support declared host library functions through
 `registerFunction`: a UniFFI `LibraryFunction` callback in a native host, or a

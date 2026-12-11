@@ -15,3 +15,10 @@ library package: @openuidev/intelligent-ui-library 0.0.2
 library path: packages/libraries/intelligent-ui
 library license: MIT
 library notice: conformance/imported/LICENSE
+
+# ci-info, copied by upstream into lang-core's telemetry (src/telemetry/ci.ts)
+third-party: ci-info
+third-party path: reference/lang-core/src/telemetry/ci.ts
+third-party license: MIT
+third-party notice: ci-info-LICENSE
+third-party notice source: the ci-info 4.4.0 package's LICENSE; upstream ships only a one-line header
