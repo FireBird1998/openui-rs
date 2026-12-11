@@ -54,8 +54,9 @@ fn replacements_release_intermediates_and_thresholds_fit_exactly() {
         .collect::<Vec<_>>()
         .join(",");
     let main = parse(&format!("root=Box(@Each([{values}],i,i))"), &l, None);
-    assert_eq!(threshold(&main, &l, &f, false), 406);
-    assert!(405 <= threshold(&main, &l, &f, false));
+    let root_id_bytes = 21;
+    assert_eq!(threshold(&main, &l, &f, false), 406 + root_id_bytes);
+    assert!(405 + root_id_bytes <= threshold(&main, &l, &f, false));
     for (source, expected_room, expected_work) in [
         ("root=Box(@Make())", 405, 541),
         ("root=Box(@Identity(@Make()))", 405, 733),
@@ -65,7 +66,11 @@ fn replacements_release_intermediates_and_thresholds_fit_exactly() {
         let p = parse(source, &l, None);
         let room = threshold(&p, &l, &f, false);
         let work = threshold(&p, &l, &f, true);
-        assert_eq!((room, work), (expected_room, expected_work), "{source}");
+        assert_eq!(
+            (room, work),
+            (expected_room + root_id_bytes, expected_work + root_id_bytes),
+            "{source}"
+        );
         for (limits, cut) in [
             (Limits::DEFAULT.with_result_size(room), false),
             (Limits::DEFAULT.with_result_size(room - 1), true),

@@ -267,7 +267,6 @@ const VALUE_LEVELS_PER_LEVEL: usize = 3;
 /// every coercion would touch nearly every function here.
 #[derive(Clone)]
 struct EvalLimits {
-    component_ids: Cell<bool>,
     memory: Cell<Option<memory::Account>>,
     /// About how many bytes may still be built.
     room: Cell<usize>,
@@ -320,7 +319,6 @@ struct PropertyRead {
 thread_local! {
     static LIMITS: EvalLimits = const {
         EvalLimits {
-            component_ids: Cell::new(false),
             room: Cell::new(usize::MAX),
             work: Cell::new(usize::MAX),
             command_work: Cell::new(None),
@@ -582,8 +580,6 @@ pub(crate) fn state_defaults(
         l.depth.set(0);
         l.max_depth.set(max_depth);
     });
-    // Defaults are part of the parse result and can read an element or its id.
-    let previous_ids = LIMITS.with(|l| l.component_ids.replace(true));
     let mut scratch = Reuse::default();
     // Cached runs have work/room receipts, not memory reservations. The
     // opt-in path evaluates afresh so every push accounts the same way.
@@ -674,7 +670,6 @@ pub(crate) fn state_defaults(
         reuse.records.push(record);
     }
     LIMITS.with(|l| {
-        l.component_ids.set(previous_ids);
         l.room.set(usize::MAX);
         l.work.set(usize::MAX);
     });
@@ -1510,8 +1505,12 @@ fn from_value_in(value: &Value, limits: &EvalLimits) -> Js {
                     }
                     out.define(key.to_owned(), value);
                 }
-                if let Some(id) = element.component_id.as_ref().and_then(component_id_text) {
-                    out.define_component_id(Js::Str(id.into()));
+                if let Some(id) = &element.component_id
+                    && memory::container(1)
+                    && memory::text("componentId".len())
+                    && let Some(value) = component_id_value(id)
+                {
+                    out.define_component_id(value);
                 }
                 if let Some(id) = &element.statement_id {
                     if !step("statementId".len()) {
@@ -1552,10 +1551,15 @@ fn from_object(object: &JsObject<Value>) -> Js {
 }
 
 fn component_id_text(id: &ComponentId) -> Option<String> {
-    (LIMITS.with(|l| l.component_ids.get())
-        && step("componentId".len() + id.len())
-        && memory::text(id.len()))
-    .then(|| id.to_string())
+    (step("componentId".len() + id.len()) && memory::text(id.len())).then(|| id.to_text())
+}
+
+fn component_id_value(id: &ComponentId) -> Option<Js> {
+    // The formatted buffer and the shared evaluator string are both allocated.
+    if !memory::text(id.len()) {
+        return None;
+    }
+    component_id_text(id).map(|text| Js::Str(text.into()))
 }
 
 /// A runtime expression read as a value, built whole: the object its JSON
@@ -1577,10 +1581,7 @@ fn ast_property(node: &Arc<Ast>, key: &str) -> Option<Js> {
         return Some(value);
     }
     if key == "componentId" {
-        return node
-            .component_id()
-            .and_then(component_id_text)
-            .map(|id| Js::Str(id.into()));
+        return node.component_id().and_then(component_id_value);
     }
     let (_, field) = fields(node).into_iter().find(|(k, _)| *k == key)?;
     if !memory::field(&field) {

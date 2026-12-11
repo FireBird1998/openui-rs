@@ -165,7 +165,9 @@ impl ComponentIds<'_> {
     /// so references keep the ids of their original statements and discarded
     /// arguments still take their place in the numbering.
     fn stamp(&mut self, node: &mut Ast, top: bool) {
-        crate::stack::grow_stack!(self.stamp(node, top), else ());
+        // The expression parser has already bounded this tree. Finish the
+        // numbering walk so that a skipped branch cannot shift later ids.
+        crate::stack::grow_stack!(self.stamp(node, top));
         let is_component = is_component_call(node).is_some();
         match node {
             Ast::Comp {
@@ -177,6 +179,9 @@ impl ComponentIds<'_> {
                         self.next += 1;
                         n
                     });
+                    // Like the raw AST, this storage is bounded by the source
+                    // size. Materialization prices the serialized id when it
+                    // admits an output occurrence.
                     let name = self.shared_name.get_or_insert_with(|| Arc::from(self.name));
                     *component_id = Some(ComponentId::new(Arc::clone(name), inline));
                 }

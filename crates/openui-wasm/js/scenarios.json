@@ -38,28 +38,28 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":0,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":0,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":19,\"$total\":0,\"$value\":null}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":0,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":0,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":19,\"$total\":0,\"$value\":null}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":25,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":25,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":19,\"$total\":25,\"$value\":null}",
         "version": "2",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":25,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$total\",\"expr\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$value\"},\"right\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"n\"}},\"right\":{\"k\":\"Ternary\",\"cond\":{\"k\":\"BinOp\",\"op\":\"==\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"m\",\"refType\":\"mutation\"},\"field\":\"status\"},\"right\":{\"k\":\"Str\",\"v\":\"done\"}},\"then\":{\"k\":\"Num\",\"v\":1},\"else\":{\"k\":\"Num\",\"v\":2}}}},\"display\":25,\"children\":null,\"transform\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":17,\"$total\":25,\"$value\":null}",
         "version": "3",
         "runs": [],
@@ -86,14 +86,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"custom_action\",\"name\":\"Go\",\"params\":{\"x\":\"ok\",\"req\":3}},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"url\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"custom_action\",\"name\":\"Go\",\"params\":{\"x\":\"ok\",\"req\":3}},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"url\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":3}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"custom_action\",\"name\":\"Go\",\"params\":{\"x\":\"ok\",\"req\":3}},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"url\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"custom_action\",\"name\":\"Go\",\"params\":{\"x\":\"ok\",\"req\":3}},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"url\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":4}",
         "version": "2",
         "runs": [
@@ -154,14 +154,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root.0\"},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false,\"componentId\":\"root.1\"}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root.0\"},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false,\"componentId\":\"root.1\"}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"form\":{\"name\":{\"value\":\"answer\",\"componentType\":\"Field\"}}}",
         "version": "2",
         "runs": [],
@@ -171,14 +171,14 @@
         }
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root.0\"},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false,\"componentId\":\"root.1\"}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"form\":{\"name\":{\"value\":\"answer\",\"componentType\":\"Field\"}}}",
         "version": "2",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root.0\"},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false,\"componentId\":\"root.1\"}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"form\":{\"name\":{\"value\":\"answer\",\"componentType\":\"Field\"},\"other\":{\"value\":7,\"componentType\":\"Field\"}}}",
         "version": "3",
         "runs": [],
@@ -188,7 +188,7 @@
         }
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"submit\"}]},\"b\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root.0\"},\"c\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":\"unbound\"},\"partial\":false,\"hasDynamicProps\":false,\"componentId\":\"root.1\"}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"form\":{\"name\":{\"value\":\"answer\",\"componentType\":\"Field\"},\"other\":{\"value\":7,\"componentType\":\"Field\"}}}",
         "version": "3",
         "runs": [
@@ -242,28 +242,28 @@
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":123}",
         "version": "2",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":123}",
         "version": "2",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Field\",\"props\":{\"value\":{\"__reactive\":\"assign\",\"target\":\"$n\",\"expr\":{\"k\":\"StateRef\",\"n\":\"$value\"}}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":123}",
         "version": "2",
         "runs": [],
@@ -310,14 +310,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"x\"},\"right\":{\"k\":\"StateRef\",\"n\":\"$edit\"}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"x\"},\"right\":{\"k\":\"StateRef\",\"n\":\"$edit\"}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"$edit\":null}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"x\"},\"right\":{\"k\":\"StateRef\",\"n\":\"$edit\"}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"Member\",\"obj\":{\"k\":\"RuntimeRef\",\"n\":\"q\",\"refType\":\"query\"},\"field\":\"x\"},\"right\":{\"k\":\"StateRef\",\"n\":\"$edit\"}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0,\"$edit\":null}",
         "version": "1",
         "runs": [
@@ -334,28 +334,28 @@
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":99,\"$edit\":null}",
         "version": "2",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":99,\"$edit\":7}",
         "version": "3",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":99},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":99,\"$edit\":7}",
         "version": "3",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":27},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":27},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":27,\"$edit\":7}",
         "version": "4",
         "runs": [
@@ -392,14 +392,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0}",
         "version": "1",
         "runs": [
@@ -443,14 +443,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1,\"$other\":2}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1,\"$other\":2}",
         "version": "3",
         "runs": [
@@ -497,14 +497,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":0}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"},{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"open_url\",\"url\":\"after\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1}",
         "version": "2",
         "runs": [
@@ -550,14 +550,14 @@
     ],
     "expected": [
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1,\"$other\":2}",
         "version": "1",
         "runs": [],
         "field": null
       },
       {
-        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"statementId\":\"root\"},\"errors\":[]}",
+        "tree": "{\"root\":{\"type\":\"element\",\"typeName\":\"Box\",\"props\":{\"a\":{\"steps\":[{\"type\":\"set\",\"target\":\"$n\",\"valueAST\":{\"k\":\"BinOp\",\"op\":\"+\",\"left\":{\"k\":\"StateRef\",\"n\":\"$n\"},\"right\":{\"k\":\"Num\",\"v\":1}}},{\"type\":\"reset\",\"targets\":[\"$n\",\"$other\"]},{\"type\":\"continue_conversation\",\"message\":\"12\",\"context\":{\"x\":1}},{\"type\":\"open_url\",\"url\":\"false\"},{\"type\":\"run\",\"statementId\":\"q\",\"refType\":\"query\"},{\"type\":\"run\",\"statementId\":\"m\",\"refType\":\"mutation\"}]},\"b\":[{\"steps\":[]},{\"steps\":[]},{\"steps\":[]}],\"c\":{\"steps\":[{\"type\":\"continue_conversation\",\"message\":\"\"}]},\"d\":{\"steps\":[{\"type\":\"open_url\",\"url\":\"\"}]}},\"partial\":false,\"hasDynamicProps\":true,\"componentId\":\"root\",\"statementId\":\"root\"},\"errors\":[]}",
         "snapshot": "{\"$n\":1,\"$other\":2}",
         "version": "3",
         "runs": [

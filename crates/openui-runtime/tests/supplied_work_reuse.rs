@@ -13,6 +13,7 @@ fn generated_function_member_marker_and_loop_work_never_exceeds_main() {
     let f = reuse::functions(&j);
     let (s, refs) = reuse::supplied(1000);
     // main work was measured from a dedicated git archive db80c86 target.
+    // The last column records the added id cost for each configuration.
     // 204 deterministic text/data configurations retained from the larger run.
     for line in include_str!("support/reuse-work.tsv").lines() {
         let row = line.split('\t').collect::<Vec<_>>();
@@ -20,11 +21,16 @@ fn generated_function_member_marker_and_loop_work_never_exceeds_main() {
         let data = row[1] == "true";
         let main = row[2].parse::<usize>().unwrap();
         let work = row[3].parse::<usize>().unwrap();
+        let id_work = row[4].parse::<usize>().unwrap();
         let source = reuse::source(seed);
         let p = parse(&source, &l, None);
         let p = if data { reuse::shaped(p) } else { p };
         assert!(work <= main, "seed={seed} work={work} main={main}");
-        for (units, cut) in [(work, false), (work - 1, true), (main, false)] {
+        for (units, cut) in [
+            (work + id_work, false),
+            (work + id_work - 1, true),
+            (main + id_work, false),
+        ] {
             let r = evaluate_tree_with_limits(
                 TreeInput::new(&p)
                     .with_library(&l)

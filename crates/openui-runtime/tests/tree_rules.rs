@@ -54,7 +54,7 @@ fn scalars_and_null_pass_through() {
     assert_eq!(prop(&r, "d"), &Value::Str("hello".into()));
     assert_eq!(
         r.to_json().unwrap(),
-        r#"{"root":{"type":"element","typeName":"Box","props":{"a":null,"b":42,"c":true,"d":"hello"},"partial":false,"hasDynamicProps":true,"statementId":"root"},"errors":[]}"#
+        r#"{"root":{"type":"element","typeName":"Box","props":{"a":null,"b":42,"c":true,"d":"hello"},"partial":false,"hasDynamicProps":true,"componentId":"root","statementId":"root"},"errors":[]}"#
     );
     assert!(r.errors.is_empty());
 }

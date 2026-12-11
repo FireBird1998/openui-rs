@@ -284,3 +284,48 @@ fn data_run_with_undeclared_id_matches_rust_suspension_and_oldest_eviction() {
         assert_eq!(s.get("$n".into()).unwrap().as_deref(), Some("9"));
     }
 }
+
+#[test]
+fn native_runtime_json_matches_component_id_hand_cases() {
+    use serde_json::Value;
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let read = |file: &str| std::fs::read_to_string(corpus.join(file)).unwrap();
+    let manifest: Value = serde_json::from_str(&read("manifest.json")).unwrap();
+    let library = ComponentLibrary::new(read("schemas/hand.json")).unwrap();
+    for name in [
+        "hand/280-component-id-from-expression",
+        "hand/281-component-id-from-query-result",
+    ] {
+        let case = manifest["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap();
+        let source = read(case["file"].as_str().unwrap());
+        let golden: Value =
+            serde_json::from_str(&read(&format!("golden/runtime/{name}.oneshot.json"))).unwrap();
+        for scenario in ["defaults", "persisted"] {
+            let session = RuntimeSession::new(library.clone(), None).unwrap();
+            session
+                .set_program(parse(source.clone(), library.clone(), None).program)
+                .unwrap();
+            session
+                .initialize((scenario == "persisted").then(|| golden["saved"].to_string()))
+                .unwrap();
+            if let Some(references) = case.get("referenceValues") {
+                session
+                    .set_reference_values(references.to_string())
+                    .unwrap();
+            }
+            let evaluated = session.evaluate().unwrap();
+            assert!(
+                !evaluated.size_limited && !evaluated.depth_limited,
+                "{name}/{scenario}"
+            );
+            let mut actual: Value = serde_json::from_str(&evaluated.json).unwrap();
+            actual["snapshot"] = serde_json::from_str(&session.snapshot().unwrap()).unwrap();
+            assert_eq!(actual, golden[scenario], "{name}/{scenario}");
+        }
+    }
+}

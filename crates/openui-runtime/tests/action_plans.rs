@@ -180,6 +180,7 @@ fn plans_fit_at_their_room_threshold_and_loop_lists_remain_shared() {
         ("@Go(\"ok\")", 182),
         ("@Each([1,2],x,@Set($n,x))", 252),
     ] {
+        let room = room + 21; // The parsed root's id.
         let p = parse(&format!("root=Box({body})"), &l, None);
         assert!(
             !evaluate_tree_with_limits(

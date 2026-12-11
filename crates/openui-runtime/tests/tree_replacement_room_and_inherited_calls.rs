@@ -63,6 +63,8 @@ fn dynamic_elements_retain_one_output_reservation() {
                 _ => "@Each($l,x,x)".into(),
             };
             let p = parse(&format!("root=Box({body})"), &l, None);
+            // The supplied elements have no id. The parsed root adds 21 bytes.
+            let room = room + 21;
             for (size, cut) in [(room, false), (room - 1, true)] {
                 let r = evaluate_tree_with_limits(
                     (&p).into(),

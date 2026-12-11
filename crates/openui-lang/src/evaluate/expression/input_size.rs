@@ -180,6 +180,9 @@ impl InputSize {
         self.add_if_live(if e.partial { 4 } else { 5 });
         self.text("hasDynamicProps");
         self.add_if_live(if e.has_dynamic_props { 4 } else { 5 });
+        if let Some(id) = &e.component_id {
+            self.add_if_live(id.member_size());
+        }
         if let Some(id) = &e.statement_id {
             self.add_if_live(2);
             self.text("statementId");
@@ -232,6 +235,9 @@ impl InputSize {
             return;
         }
         let next = d.saturating_add(1);
+        if let Some(id) = a.component_id() {
+            self.add_if_live(id.member_size());
+        }
         match a {
             Ast::Str(s) => {
                 self.add(r#"{"k":"Str","v":}"#.len());

@@ -246,6 +246,9 @@ impl InputWalk {
         self.bytes(if e.partial { 4 } else { 5 });
         self.text("hasDynamicProps");
         self.bytes(if e.has_dynamic_props { 4 } else { 5 });
+        if let Some(id) = &e.component_id {
+            self.bytes(id.member_size());
+        }
         if let Some(id) = &e.statement_id {
             self.bytes(2);
             self.text("statementId");
@@ -266,6 +269,9 @@ impl InputWalk {
             return;
         }
         self.bytes(2);
+        if let Some(id) = node.component_id() {
+            self.bytes(id.member_size());
+        }
         for (i, (key, field)) in fields(node).into_iter().enumerate() {
             if !step(1) {
                 return;

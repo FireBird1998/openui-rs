@@ -992,23 +992,7 @@ mod tests {
         let root = crate::repo_root();
         let cases = load(&conformance(&root).join("runtime-fuzz.json")).unwrap();
         let dir = conformance(&root);
-        let mut goldens = openui_lang::parse_json(&crate::component_ids::read_golden(
-            &dir,
-            "runtime-fuzz.json",
-        ))
-        .unwrap();
-        let raw = load(&dir.join("golden/runtime-fuzz.json")).unwrap();
-        // Parse probes already have ids. Compare those controls in full
-        // while the rest of the aggregate still uses the evaluated pins.
-        for (golden, raw) in goldens.as_array_mut().unwrap().iter_mut().zip(array(&raw)) {
-            if let Some(probes) = golden.get_mut("limitProbes").and_then(Value::as_array_mut) {
-                for (probe, raw) in probes.iter_mut().zip(array(&raw["limitProbes"])) {
-                    if raw["stage"] == "parse" {
-                        probe["control"] = raw["control"].clone();
-                    }
-                }
-            }
-        }
+        let goldens = load(&dir.join("golden/runtime-fuzz.json")).unwrap();
         let v2 = pins();
         for (case, pin) in [
             (&cases["cases"][0], &goldens[0]),
@@ -1147,11 +1131,7 @@ mod tests {
     fn generated_runtime_interactions_match_pinned_reference_bytes() {
         let root = crate::repo_root();
         let corpus = load(&conformance(&root).join("runtime-fuzz.json")).unwrap();
-        let golden = openui_lang::parse_json(&crate::component_ids::read_golden(
-            &conformance(&root),
-            "runtime-fuzz.json",
-        ))
-        .unwrap();
+        let golden = load(&conformance(&root).join("golden/runtime-fuzz.json")).unwrap();
         let cases = array(get(&corpus, "cases"));
         assert_eq!(cases.len(), 3);
         assert_eq!(cases.len(), array(&golden).len());

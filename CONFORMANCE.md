@@ -16,17 +16,17 @@ Reference: `@openuidev/lang-core 1.3.0` at commit `fa0fc4132318cb869f4bca0d31931
 
 | Compared with the reference | Cases | Checks | Cases by source |
 |---|---:|---:|---|
-| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 1,003 | 1,488,630 results | 7 benchmark, 105 docs, 49 examples, 14 fuzz, 352 hand-written, 152 recorded, 263 reference-test, 58 spec-fixture, 3 synthetic |
-| Stages on every prefix: preprocessing, tokens, statements and expression trees | 1,001 | 480,463 prefixes | the parse corpus, less its largest synthetic programs |
+| Parse results: one-shot, and after every push and at the end of 8 chunkings, 2 resync sequences and any recorded chunks | 1,005 | 1,489,245 results | 7 benchmark, 105 docs, 49 examples, 14 fuzz, 354 hand-written, 152 recorded, 263 reference-test, 58 spec-fixture, 3 synthetic |
+| Stages on every prefix: preprocessing, tokens, statements and expression trees | 1,003 | 480,649 prefixes | the parse corpus, less its largest synthetic programs |
 | System prompts | 66 | 66 | |
 | Edit-mode merges | 3,293 | 3,293 | 3,203 generated, 53 hand-written, 31 recorded, 1 reference-test, 5 spec-fixture |
-| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 1,003 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
-| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 1,003 programs | lang-core pin |
-| Element trees back to source | 948 | 948 | 1 fuzz, 77 hand-written, 839 parse corpus root, 31 reference-test |
+| Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 1,005 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
+| react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 1,005 programs | lang-core pin |
+| Element trees back to source | 949 | 949 | 1 fuzz, 77 hand-written, 840 parse corpus root, 31 reference-test |
 | Enriched errors | 536 | 536 | every parse corpus case with errors |
 
 Quirks recorded: 31.
-Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids, 2 real-library checks run with named types inline.
+Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 2 real-library checks run with named types inline.
 <!-- /counts -->
 
 
@@ -83,13 +83,13 @@ keeps the number through delivery and draws `"Max: Infinity"`.
 [Upstream draw](reference/tool-provider.test.ts) · [WebAssembly delivery](crates/openui-wasm/js/mcp-results.test.ts)
 
 <!-- runtime-counts -->
-Runtime trees: 1214 total, 166 matching, 1048 pending, 12 divergences.
+Runtime trees: 1216 total, 1204 matching, 0 pending, 12 divergences.
 
-Runtime pending: #34=0, #35=0, #36=0, #38=0, component id=1048.
+Runtime pending: #34=0, #35=0, #36=0, #38=0.
 
-Runtime coverage: 556 dynamic, 187 reading state, 584 referencing statements, 80 with runtime errors; 1505757 streaming steps per scenario, 157365 differing observations, 14832 differing trees.
+Runtime coverage: 557 dynamic, 189 reading state, 585 referencing statements, 81 with runtime errors; 1506370 streaming steps per scenario, 157978 differing observations, 15070 differing trees.
 
-Original runtime coverage: 1000 cases, 363 dynamic, 73 reading state, 509 referencing statements, 16 with runtime errors; recorded: 152 cases, 2 declaring state.
+Original runtime coverage: 1002 cases, 364 dynamic, 75 reading state, 510 referencing statements, 17 with runtime errors; recorded: 152 cases, 2 declaring state.
 
 Runtime pending partial comparison: 0 one-shot observations, 0 props.
 
@@ -822,7 +822,7 @@ proved against their pinned libraries. At `fa0fc41`, react-ui matches all
 82 components, the complete schema and spec, the generated prompt and the
 cloud config. Removing the descriptions from `Icon.name` and `Icon.category`
 gives identical bytes for every output. The defined and schema-supplied
-react-ui libraries agree on all 1003 programs one-shot, after every
+react-ui libraries agree on all 1005 programs one-shot, after every
 five-character push and at finish. Intelligent UI's fixture, regenerated with
 lang-core 1.3, writes its five named types under `$defs`; until the core
 writes and reads them there, its checks run on the fixture with those types

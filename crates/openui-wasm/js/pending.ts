@@ -14,7 +14,7 @@ export function pendingList(list: string): Set<string> {
 /**
  * `text` without its `"componentId":"…"` members and the comma before each,
  * at any escaping level and in pretty-printed JSON: lang-core 1.3 writes a
- * component id on every element. Evaluated output is pending in #490.
+ * component id on every element.
  */
 export const withoutComponentIds = (text: string): string =>
   text.replace(/,[ \n\r\t]*(\\*)"componentId\1": ?\1"[^"\\]+\1"/g, '');
