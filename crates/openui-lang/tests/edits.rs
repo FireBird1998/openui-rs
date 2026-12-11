@@ -9,8 +9,9 @@ mod common;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::Arc;
 
-use common::{Pending, conformance_dir, golden_dir, load_corpus, read};
+use common::{Pending, conformance_dir, golden_dir, load_corpus, load_serialize_cases, read};
 use openui_lang::{
     Library, enrich_errors, enriched_errors_to_json, json_to_openui, merge_statements, parse,
     parse_json,
@@ -78,6 +79,11 @@ impl Report {
         self.names.insert(name.to_owned());
         let matches = match (&actual, expected.get("text"), expected.get("error")) {
             (Ok(text), Some(Value::String(want)), _) => text == want,
+            (Err(error), _, Some(Value::String(want)))
+                if name == "hand/error-entries-not-array" =>
+            {
+                error == want
+            }
             (Err(_), _, Some(_)) => true,
             _ => false,
         };
@@ -170,76 +176,51 @@ fn merging_patches_matches_the_reference() {
 
 #[test]
 fn serializing_element_trees_matches_the_reference() {
-    // Schemas by name: the corpus manifests' files, plus inline ones.
-    let mut schemas: HashMap<String, Value> = HashMap::new();
-    for file in [
-        "manifest.json",
-        "imported.json",
-        "fuzz.json",
-        "synthetic.json",
-    ] {
-        let path = conformance_dir().join(file);
-        if path.exists() {
-            for (name, rel) in json_file(&path)["schemas"].as_object().unwrap() {
-                let schema = json_file(&conformance_dir().join(rel.as_str().unwrap()));
-                schemas.insert(name.clone(), schema);
-            }
-        }
-    }
-    let mut serialize_cases = Vec::new();
-    for file in [
-        "imported/serialize.json",
-        "serialize.json",
-        "serialize-fuzz.json",
-    ] {
-        let path = conformance_dir().join(file);
-        if !path.exists() {
-            continue;
-        }
-        let manifest = json_file(&path);
-        for (name, schema) in manifest
-            .get("schemas")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            schemas.insert(name.clone(), schema.clone());
-        }
-        serialize_cases.extend(manifest["cases"].as_array().unwrap().iter().cloned());
-    }
-    let libraries: HashMap<&String, Library> = schemas
-        .iter()
-        .map(|(name, schema)| (name, Library::from_json_schema(schema)))
-        .collect();
-
-    let golden = golden("serialize");
     let mut report = Report::new("serialize");
-    for c in &serialize_cases {
-        let name = c["name"].as_str().unwrap();
-        let library = &libraries[&c["schema"].as_str().unwrap().to_owned()];
-        let actual = json_to_openui(&c["element"], library, c.get("stateDeclarations"))
+    let mut libraries = HashMap::new();
+    for case in &load_serialize_cases() {
+        let library = libraries
+            .entry(Arc::as_ptr(&case.schema))
+            .or_insert_with(|| Library::from_json_schema(&case.schema));
+        let actual = json_to_openui(&case.element, library, case.state_declarations.as_ref())
             .map_err(|e| e.to_string());
-        report.check(name, &golden[name], actual);
+        report.check(&case.name, &case.expected, actual);
     }
-    // Every corpus case's one-shot root, as the reference parser gave it.
-    let mut from_corpus = 0;
-    for case in load_corpus().cases {
-        let result = json_file(&golden_dir().join(format!("{}.oneshot.json", case.name)));
-        if result["root"].is_null() {
-            continue;
-        }
-        from_corpus += 1;
-        let name = format!("corpus/{}", case.name);
-        let actual = json_to_openui(
-            &result["root"],
-            &case.library,
-            Some(&result["stateDeclarations"]),
-        )
-        .map_err(|e| e.to_string());
-        report.check(&name, &golden[&name], actual);
-    }
-    assert!(from_corpus > 200, "only {from_corpus} corpus roots");
     report.finish();
+}
+
+#[test]
+fn printer_1_3_hand_cases_round_trip_except_reference_oddities() {
+    let mut round_trips = 0;
+    let mut oddities = 0;
+    for case in load_serialize_cases() {
+        let Some(source) = case.source else { continue };
+        let library = Library::from_json_schema(&case.schema);
+        let read_tree = |text| {
+            let json = parse_json(&parse(text, &library, None).to_json()).unwrap();
+            (json["root"].clone(), json["stateDeclarations"].clone())
+        };
+        let (root, declarations) = read_tree(&source);
+        assert!(!root.is_null(), "{}", case.name);
+        let printed = json_to_openui(&root, &library, Some(&declarations)).unwrap();
+        assert_eq!(
+            Some(printed.as_str()),
+            case.expected["text"].as_str(),
+            "{}",
+            case.name
+        );
+        let reparsed = read_tree(&printed);
+        let original = (root, declarations);
+        if let Some(reparsed_as) = case.reparsed_as {
+            assert_ne!(reparsed, original, "{}", case.name);
+            assert_eq!(reparsed, read_tree(&reparsed_as), "{}", case.name);
+            oddities += 1;
+        } else {
+            assert_eq!(reparsed, original, "{}", case.name);
+            round_trips += 1;
+        }
+    }
+    assert_eq!((round_trips, oddities), (3, 3));
 }
 
 /// `Object.keys(schema.$defs ?? {})` for an object: array-index keys first,

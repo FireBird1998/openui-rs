@@ -22,11 +22,11 @@ Reference: `@openuidev/lang-core 1.3.0` at commit `fa0fc4132318cb869f4bca0d31931
 | Edit-mode merges | 3,269 | 3,269 | 3,179 generated, 53 hand-written, 31 recorded, 1 reference-test, 5 spec-fixture |
 | Intelligent UI library definition | 52 components, 59 functions | JSON Schema and prompt spec bytes, plus one-shot and streamed parses of 988 programs | @openuidev/intelligent-ui-library 0.0.2 (library only) |
 | react-ui library definition | 82 components | JSON Schema, spec, prompt and cloud config bytes, plus one-shot and streamed parses of 988 programs | lang-core pin |
-| Element trees back to source | 953 | 953 | 1 fuzz, 71 hand-written, 850 parse corpus root, 31 reference-test |
+| Element trees back to source | 959 | 959 | 1 fuzz, 77 hand-written, 850 parse corpus root, 31 reference-test |
 | Enriched errors | 517 | 517 | every parse corpus case with errors |
 
 Quirks recorded: 31.
-Not matched yet, listed in `conformance/pending/`: 12 trees back to source, 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids.
+Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids.
 <!-- /counts -->
 
 

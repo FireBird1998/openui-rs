@@ -34,6 +34,111 @@ pub fn golden_dir() -> PathBuf {
     conformance_dir().join("golden")
 }
 
+pub struct SerializeCase {
+    pub name: String,
+    pub schema: Arc<Value>,
+    pub element: Value,
+    pub state_declarations: Option<Value>,
+    pub expected: Value,
+    pub source: Option<String>,
+    pub reparsed_as: Option<String>,
+}
+
+pub fn load_serialize_cases() -> Vec<SerializeCase> {
+    let conformance = conformance_dir();
+    let goldens = golden_dir();
+    let json_file = |path: &Path| {
+        openui_lang::parse_json(&read(path)).unwrap_or_else(|error| panic!("{path:?}: {error}"))
+    };
+    let mut golden = json_file(&goldens.join("edits/serialize.json"));
+    let golden = golden.as_object_mut().unwrap();
+    let mut schemas = HashMap::new();
+    for file in [
+        "manifest.json",
+        "imported.json",
+        "fuzz.json",
+        "synthetic.json",
+        "recorded.json",
+    ] {
+        let path = conformance.join(file);
+        if path.exists() {
+            for (name, rel) in json_file(&path)["schemas"].as_object().unwrap() {
+                schemas.insert(
+                    name.clone(),
+                    Arc::new(json_file(&conformance.join(rel.as_str().unwrap()))),
+                );
+            }
+        }
+    }
+    let manifests: Vec<_> = [
+        "imported/serialize.json",
+        "serialize.json",
+        "serialize-fuzz.json",
+    ]
+    .into_iter()
+    .map(|file| conformance.join(file))
+    .filter(|path| path.exists())
+    .map(|path| json_file(&path))
+    .collect();
+    for manifest in &manifests {
+        if let Some(inline) = manifest["schemas"].as_object() {
+            schemas.extend(
+                inline
+                    .iter()
+                    .map(|(name, schema)| (name.clone(), Arc::new(schema.clone()))),
+            );
+        }
+    }
+    let mut cases = Vec::new();
+    for case in manifests
+        .iter()
+        .flat_map(|manifest| manifest["cases"].as_array().unwrap())
+    {
+        let name = case["name"].as_str().unwrap();
+        let expected = golden.shift_remove(name).unwrap();
+        let source = case["parseSource"].as_str().map(str::to_owned);
+        let input = if source.is_some() { &expected } else { case };
+        let element = input.get("element").unwrap().clone();
+        let state_declarations = input.get("stateDeclarations").cloned();
+        cases.push(SerializeCase {
+            name: name.to_owned(),
+            schema: schemas[case["schema"].as_str().unwrap()].clone(),
+            element,
+            state_declarations,
+            expected,
+            source,
+            reparsed_as: case["reparsedAs"].as_str().map(str::to_owned),
+        });
+    }
+    let mut from_corpus = 0;
+    for case in load_corpus().cases {
+        let mut result = json_file(&goldens.join(format!("{}.oneshot.json", case.name)));
+        let element = result["root"].take();
+        if element.is_null() {
+            continue;
+        }
+        from_corpus += 1;
+        let name = format!("corpus/{}", case.name);
+        let expected = golden.shift_remove(&name).unwrap();
+        cases.push(SerializeCase {
+            name,
+            schema: case.schema,
+            element,
+            state_declarations: Some(result["stateDeclarations"].take()),
+            expected,
+            source: None,
+            reparsed_as: None,
+        });
+    }
+    assert!(from_corpus > 200, "only {from_corpus} corpus roots");
+    assert!(
+        golden.is_empty(),
+        "unused printer goldens: {:?}",
+        golden.keys()
+    );
+    cases
+}
+
 pub fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
