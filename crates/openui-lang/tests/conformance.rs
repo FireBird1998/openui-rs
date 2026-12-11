@@ -351,8 +351,9 @@ fn streaming_ends_where_parsing_ends() {
 #[path = "support/component_ids.rs"]
 mod component_ids;
 
-/// Every golden file on `conformance/pending/component-id.txt` exists and
-/// holds a component id (reading it checks), so the list stays exact.
+/// Every golden file on `conformance/pending/component-id.txt` exists, holds a
+/// component id (reading it checks) and comes under a cause, so the list
+/// stays exact.
 #[test]
 fn every_file_pending_for_the_component_id_holds_one() {
     let dir = common::conformance_dir();
@@ -360,7 +361,59 @@ fn every_file_pending_for_the_component_id_holds_one() {
     for file in &listed {
         component_ids::read_golden(&dir, file);
     }
+    let list = std::fs::read_to_string(component_ids::list_path(&dir)).unwrap_or_default();
+    assert_eq!(
+        common::uncaused(&list),
+        Vec::<String>::new(),
+        "pending/component-id.txt lists these without a cause: put each under a comment saying why it is pending"
+    );
     println!("{} golden files pending for the component id", listed.len());
+}
+
+/// A pending entry needs a cause: a name that comes straight after a list's
+/// header, as `UPDATE_PENDING` writes it, or in a list with no comments at
+/// all, fails the run even though its case does fail. The same name under a
+/// paragraph saying why it is pending passes.
+#[test]
+fn a_pending_entry_without_a_cause_fails() {
+    const HEADER: &str = "\
+# Cases the core doesn't match the reference on yet. Each may fail, but one
+# that matches again, or a name that isn't a case, fails the test. Rewrite
+# every list to the cases failing now: UPDATE_PENDING=1 cargo test -p openui-lang
+";
+    let cause = "#\n# Printer parentheses (lang-core 1.3, upstream #1544): an operand\n# that needs them gets them.\n";
+    let case = "corpus/hand/20-operator-precedence";
+    let checked = BTreeSet::from([case.to_owned()]);
+    let failing = checked.clone();
+    let settle = |text: &str| {
+        Pending::from_text("serialize", "serialize.txt".into(), text)
+            .settle(&checked, &failing)
+            .unwrap()
+    };
+
+    for text in [
+        format!("{HEADER}{case}\n"),
+        format!("{case}\n"),
+        format!("{HEADER}#\n{case}\n"),
+        format!("{HEADER}{cause}\n{case}\n"),
+    ] {
+        let problems = settle(&text);
+        assert!(
+            problems.contains(&format!(
+                "{case} is in pending/serialize.txt without a cause"
+            )),
+            "no cause in\n{text}\nyet: {problems:?}"
+        );
+    }
+    assert_eq!(settle(&format!("{HEADER}{cause}{case}\n")), "");
+    assert_eq!(
+        common::uncaused(&format!(
+            "{HEADER}{cause}other/case\n#\n# Another cause.\n{case}\n"
+        )),
+        Vec::<String>::new()
+    );
+    assert_eq!(common::uncaused(HEADER), Vec::<String>::new());
+    assert_eq!(common::uncaused(""), Vec::<String>::new());
 }
 
 /// Taking component ids out removes each member and its comma, at every

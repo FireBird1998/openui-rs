@@ -181,6 +181,38 @@ pub struct Pending {
     list: String,
     path: PathBuf,
     names: BTreeSet<String>,
+    uncaused: Vec<String>,
+}
+
+/// The names in a pending list that no cause heads. A list's first paragraph
+/// of comments is its header. After it, each group of names comes under a
+/// paragraph of comments saying why they are pending, set off from what is
+/// above it by a bare `#` line or a blank line, as in
+///
+/// ```text
+/// #
+/// # Printer parentheses (lang-core 1.3, upstream #1544): an operand that
+/// # needs them gets them.
+/// corpus/hand/20-operator-precedence
+/// ```
+pub fn uncaused(text: &str) -> Vec<String> {
+    let mut header = true;
+    let mut caused = false;
+    let mut names = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line == "#" {
+            header = false;
+            caused = false;
+        } else if line.starts_with('#') {
+            caused = !header;
+        } else {
+            header = false;
+            if !caused {
+                names.push(line.to_owned());
+            }
+        }
+    }
+    names
 }
 
 impl Pending {
@@ -192,8 +224,13 @@ impl Pending {
         let path = conformance_dir()
             .join("pending")
             .join(format!("{list}.txt"));
-        let names = std::fs::read_to_string(&path)
-            .unwrap_or_default()
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        Pending::from_text(list, path, &text)
+    }
+
+    /// The list `text`, as [`Pending::load`] reads it from `path`.
+    pub fn from_text(list: &str, path: PathBuf, text: &str) -> Pending {
+        let names = text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -203,6 +240,7 @@ impl Pending {
             list: list.to_owned(),
             path,
             names,
+            uncaused: uncaused(text),
         }
     }
 
@@ -216,9 +254,10 @@ impl Pending {
 
     /// Squares the list with a run: `checked` is every name the test checked,
     /// `failing` those that failed. With `UPDATE_PENDING`, rewrites the list to
-    /// `failing` and returns `None`. Otherwise returns what's wrong with the
-    /// list, empty when nothing is: listed cases that match now, and listed
-    /// names that aren't cases.
+    /// `failing` and returns `None`, without causes. Otherwise returns what's
+    /// wrong with the list, empty when nothing is: listed cases that match
+    /// now, listed names that aren't cases, and names with no cause above
+    /// them ([`uncaused`]).
     pub fn settle(&self, checked: &BTreeSet<String>, failing: &BTreeSet<String>) -> Option<String> {
         let file = format!("pending/{}.txt", self.list);
         if update_pending() {
@@ -241,6 +280,11 @@ impl Pending {
                     "\n✓ {name} matches the reference now: remove it from {file}\n"
                 ));
             }
+        }
+        for name in &self.uncaused {
+            problems.push_str(&format!(
+                "\n# {name} is in {file} without a cause: put it under a comment saying why it is pending\n"
+            ));
         }
         Some(problems)
     }
