@@ -1,6 +1,7 @@
 // Goldens for the rest of the language layer: mergeStatements, jsonToOpenUI
 // and enrichErrors. Written to conformance/golden/edits/{merge,serialize,enrich}.json
 // as {name: {"text": ...} | {"error": message}} (enrich: {name: JSON}).
+// Serialize cases with parseSource also record the parsed input tree and state.
 //
 //   bun reference/edits.ts golden
 //   bun reference/edits.ts show merge|serialize|enrich <name>
@@ -23,6 +24,7 @@ process.env.OPENUI_TELEMETRY_DISABLED = "1";
 process.env.DO_NOT_TRACK = "1";
 const { mergeStatements } = await import("./lang-core/src/parser/merge");
 const { jsonToOpenUI } = await import("./lang-core/src/parser/serialize");
+const { compileSchema, parse } = await import("./lang-core/src/parser/parser");
 const { enrichErrors } = await import("./lang-core/src/parser/enrich-errors");
 const { BUILTIN_CALLS } = await import("./lang-core/src/parser/builtins");
 
@@ -71,7 +73,7 @@ const runMerge = (c: MergeCase) =>
   );
 
 // ── serialize ────────────────────────────────────────────────────────────────
-type SerializeCase = { name: string; schema: string; element: unknown; stateDeclarations?: unknown };
+type SerializeCase = { name: string; schema: string; element?: unknown; stateDeclarations?: unknown; parseSource?: string };
 const serializeCases: SerializeCase[] = ["imported/serialize.json", "serialize.json", "serialize-fuzz.json"].flatMap(
   (f) => manifest(f).cases,
 );
@@ -81,12 +83,16 @@ for (const c of corpus) {
     serializeCases.push({ name: `corpus/${c.name}`, schema: c.schema, element: result.root, stateDeclarations: result.stateDeclarations });
   }
 }
-const runSerialize = (c: SerializeCase) =>
-  attempt(() => {
-    const schema = schemaOf(c.schema);
-    const library = { toJSONSchema: () => schema } as any;
-    return jsonToOpenUI(c.element as any, library, "stateDeclarations" in c ? { stateDeclarations: c.stateDeclarations as any } : undefined);
-  });
+const runSerialize = (c: SerializeCase) => {
+  const schema = schemaOf(c.schema);
+  const library = { toJSONSchema: () => schema } as any;
+  if (c.parseSource !== undefined) {
+    const { root: element, stateDeclarations, meta } = parse(c.parseSource, compileSchema(schema));
+    if (!element || meta.errors.length) throw new Error(`${c.name}: ${JSON.stringify(meta.errors)}`);
+    return { text: jsonToOpenUI(element, library, { stateDeclarations }), element, stateDeclarations };
+  }
+  return attempt(() => jsonToOpenUI(c.element as any, library, "stateDeclarations" in c ? { stateDeclarations: c.stateDeclarations as any } : undefined));
+};
 
 // ── enrich ───────────────────────────────────────────────────────────────────
 type EnrichCase = { name: string; schema: string; errors: unknown[]; names: string[]; inlineSchema?: unknown };

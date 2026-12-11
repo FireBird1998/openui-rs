@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A tree printed back to OpenUI Lang matches lang-core 1.3 byte for byte
+  (#488, spec #482): the printer adds the parentheses an operand needs,
+  quotes an object key inside an expression that is not a plain name, and
+  gives upstream's text for a malformed `Obj.entries`. The 12 printer
+  entries leave the pending list; six hand cases with reference goldens
+  cover the changed positions and the oddities upstream still has.
 - Every element in the parse result carries its component id, numbered as
   lang-core 1.3 numbers it (#487, spec #482): a statement's own element
   takes the statement's name, an element written inline takes that name and

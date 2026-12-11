@@ -359,6 +359,18 @@ enum Precedence {
     Str(String),
 }
 
+impl Precedence {
+    fn plus_one(self) -> Self {
+        match self {
+            Self::Num(value) => Self::Num(value + 1.0),
+            Self::Str(mut value) => {
+                value.push('1');
+                Self::Str(value)
+            }
+        }
+    }
+}
+
 fn precedence(op: &str) -> Precedence {
     Precedence::Num(match op {
         "||" => 2.0,
@@ -582,8 +594,16 @@ impl<'a> Serializer<'a> {
         &mut self,
         o: &'v serde_json::Map<String, Json>,
     ) -> Result<Out<'v>, SerializeError> {
-        let Some(Json::Array(entries)) = o.get("entries") else {
-            return Err(thrown("entries is not an array"));
+        let entries = match o.get("entries") {
+            Some(Json::Array(entries)) => entries,
+            Some(value) if !value.is_null() && value.get("map").is_none() => {
+                return Err(SerializeError(concat!(
+                    "node.entries.map is not a function. (In 'node.entries.map(([k, v]) => ",
+                    r#"`${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${serializeASTNode(v, calls)}`)', "#,
+                    "'node.entries.map' is undefined)"
+                ).to_owned()));
+            }
+            _ => return Err(thrown("entries is not an array")),
         };
         let mut parts = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -597,10 +617,11 @@ impl<'a> Serializer<'a> {
         &mut self,
         o: &'v serde_json::Map<String, Json>,
     ) -> Result<Out<'v>, SerializeError> {
-        let op = o.get("op");
-        let left = self.binop_child(o.get("left"), op)?.template()?;
-        let right = self.binop_child(o.get("right"), op)?.template()?;
-        Ok(Out::Text(format!("{left} {} {right}", field_text(op)?)))
+        let op = field_text(o.get("op"))?;
+        let prec = precedence(&op);
+        let left = self.operand(o.get("left"), &prec)?;
+        let right = self.operand(o.get("right"), &prec.plus_one())?;
+        Ok(Out::Text(format!("{left} {op} {right}")))
     }
 
     #[inline(never)]
@@ -612,20 +633,24 @@ impl<'a> Serializer<'a> {
         let text = match kind {
             "UnaryOp" => {
                 let op = field_text(o.get("op"))?;
-                format!("{op}{}", self.ast(o.get("operand"))?.template()?)
+                format!(
+                    "{op}{}",
+                    self.operand(o.get("operand"), &Precedence::Num(8.0))?
+                )
             }
             "Ternary" => {
-                let cond = self.ast(o.get("cond"))?.template()?;
-                let then = self.ast(o.get("then"))?.template()?;
-                let otherwise = self.ast(o.get("else"))?.template()?;
+                let min = Precedence::Num(2.0);
+                let cond = self.operand(o.get("cond"), &min)?;
+                let then = self.operand(o.get("then"), &min)?;
+                let otherwise = self.operand(o.get("else"), &min)?;
                 format!("{cond} ? {then} : {otherwise}")
             }
             "Member" => {
-                let obj = self.ast(o.get("obj"))?.template()?;
+                let obj = self.operand(o.get("obj"), &Precedence::Num(9.0))?;
                 format!("{obj}.{}", field_text(o.get("field"))?)
             }
             "Index" => {
-                let obj = self.ast(o.get("obj"))?.template()?;
+                let obj = self.operand(o.get("obj"), &Precedence::Num(9.0))?;
                 let index = self.ast(o.get("index"))?.template()?;
                 format!("{obj}[{index}]")
             }
@@ -660,14 +685,20 @@ impl<'a> Serializer<'a> {
         )))
     }
 
-    /// `${k}: ${value}` for one `[k, v]` entry of an `Obj` node. Destructuring
+    /// One `[k, v]` entry of an `Obj` node. Destructuring
     /// takes an array's first two items or a string's first two code points;
     /// anything else isn't iterable and throws.
     #[inline(never)]
     fn obj_entry(&mut self, entry: &Json) -> Result<String, SerializeError> {
         match entry {
             Json::Array(items) => {
-                let key = field_text(items.first())?;
+                let value = items.first();
+                let key = field_text(value)?;
+                let key = if plain_obj_key(&key) {
+                    key
+                } else {
+                    value.map_or(key, json_value_string)
+                };
                 Ok(format!("{key}: {}", self.ast(items.get(1))?.template()?))
             }
             Json::String(s) => {
@@ -677,7 +708,8 @@ impl<'a> Serializer<'a> {
                     .map_or_else(|| "undefined".to_owned(), String::from);
                 match chars.next() {
                     // The value is a one-character string: a node with no `k`.
-                    Some(_) => Ok(format!("{key}: null")),
+                    Some(_) if plain_obj_key(&key) => Ok(format!("{key}: null")),
+                    Some(_) => Ok(format!("{}: null", json_string(&key))),
                     None => Err(thrown("cannot read properties of a missing node")),
                 }
             }
@@ -685,25 +717,31 @@ impl<'a> Serializer<'a> {
         }
     }
 
-    /// A `BinOp` operand, parenthesized when it's a `BinOp` that binds looser.
+    /// An operand, parenthesized when it binds looser than the minimum.
     #[inline(never)]
-    fn binop_child<'v>(
+    fn operand(
         &mut self,
-        child: Option<&'v Json>,
-        parent_op: Option<&Json>,
-    ) -> Result<Out<'v>, SerializeError> {
-        let inner = self.ast(child)?;
-        let Some(Json::Object(c)) = child else {
-            return Ok(inner);
+        child: Option<&Json>,
+        min: &Precedence,
+    ) -> Result<String, SerializeError> {
+        let inner = self.ast(child)?.template()?;
+        let own = match child.and_then(|node| node.get("k")).and_then(Json::as_str) {
+            Some("Ternary") => Precedence::Num(1.0),
+            Some("BinOp") => precedence(&field_text(child.and_then(|node| node.get("op")))?),
+            Some("UnaryOp") => Precedence::Num(8.0),
+            _ => Precedence::Num(10.0),
         };
-        if !matches!(c.get("k"), Some(Json::String(k)) if k == "BinOp") {
-            return Ok(inner);
+        if less(&own, min) {
+            Ok(format!("({inner})"))
+        } else {
+            Ok(inner)
         }
-        let parent = precedence(&field_text(parent_op)?);
-        let own = precedence(&field_text(c.get("op"))?);
-        if less(&own, &parent) {
-            return Ok(Out::Text(format!("({})", inner.template()?)));
-        }
-        Ok(inner)
     }
+}
+
+fn plain_obj_key(key: &str) -> bool {
+    let is_name_start = |byte: u8| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$');
+    let mut bytes = key.bytes();
+    bytes.next().is_some_and(is_name_start)
+        && bytes.all(|byte| is_name_start(byte) || byte.is_ascii_digit())
 }
