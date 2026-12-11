@@ -373,7 +373,9 @@ fn every_file_pending_for_the_component_id_holds_one() {
 /// A pending entry needs a cause: a name that comes straight after a list's
 /// header, as `UPDATE_PENDING` writes it, or in a list with no comments at
 /// all, fails the run even though its case does fail. The same name under a
-/// paragraph saying why it is pending passes.
+/// paragraph saying why it is pending passes. It checks through
+/// [`Pending::problems`], which `settle` returns for every real list, so it
+/// passes with `UPDATE_PENDING` too and writes nothing.
 #[test]
 fn a_pending_entry_without_a_cause_fails() {
     const HEADER: &str = "\
@@ -385,10 +387,9 @@ fn a_pending_entry_without_a_cause_fails() {
     let case = "corpus/hand/20-operator-precedence";
     let checked = BTreeSet::from([case.to_owned()]);
     let failing = checked.clone();
-    let settle = |text: &str| {
-        Pending::from_text("serialize", "serialize.txt".into(), text)
-            .settle(&checked, &failing)
-            .unwrap()
+    // `problems` reads and writes nothing, so the path is never used.
+    let check = |text: &str| {
+        Pending::from_text("serialize", "never-written".into(), text).problems(&checked, &failing)
     };
 
     for text in [
@@ -397,7 +398,7 @@ fn a_pending_entry_without_a_cause_fails() {
         format!("{HEADER}#\n{case}\n"),
         format!("{HEADER}{cause}\n{case}\n"),
     ] {
-        let problems = settle(&text);
+        let problems = check(&text);
         assert!(
             problems.contains(&format!(
                 "{case} is in pending/serialize.txt without a cause"
@@ -405,7 +406,7 @@ fn a_pending_entry_without_a_cause_fails() {
             "no cause in\n{text}\nyet: {problems:?}"
         );
     }
-    assert_eq!(settle(&format!("{HEADER}{cause}{case}\n")), "");
+    assert_eq!(check(&format!("{HEADER}{cause}{case}\n")), "");
     assert_eq!(
         common::uncaused(&format!(
             "{HEADER}{cause}other/case\n#\n# Another cause.\n{case}\n"
