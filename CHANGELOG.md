@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The corpus and the react-ui real library are re-imported at lang-core
+  1.3.0's commit (#489, spec #482): 7 upstream cases added, 2 removed (docs
+  code upstream deleted) and 16 inputs changed, for 1,003 parse cases. A
+  react-ui series' values may be null, which upstream's validator leaves
+  unchecked, so `hand/252` and `hand/255` no longer expect an error. The
+  Intelligent UI fixture is regenerated with named types under `$defs`; its
+  two checks run with those types inline, listed in
+  `conformance/pending/real-library.txt`, until the writer follows (#491).
 - A library JSON Schema's named types are read as lang-core 1.3 reads them
   (#486, spec #482): every non-component `$defs` entry is followed, keys
   written beside a `$ref` override the target's, and defaults and enum
