@@ -4,7 +4,7 @@
 //! [`Store`]. Evaluate parsed trees with [`evaluate_tree`]. Write input bindings with [`write_binding`]. Parsing remains in `openui-lang`, which
 //! does not depend on this crate.
 //!
-//! In sessions without a tool provider, references follow lang-core 1.1.0's
+//! In sessions without a tool provider, references follow lang-core 1.3.0's
 //! query manager before any tool runs:
 //! complete queries read their evaluated defaults (or null), incomplete queries
 //! read null, and unrun mutations read `{status:"idle"}`. Declaration order does

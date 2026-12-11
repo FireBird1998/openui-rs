@@ -546,11 +546,11 @@ pub(crate) struct Evaluated {
     pub built: usize,
 }
 
-/// 1.1 evaluates expression defaults (`$total = 1 + 2`) once, in statement
-/// order, each reading the defaults declared above it, building no more than
-/// about `room` bytes and taking no more than `work` steps in all, nesting no
-/// deeper than [`VALUE_LEVELS_PER_LEVEL`] per level of `depth` (see
-/// [`EvalLimits`]).
+/// lang-core (since 1.1) evaluates expression defaults (`$total = 1 + 2`)
+/// once, in statement order, each reading the defaults declared above it,
+/// building no more than about `room` bytes and taking no more than `work`
+/// steps in all, nesting no deeper than [`VALUE_LEVELS_PER_LEVEL`] per level
+/// of `depth` (see [`EvalLimits`]).
 ///
 /// A stream passes its [`Reuse`], and gets the same result doing less.
 pub(crate) fn state_defaults(

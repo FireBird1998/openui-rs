@@ -254,12 +254,9 @@ impl Pending {
 
     /// Squares the list with a run: `checked` is every name the test checked,
     /// `failing` those that failed. With `UPDATE_PENDING`, rewrites the list to
-    /// `failing` and returns `None`, without causes. Otherwise returns what's
-    /// wrong with the list, empty when nothing is: listed cases that match
-    /// now, listed names that aren't cases, and names with no cause above
-    /// them ([`uncaused`]).
+    /// `failing` and returns `None`, without causes. Otherwise returns
+    /// [`Pending::problems`].
     pub fn settle(&self, checked: &BTreeSet<String>, failing: &BTreeSet<String>) -> Option<String> {
-        let file = format!("pending/{}.txt", self.list);
         if update_pending() {
             let mut text = PENDING_HEADER.to_owned();
             for name in failing {
@@ -268,9 +265,22 @@ impl Pending {
             }
             std::fs::create_dir_all(self.path.parent().unwrap()).unwrap();
             std::fs::write(&self.path, text).unwrap();
-            println!("wrote {} pending cases to {file}", failing.len());
+            println!(
+                "wrote {} pending cases to pending/{}.txt",
+                failing.len(),
+                self.list
+            );
             return None;
         }
+        Some(self.problems(checked, failing))
+    }
+
+    /// What's wrong with the list after a run (`checked` and `failing` as for
+    /// [`Pending::settle`]), empty when nothing is: listed cases that match
+    /// now, listed names that aren't cases, and names with no cause above
+    /// them ([`uncaused`]). Reads and writes nothing.
+    pub fn problems(&self, checked: &BTreeSet<String>, failing: &BTreeSet<String>) -> String {
+        let file = format!("pending/{}.txt", self.list);
         let mut problems = String::new();
         for name in &self.names {
             if !checked.contains(name) {
@@ -286,7 +296,7 @@ impl Pending {
                 "\n# {name} is in {file} without a cause: put it under a comment saying why it is pending\n"
             ));
         }
-        Some(problems)
+        problems
     }
 }
 

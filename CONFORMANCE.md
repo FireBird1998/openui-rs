@@ -32,7 +32,7 @@ Not matched yet, listed in `conformance/pending/`: none.
 
 Cases the core doesn't match yet are listed in `conformance/pending/`, one list per test, grouped by cause; the line above counts them, and the runtime lines below count the runtime cases. A listed case may fail, and one that matches again fails its test until it's taken off the list. Every entry needs a cause: in a text list, a name must come under a paragraph of comments saying why it is pending, and a name with none fails its test (`a_pending_entry_without_a_cause_fails` in `openui-lang/tests/conformance.rs`); in `pending/runtime.json`, each case's reason must be a feature that both the core and the reference's evidence find in its program. The golden files in `pending/component-id.txt` are compared with every `componentId` member taken out. Every list is empty now. `pending/runtime-divergences.json` is not a pending list: it names the runtime cases of the documented [divergences](#divergences), each pinned to its exact difference.
 
-A chart's data with an item that fails its schema is in the parse corpus, on react-ui's BarChart, LineChart and PieChart (`hand/252` to `hand/260`, #381). Written literally, `[1, "bad", 9]` loses its bad item: the values become `[1, 9]` and the parse reports `/values/1` "expects number but got string", so 9 moves under the second label, as upstream does. The same data from `$vals` or from a Query column is not validated and reaches the chart as `[1, "bad", 9]`, with no error. The parse goldens hold the literal cases; the element-tree goldens in `conformance/golden/runtime/hand/` hold all nine as drawn.
+A chart's data with an item that fails its schema is in the parse corpus, on react-ui's BarChart, LineChart and PieChart (`hand/252` to `hand/260`, #381). Written literally as PieChart's values, `[1, "bad", 9]` loses its bad item: the values become `[1, 9]` and the parse reports `/values/1` "expects number but got string", so 9 moves under the second label, as upstream does. Written literally as a `Series`'s values on BarChart or LineChart, it stays `[1, "bad", 9]`, with no error: react-ui types those items with a list of types (`["number", "null"]`), which upstream's validator leaves unchecked, and the core does the same. The same data from `$vals` or from a Query column is not validated on any of the three charts and reaches the chart as `[1, "bad", 9]`, with no error. The parse goldens hold the literal cases; the element-tree goldens in `conformance/golden/runtime/hand/` hold all nine as drawn.
 
 Interaction fixtures: 12, all passing. Upstream's `spec/fixtures/1.0/*/*/interactions.json` (a program, clicks, typing and tool results, then the expected events, state and tool calls) are imported byte for byte into `conformance/imported/interactions/`, listed with their origin, the import commit and their git blob ids in `conformance/imported/interactions.json`; the same twelve blobs are at `fa0fc413` (lang-core 1.3.0). `openui-session/tests/interactions.rs` replays each against the session, and `openui-wasm/js/interactions.test.ts` through the WebAssembly package's tool provider and `setResponse`, both driven as upstream's own replay drives its renderer runtime (`packages/lang-core/src/runtime/renderer/__tests__/conformance.interactions.test.ts`): the same walk of the drawn tree, the same handlers and the same comparisons. Each fixture's state is recorded in `conformance/interaction-states.json`: passing; awaiting the maintainer's decision, with upstream's expectation and the core's behaviour written out; or waiting for the host-surface spec, with the missing callback named. A fixture with no record fails both runs, and so does one whose differences no longer match its record.
 
@@ -146,12 +146,12 @@ mutations, registers normalized query nodes with `evaluateQueries`, and reads
 results before anything runs. It supplies no provider or refresh interval and
 always disposes the manager. Normalization uses statement ids as inert tool
 names and null args, since registration/read semantics are all that is tested.
-`queryManager.ts:389` skips incomplete nodes; `:468–472` reads defaults or null;
-`:508–531` registers fresh mutations with `{status:"idle"}` and `:606–607` reads
+`queryManager.ts:394` skips incomplete nodes; `:473–477` reads defaults or null;
+`:518–541` registers fresh mutations with `{status:"idle"}` and `:616–617` reads
 them. Defaults are evaluated by the adapter's declaration resolver, as the
-manager's `toQueryNode` evaluates defaults using its caller context (`:145–157`).
+manager's `toQueryNode` evaluates defaults using its caller context (`:150–162`).
 `registerMutations` also resets an existing mutation to
-`{status:"idle",data:null,error:null}` when its tool name changes (`:517–522`).
+`{status:"idle",data:null,error:null}` when its tool name changes (`:527–532`).
 A renderer retaining one manager can observe that transition while a
 `Mutation("…` statement streams in, before anything has run. This harness
 creates a fresh manager per observation and uses statement ids as inert tool
@@ -938,11 +938,11 @@ In the reference, reproduced and recorded in [QUIRKS.md](conformance/QUIRKS.md),
 6. ~~Merging drops a ternary's continuation lines.~~ Fixed in 1.1.0.
 7. Prose with an apostrophe before the existing program makes a merge lose it.
 8. ~~An id defined twice in the existing program comes out of a merge twice.~~ Fixed in 1.1.0.
-9. Serializing drops parentheses around an equal-precedence right operand: `a - (b - c)` becomes `a - b - c`.
-10. Serialized object keys aren't quoted (by design since 1.0: the spec says keys must be valid names to round-trip).
+9. ~~Serializing drops parentheses around an equal-precedence right operand: `a - (b - c)` becomes `a - b - c`.~~ Fixed in 1.3.0.
+10. Serialized object keys aren't quoted (by design since 1.0: the spec says keys must be valid names to round-trip). Since 1.3.0 only a plain object's, and a `$` key's: an object in an expression quotes a key that isn't a name.
 11. At a stream's end, a final redefinition that needed closing doesn't win (new in 1.0's terms: the spec says it should).
 12. A library function or action called without `@` is still called, even over a component of that name (new in 1.0).
-13. Serializing drops the parentheses an operand needs: `!($a && $b)` becomes `!$a && $b` (found by the round-trip invariant).
+13. Serializing drops the parentheses an operand needs: `!($a && $b)` became `!$a && $b` (found by the round-trip invariant). Since 1.3.0 only where the operand is a number: `-(3)` becomes `-3` and `(5).x` becomes `5.x`.
 14. A call parsing made null doesn't count as a null prop, so a required prop isn't checked (found by the round-trip invariant; decided a quirk on 2026-11-09).
 15. Merging puts what it appends after an unfinished statement, which takes it in (a candidate, found by the merge invariants).
 16. Merging into an empty program returns the patch as it is, deletions and duplicates included (a candidate, found by the merge invariants).
@@ -2121,7 +2121,7 @@ with an otherwise unnecessary state prop to force a dynamic root.
 
 The `parser/shadow-*` cases cover all 20 built-in call spellings. The reference
 compiles built-ins, then library functions, then library actions into one call
-registry (`parser.ts:771–777`). Components occupy a separate registry and do not
+registry (`parser.ts:809–815`). Components occupy a separate registry and do not
 replace calls. Iterator scoping requires the selected call definition to be a
 lazy function (`materialize.ts:188–191`); a library `Each` is not lazy. Library
 params then control mapping and validation. This applies in value and expression
@@ -2146,7 +2146,7 @@ all twelve inherited names and the null parent, using the pinned source.
 
 `parser/descriptor-extra-keys` pins `{k:"Str",v:"y",z:2}`: parsing retains the
 object and marks the prop dynamic; the reference runtime evaluates it to `"y"`.
-Extra keys do not disqualify a recognized expression kind (`ast.ts:111–114`).
+Extra keys do not disqualify a recognized expression kind (`ast.ts:113–116`).
 This is existing matching behaviour, not a new evaluator change.
 
 For alias chains, cycle membership uses dense slot bits, empty non-memoized
@@ -2412,7 +2412,7 @@ The first runtime missed-mutant batch (#40) adds public-interface checks for
 Store and export refusal text, descriptor binding authority, undeclared prepared
 supplies, array-like Action arguments, deferred positional/mapped syntax and
 unchanged tree bytes/cut boundaries. The directed descriptor truthiness and
-array-like action expectations match the vendored 1.1.0 evaluator. No divergence
+array-like action expectations matched the vendored 1.1.0 evaluator. No divergence
 is added. Replacement tests in the session/native/wasm adapters also pin a
 post-evaluation refusal while a Mutation is pending (#77); continuation results,
 state and later writes agree with an untouched control. The allocator/layout

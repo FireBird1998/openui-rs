@@ -5,7 +5,7 @@ tools: it writes the library's declarations as JSON text in the plain-data
 form below and hands it to the binding, which returns a component library
 usable everywhere one supplied as JSON Schema is (parsing, streaming,
 runtime sessions, prompts). The core turns the declarations into the JSON
-Schema and prompt spec upstream's lang-core 1.1.0 (`createLibrary`,
+Schema and prompt spec upstream's lang-core 1.3.0 (`createLibrary`,
 `toJSONSchema()`, `toSpec()`, with zod 4.6.7) produces for the equivalent zod
 declaration, byte for byte (ADR 0017). The authoritative reference is the
 `openui_lang::library_definition` module documentation; this page is the

@@ -7,8 +7,10 @@ upstream's React renderer and shows what each costs:
 - right: this repo's Rust core, compiled to WebAssembly (`crates/openui-wasm`).
 
 Both panes are a real `<Renderer>` from `@openuidev/react-lang` 1.1.0 with
-react-ui 0.18.1's `openuiLibrary` (the versions at the upstream commit
-`reference/UPSTREAM` pins).
+react-ui 0.18.1's `openuiLibrary`: the versions at the upstream commit
+`reference/UPSTREAM` pinned for lang-core 1.1.0. That file still pins
+react-lang 1.1.0 as the renderer, but the core now targets lang-core 1.3.0, so the left
+pane's parser is older than the one the conformance tests compare with.
 
 ## Why it's a fair comparison
 
