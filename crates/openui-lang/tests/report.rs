@@ -226,6 +226,17 @@ fn block() -> String {
             n(component_ids)
         ));
     }
+    let real_library = read(&conformance_dir().join("pending/real-library.txt"))
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .count();
+    if real_library > 0 {
+        pending.push(format!(
+            "{} real-library checks run with named types inline",
+            n(real_library)
+        ));
+    }
     let _ = writeln!(
         out,
         "Not matched yet, listed in `conformance/pending/`: {}.",

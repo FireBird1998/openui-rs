@@ -26,7 +26,7 @@ Reference: `@openuidev/lang-core 1.3.0` at commit `fa0fc4132318cb869f4bca0d31931
 | Enriched errors | 536 | 536 | every parse corpus case with errors |
 
 Quirks recorded: 31.
-Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids.
+Not matched yet, listed in `conformance/pending/`: 5 library definitions, 5 library definitions' cloud configs, 12 golden files compared without their component ids, 2 real-library checks run with named types inline.
 <!-- /counts -->
 
 
@@ -823,7 +823,10 @@ proved against their pinned libraries. At `fa0fc41`, react-ui matches all
 cloud config. Removing the descriptions from `Icon.name` and `Icon.category`
 gives identical bytes for every output. The defined and schema-supplied
 react-ui libraries agree on all 1003 programs one-shot, after every
-five-character push and at finish.
+five-character push and at finish. Intelligent UI's fixture, regenerated with
+lang-core 1.3, writes its five named types under `$defs`; until the core
+writes and reads them there, its checks run on the fixture with those types
+inline (`conformance/pending/real-library.txt`).
 [ADR 0017](docs/adr/0017-library-definition-lives-where-upstream-puts-it.md)
 and [the plain-data form](docs/library-definition.md).
 

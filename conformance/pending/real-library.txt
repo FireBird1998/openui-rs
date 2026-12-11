@@ -1,0 +1,14 @@
+# Checks of a real library's fixture (conformance/real-libraries/) the core
+# doesn't pass yet, as <library>/<check>, read by
+# crates/openui-lang/tests/library_definition.rs. A listed check must still
+# fail on the fixture as it is, and passes on the fixture with upstream's
+# named types written back inline, so the rest of it stays exact. Once it
+# passes on the fixture as it is, it fails until its entry goes.
+#
+# Named types under $defs (lang-core 1.3, upstream #1691): upstream writes a
+# type named with tagSchemaId once under $defs and refers to it with a $ref.
+# written: the core's JSON Schema and prompt spec for the library (#491).
+# read: the core reading the fixture's JSON Schema, whose named types it
+# doesn't follow yet, parses the corpus as the defined library does (#486).
+intelligent-ui/read
+intelligent-ui/written

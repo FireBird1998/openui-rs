@@ -4971,7 +4971,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "gap": {
       "type": "number"
@@ -4992,12 +4994,15 @@
     "additionalProperties": false,
     "description": "Vertical layout. Without gap it spaces blocks like an article."
    },
+   "Node": {},
    "Row": {
     "type": "object",
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "gap": {
       "type": "number"
@@ -5035,7 +5040,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "direction": {
       "type": "string",
@@ -5051,39 +5058,19 @@
       "type": "number"
      },
      "background": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "radius": {
-      "anyOf": [
-       {
-        "type": "string",
-        "enum": [
-         "sm",
-         "md",
-         "lg",
-         "xl",
-         "full"
-        ]
-       },
-       {
-        "type": "number"
-       }
-      ]
+      "$ref": "#/$defs/Radius"
      },
      "border": {
       "type": "boolean"
      },
      "width": {
-      "type": [
-       "number",
-       "string"
-      ]
+      "$ref": "#/$defs/Length"
      },
      "height": {
-      "type": [
-       "number",
-       "string"
-      ]
+      "$ref": "#/$defs/Length"
      },
      "flex": {
       "type": "number"
@@ -5113,12 +5100,40 @@
     "additionalProperties": false,
     "description": "Flex container, a column by default. radius also clips the content."
    },
+   "Color": {
+    "type": "string"
+   },
+   "Radius": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "sm",
+       "md",
+       "lg",
+       "xl",
+       "full"
+      ]
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "Length": {
+    "type": [
+     "number",
+     "string"
+    ]
+   },
    "Grid": {
     "type": "object",
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "columns": {
       "type": "number"
@@ -5141,7 +5156,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "variant": {
       "type": "string",
@@ -5168,7 +5185,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "itemWidth": {
       "type": "number"
@@ -5193,7 +5212,9 @@
        },
        {
         "type": "array",
-        "items": {}
+        "items": {
+         "$ref": "#/$defs/Node"
+        }
        }
       ]
      },
@@ -5204,7 +5225,9 @@
        },
        {
         "type": "array",
-        "items": {}
+        "items": {
+         "$ref": "#/$defs/Node"
+        }
        }
       ]
      }
@@ -5246,7 +5269,7 @@
       ]
      },
      "color": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      }
     },
     "required": [
@@ -5265,7 +5288,9 @@
        },
        {
         "type": "array",
-        "items": {}
+        "items": {
+         "$ref": "#/$defs/Node"
+        }
        }
       ]
      },
@@ -5279,7 +5304,7 @@
       ]
      },
      "color": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "weight": {
       "type": "string",
@@ -5315,7 +5340,7 @@
       "type": "string"
      },
      "color": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      }
     },
     "required": [
@@ -5430,7 +5455,9 @@
      },
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      }
     },
     "required": [
@@ -5638,7 +5665,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      },
      "action": {
       "$ref": "#/$defs/ActionExpression"
@@ -5650,24 +5679,10 @@
       "type": "number"
      },
      "background": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "radius": {
-      "anyOf": [
-       {
-        "type": "string",
-        "enum": [
-         "sm",
-         "md",
-         "lg",
-         "xl",
-         "full"
-        ]
-       },
-       {
-        "type": "number"
-       }
-      ]
+      "$ref": "#/$defs/Radius"
      }
     },
     "required": [
@@ -5699,37 +5714,7 @@
       "type": "string"
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -5737,6 +5722,39 @@
     ],
     "additionalProperties": false,
     "description": "Text or number field; a number field stores numbers, and null when emptied."
+   },
+   "Rules": {
+    "type": "object",
+    "properties": {
+     "required": {
+      "type": "boolean"
+     },
+     "email": {
+      "type": "boolean"
+     },
+     "url": {
+      "type": "boolean"
+     },
+     "numeric": {
+      "type": "boolean"
+     },
+     "min": {
+      "type": "number"
+     },
+     "max": {
+      "type": "number"
+     },
+     "minLength": {
+      "type": "number"
+     },
+     "maxLength": {
+      "type": "number"
+     },
+     "pattern": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
    },
    "TextArea": {
     "type": "object",
@@ -5754,37 +5772,7 @@
       "type": "number"
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -5832,37 +5820,7 @@
       "type": "string"
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -5977,37 +5935,7 @@
       "type": "boolean"
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -6064,37 +5992,7 @@
       ]
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -6120,37 +6018,7 @@
       "type": "string"
      },
      "rules": {
-      "type": "object",
-      "properties": {
-       "required": {
-        "type": "boolean"
-       },
-       "email": {
-        "type": "boolean"
-       },
-       "url": {
-        "type": "boolean"
-       },
-       "numeric": {
-        "type": "boolean"
-       },
-       "min": {
-        "type": "number"
-       },
-       "max": {
-        "type": "number"
-       },
-       "minLength": {
-        "type": "number"
-       },
-       "maxLength": {
-        "type": "number"
-       },
-       "pattern": {
-        "type": "string"
-       }
-      },
-      "additionalProperties": false
+      "$ref": "#/$defs/Rules"
      }
     },
     "required": [
@@ -6180,7 +6048,9 @@
     "properties": {
      "children": {
       "type": "array",
-      "items": {}
+      "items": {
+       "$ref": "#/$defs/Node"
+      }
      }
     },
     "required": [
@@ -6202,21 +6072,7 @@
       "type": "number"
      },
      "radius": {
-      "anyOf": [
-       {
-        "type": "string",
-        "enum": [
-         "sm",
-         "md",
-         "lg",
-         "xl",
-         "full"
-        ]
-       },
-       {
-        "type": "number"
-       }
-      ]
+      "$ref": "#/$defs/Radius"
      },
      "fit": {
       "type": "string",
@@ -6249,7 +6105,7 @@
       ]
      },
      "color": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      }
     },
     "required": [
@@ -6367,7 +6223,9 @@
        },
        {
         "type": "array",
-        "items": {}
+        "items": {
+         "$ref": "#/$defs/Node"
+        }
        }
       ]
      },
@@ -6378,7 +6236,9 @@
        },
        {
         "type": "array",
-        "items": {}
+        "items": {
+         "$ref": "#/$defs/Node"
+        }
        }
       ]
      },
@@ -6450,16 +6310,10 @@
       "type": "string"
      },
      "width": {
-      "type": [
-       "number",
-       "string"
-      ]
+      "$ref": "#/$defs/Length"
      },
      "height": {
-      "type": [
-       "number",
-       "string"
-      ]
+      "$ref": "#/$defs/Length"
      }
     },
     "required": [
@@ -6482,10 +6336,10 @@
       "type": "number"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6518,10 +6372,10 @@
       "type": "number"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6555,10 +6409,10 @@
       "type": "number"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6595,7 +6449,7 @@
       "type": "number"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6620,10 +6474,10 @@
       "type": "string"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6645,10 +6499,10 @@
       "type": "string"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6670,10 +6524,10 @@
       "type": "string"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "stroke": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "strokeWidth": {
       "type": "number"
@@ -6704,7 +6558,7 @@
       "type": "number"
      },
      "fill": {
-      "type": "string"
+      "$ref": "#/$defs/Color"
      },
      "anchor": {
       "type": "string",
@@ -9150,7 +9004,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "gap": {
        "type": "number"
@@ -9171,12 +9027,15 @@
      "additionalProperties": false,
      "description": "Vertical layout. Without gap it spaces blocks like an article."
     },
+    "Node": {},
     "Row": {
      "type": "object",
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "gap": {
        "type": "number"
@@ -9214,7 +9073,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "direction": {
        "type": "string",
@@ -9230,39 +9091,19 @@
        "type": "number"
       },
       "background": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "radius": {
-       "anyOf": [
-        {
-         "type": "string",
-         "enum": [
-          "sm",
-          "md",
-          "lg",
-          "xl",
-          "full"
-         ]
-        },
-        {
-         "type": "number"
-        }
-       ]
+       "$ref": "#/$defs/Radius"
       },
       "border": {
        "type": "boolean"
       },
       "width": {
-       "type": [
-        "number",
-        "string"
-       ]
+       "$ref": "#/$defs/Length"
       },
       "height": {
-       "type": [
-        "number",
-        "string"
-       ]
+       "$ref": "#/$defs/Length"
       },
       "flex": {
        "type": "number"
@@ -9292,12 +9133,40 @@
      "additionalProperties": false,
      "description": "Flex container, a column by default. radius also clips the content."
     },
+    "Color": {
+     "type": "string"
+    },
+    "Radius": {
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "sm",
+        "md",
+        "lg",
+        "xl",
+        "full"
+       ]
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
+    "Length": {
+     "type": [
+      "number",
+      "string"
+     ]
+    },
     "Grid": {
      "type": "object",
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "columns": {
        "type": "number"
@@ -9320,7 +9189,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "variant": {
        "type": "string",
@@ -9347,7 +9218,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "itemWidth": {
        "type": "number"
@@ -9372,7 +9245,9 @@
         },
         {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/$defs/Node"
+         }
         }
        ]
       },
@@ -9383,7 +9258,9 @@
         },
         {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/$defs/Node"
+         }
         }
        ]
       }
@@ -9425,7 +9302,7 @@
        ]
       },
       "color": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       }
      },
      "required": [
@@ -9444,7 +9321,9 @@
         },
         {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/$defs/Node"
+         }
         }
        ]
       },
@@ -9458,7 +9337,7 @@
        ]
       },
       "color": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "weight": {
        "type": "string",
@@ -9494,7 +9373,7 @@
        "type": "string"
       },
       "color": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       }
      },
      "required": [
@@ -9609,7 +9488,9 @@
       },
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       }
      },
      "required": [
@@ -9817,7 +9698,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       },
       "action": {
        "$ref": "#/$defs/ActionExpression"
@@ -9829,24 +9712,10 @@
        "type": "number"
       },
       "background": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "radius": {
-       "anyOf": [
-        {
-         "type": "string",
-         "enum": [
-          "sm",
-          "md",
-          "lg",
-          "xl",
-          "full"
-         ]
-        },
-        {
-         "type": "number"
-        }
-       ]
+       "$ref": "#/$defs/Radius"
       }
      },
      "required": [
@@ -9878,37 +9747,7 @@
        "type": "string"
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -9916,6 +9755,39 @@
      ],
      "additionalProperties": false,
      "description": "Text or number field; a number field stores numbers, and null when emptied."
+    },
+    "Rules": {
+     "type": "object",
+     "properties": {
+      "required": {
+       "type": "boolean"
+      },
+      "email": {
+       "type": "boolean"
+      },
+      "url": {
+       "type": "boolean"
+      },
+      "numeric": {
+       "type": "boolean"
+      },
+      "min": {
+       "type": "number"
+      },
+      "max": {
+       "type": "number"
+      },
+      "minLength": {
+       "type": "number"
+      },
+      "maxLength": {
+       "type": "number"
+      },
+      "pattern": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
     },
     "TextArea": {
      "type": "object",
@@ -9933,37 +9805,7 @@
        "type": "number"
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -10011,37 +9853,7 @@
        "type": "string"
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -10156,37 +9968,7 @@
        "type": "boolean"
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -10243,37 +10025,7 @@
        ]
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -10299,37 +10051,7 @@
        "type": "string"
       },
       "rules": {
-       "type": "object",
-       "properties": {
-        "required": {
-         "type": "boolean"
-        },
-        "email": {
-         "type": "boolean"
-        },
-        "url": {
-         "type": "boolean"
-        },
-        "numeric": {
-         "type": "boolean"
-        },
-        "min": {
-         "type": "number"
-        },
-        "max": {
-         "type": "number"
-        },
-        "minLength": {
-         "type": "number"
-        },
-        "maxLength": {
-         "type": "number"
-        },
-        "pattern": {
-         "type": "string"
-        }
-       },
-       "additionalProperties": false
+       "$ref": "#/$defs/Rules"
       }
      },
      "required": [
@@ -10359,7 +10081,9 @@
      "properties": {
       "children": {
        "type": "array",
-       "items": {}
+       "items": {
+        "$ref": "#/$defs/Node"
+       }
       }
      },
      "required": [
@@ -10381,21 +10105,7 @@
        "type": "number"
       },
       "radius": {
-       "anyOf": [
-        {
-         "type": "string",
-         "enum": [
-          "sm",
-          "md",
-          "lg",
-          "xl",
-          "full"
-         ]
-        },
-        {
-         "type": "number"
-        }
-       ]
+       "$ref": "#/$defs/Radius"
       },
       "fit": {
        "type": "string",
@@ -10428,7 +10138,7 @@
        ]
       },
       "color": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       }
      },
      "required": [
@@ -10546,7 +10256,9 @@
         },
         {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/$defs/Node"
+         }
         }
        ]
       },
@@ -10557,7 +10269,9 @@
         },
         {
          "type": "array",
-         "items": {}
+         "items": {
+          "$ref": "#/$defs/Node"
+         }
         }
        ]
       },
@@ -10629,16 +10343,10 @@
        "type": "string"
       },
       "width": {
-       "type": [
-        "number",
-        "string"
-       ]
+       "$ref": "#/$defs/Length"
       },
       "height": {
-       "type": [
-        "number",
-        "string"
-       ]
+       "$ref": "#/$defs/Length"
       }
      },
      "required": [
@@ -10661,10 +10369,10 @@
        "type": "number"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10697,10 +10405,10 @@
        "type": "number"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10734,10 +10442,10 @@
        "type": "number"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10774,7 +10482,7 @@
        "type": "number"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10799,10 +10507,10 @@
        "type": "string"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10824,10 +10532,10 @@
        "type": "string"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10849,10 +10557,10 @@
        "type": "string"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "stroke": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "strokeWidth": {
        "type": "number"
@@ -10883,7 +10591,7 @@
        "type": "number"
       },
       "fill": {
-       "type": "string"
+       "$ref": "#/$defs/Color"
       },
       "anchor": {
        "type": "string",
