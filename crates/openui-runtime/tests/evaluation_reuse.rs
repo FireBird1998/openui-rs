@@ -120,8 +120,8 @@ fn admitted_string_arrays_do_not_need_another_body_walk() {
     let n = work("root=Box(@Len(@Id([$s,$s,$s,$s])))", &s, &JsObject::new());
     println!("string-array work={n}");
     assert!(
-        n <= 10259,
-        "already measured string-array work {n} exceeds main 10259"
+        n <= 10259 + 21,
+        "already measured string-array work {n} exceeds main plus the root id"
     );
 }
 #[test]

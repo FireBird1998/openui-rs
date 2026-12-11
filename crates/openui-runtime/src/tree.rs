@@ -3,7 +3,7 @@ use crate::{
     Ast, EvaluationFailure, EvaluationScope, EvaluationSession, ExpressionEvaluator,
     ExpressionOperation, ExpressionType, ExpressionValue, JsObject, Limits, Store, Value,
 };
-use openui_lang::{Element, Library, ParseResult};
+use openui_lang::{ComponentId, Element, Library, ParseResult};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -27,7 +27,7 @@ pub use bindings::{BindingProps, BindingWriteError, write_binding, write_binding
 pub use functions::{FunctionResult, LibraryFunctions};
 mod input;
 mod prepared;
-use fields::{own_fields, shaped_element};
+use fields::{own_fields, own_fields_with_ids, shaped_element};
 pub use prepared::PreparedReferenceValues;
 
 /// Extensible input to tree evaluation. Parsing already inlines value statements.
@@ -763,6 +763,7 @@ impl EvaluationScope for TreeScope<'_> {
         let Ast::Comp {
             name,
             mapped_props: Some(mapped),
+            component_id,
             ..
         } = call
         else {
@@ -772,6 +773,7 @@ impl EvaluationScope for TreeScope<'_> {
             self.component(
                 Some(Value::Str(name.to_string())),
                 name,
+                component_id.as_ref().map(CallId::Parsed),
                 mapped.iter().map(|(k, v)| (k.clone(), CallProp::Typed(v))),
                 eval,
             )
@@ -802,16 +804,22 @@ impl EvaluationScope for TreeScope<'_> {
         let Some(mapped) = o.get("mappedProps") else {
             return Some(Value::Null);
         };
+        let id = o
+            .get("componentId")
+            .filter(|id| runner::truthy(id))
+            .map(CallId::Data);
         eval.with_temporary_results(|| match mapped {
             Value::Obj(fields) => self.component(
                 o.get("name").cloned(),
                 name,
+                id,
                 fields.iter().map(|(k, v)| (k.clone(), CallProp::Data(v))),
                 eval,
             ),
             Value::Arr(fields) => self.component(
                 o.get("name").cloned(),
                 name,
+                id,
                 fields
                     .iter()
                     .enumerate()
@@ -819,10 +827,11 @@ impl EvaluationScope for TreeScope<'_> {
                 eval,
             ),
             _ => {
-                let fields = own_fields(mapped);
+                let fields = own_fields_with_ids(mapped, eval)?;
                 self.component(
                     o.get("name").cloned(),
                     name,
+                    id,
                     fields.iter().map(|(k, v)| (k.clone(), CallProp::Data(v))),
                     eval,
                 )
@@ -830,6 +839,11 @@ impl EvaluationScope for TreeScope<'_> {
         })
         .flatten()
     }
+}
+#[derive(Clone, Copy)]
+enum CallId<'a> {
+    Parsed(&'a ComponentId),
+    Data(&'a Value),
 }
 enum CallProp<'a> {
     Typed(&'a Ast),
@@ -840,6 +854,7 @@ impl TreeScope<'_> {
         &self,
         name: Option<Value>,
         binding_component: &str,
+        id: Option<CallId<'_>>,
         mapped: impl IntoIterator<Item = (String, CallProp<'v>)>,
         eval: &ExpressionEvaluator<'_>,
     ) -> Option<Value> {
@@ -918,13 +933,24 @@ impl TreeScope<'_> {
             props
         })?;
         if let Some(Value::Str(name)) = &name {
-            return Some(Value::Element(Arc::new(Element::new(
-                name.clone(),
-                props,
-                false,
-                true,
-                None,
-            ))));
+            let parsed = match id {
+                Some(CallId::Parsed(id)) => Some(id.clone()),
+                Some(CallId::Data(Value::Str(text))) => {
+                    let parsed = eval.recover_component_id(text);
+                    if cut(eval) {
+                        return Some(Value::Null);
+                    }
+                    parsed
+                }
+                _ => None,
+            };
+            // JSON round-trips of parsed calls can use the same compact
+            // element as the original call. Other host ids retain their value.
+            if parsed.is_some() || !matches!(id, Some(CallId::Data(_))) {
+                let mut element = Element::new(name.clone(), props, false, true, None);
+                element.component_id = parsed;
+                return Some(Value::Element(Arc::new(element)));
+            }
         }
         let mut out = JsObject::new();
         out.define("type", Value::Str("element".into()));
@@ -934,6 +960,14 @@ impl TreeScope<'_> {
         out.define("props", Value::Obj(Arc::new(props)));
         out.define("partial", Value::Bool(false));
         out.define("hasDynamicProps", Value::Bool(true));
+        if let Some(CallId::Data(id)) = id {
+            if !eval.reserve_value_storage(id)
+                || matches!(id, Value::Str(text) if !eval.charge_work(text.len()))
+            {
+                return Some(Value::Null);
+            }
+            out.define("componentId", id.clone());
+        }
         Some(Value::Obj(Arc::new(out)))
     }
 }
@@ -1433,7 +1467,8 @@ impl TreeScope<'_> {
             let bytes=r#"{"type":"element","typeName":,"props":{},"partial":false,"hasDynamicProps":false}"#.len()
                 .saturating_sub(usize::from(e.partial)).saturating_sub(usize::from(e.has_dynamic_props))
                 .saturating_add(text_bytes(&e.type_name)).saturating_add(e.props.len().saturating_sub(1))
-                .saturating_add(e.statement_id.as_ref().map_or(0,|s|text_bytes(s).saturating_add(15)));
+                .saturating_add(e.statement_id.as_ref().map_or(0,|s|text_bytes(s).saturating_add(15)))
+                .saturating_add(e.component_id.as_ref().map_or(0, ComponentId::member_size));
             if !eval.reserve_result(bytes){
                 if self.memory_enabled && eval.memory().is_some_and(|m|m.limited){value=Value::Null;}
                 return;
@@ -1472,7 +1507,8 @@ impl TreeScope<'_> {
                     e.statement_id
                         .as_ref()
                         .map_or(0, |s| text_bytes(s).saturating_add(15)),
-                );
+                )
+                .saturating_add(e.component_id.as_ref().map_or(0, ComponentId::member_size));
             if !eval.reserve_result(bytes) {
                 return recover_element(e, eval, self.memory_enabled);
             }
@@ -1489,13 +1525,15 @@ impl TreeScope<'_> {
             }
             let stable = self.inline.get() && props.iter().all(|(key, v)| self.stable_value(v, eval)
                 || (owner.bindings.is_some_and(|b| b.contains(key)) && bindings::is_marker(v)));
-            let value = Value::Element(Arc::new(Element::new(
+            let mut element = Element::new(
                 e.type_name.clone(),
                 props,
                 e.partial,
                 e.has_dynamic_props,
                 e.statement_id.clone(),
-            )));
+            );
+            element.component_id.clone_from(&e.component_id);
+            let value = Value::Element(Arc::new(element));
             self.remember_stable(&value, stable, eval);
             value
         })
@@ -1526,7 +1564,15 @@ impl TreeScope<'_> {
             {
                 return recover_value(raw, eval);
             }
-            let fields = o.get("props").map(own_fields).unwrap_or_default();
+            let fields = match o.get("props") {
+                Some(props) => {
+                    let Some(fields) = own_fields_with_ids(props, eval) else {
+                        return recover_value(raw, eval);
+                    };
+                    fields
+                }
+                None => Default::default(),
+            };
             if !eval.reserve_result(2usize.saturating_add(fields.len().saturating_sub(1))) {
                 return recover_value(raw, eval);
             }

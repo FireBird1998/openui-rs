@@ -41,6 +41,7 @@ fn aggregate_plans_and_unmapped_descriptors_have_bounded_costs() {
         .collect::<Vec<_>>()
         .join(",");
     let mut body = format!("Action([{steps}])");
+    let root_id_bytes = 21;
     for level in 1..=5 {
         let p = parse(&format!("root=Box({body})"), &l, None);
         let r = evaluate_tree_with_limits(
@@ -48,11 +49,11 @@ fn aggregate_plans_and_unmapped_descriptors_have_bounded_costs() {
             &Store::new(),
             Limits::DEFAULT.with_work(100_000_000),
         );
-        assert_eq!(threshold(&p, &l, &j, false), 6013);
+        assert_eq!(threshold(&p, &l, &j, false), 6013 + root_id_bytes);
         let below = evaluate_tree_with_limits(
             TreeInput::new(&p).with_library(&l),
             &Store::new(),
-            Limits::DEFAULT.with_result_size(6012),
+            Limits::DEFAULT.with_result_size(6012 + root_id_bytes),
         );
         assert!(below.size_limited);
         println!(
@@ -64,7 +65,11 @@ fn aggregate_plans_and_unmapped_descriptors_have_bounded_costs() {
         body = format!("Action([{body}])");
     }
     for (body, room, work) in [
-        ("@Set($n,1)".to_string(), 179, 226),
+        (
+            "@Set($n,1)".to_string(),
+            179 + root_id_bytes,
+            226 + root_id_bytes,
+        ),
         (
             format!(
                 "@Each([{}],i,@Set($n,i))",
@@ -73,8 +78,8 @@ fn aggregate_plans_and_unmapped_descriptors_have_bounded_costs() {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            7202,
-            12596,
+            7202 + root_id_bytes,
+            12596 + root_id_bytes,
         ),
         (
             format!(
@@ -84,8 +89,8 @@ fn aggregate_plans_and_unmapped_descriptors_have_bounded_costs() {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            9512,
-            38766,
+            11833,
+            43387,
         ),
     ] {
         let p = parse(&format!("root=Box({body})"), &l, None);

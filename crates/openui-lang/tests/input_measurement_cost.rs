@@ -56,7 +56,8 @@ fn parsed_and_shared_inputs_keep_their_measured_byte_counts() {
         .map(|p| bytes(&PreparedProgram::new(p, Limits::DEFAULT)))
         .collect();
     println!("pinned byte counts: {actual:?}");
-    assert_eq!(actual, vec![418, 1056, 334]);
+    // The parsed roots add 21 bytes each. The constructed AST has no ids.
+    assert_eq!(actual, vec![418 + 21, 1056 + 21, 334]);
 }
 #[test]
 fn borrowed_program_measurement_keeps_byte_counts_without_per_node_allocations() {
@@ -67,7 +68,8 @@ fn borrowed_program_measurement_keeps_byte_counts_without_per_node_allocations()
         );
         let p = parse(&text, &lib(), None);
         let expected = bytes(&PreparedProgram::new(&p, Limits::DEFAULT));
-        assert_eq!(expected, if n == 1000 { 143174 } else { 715174 });
+        let without_root_id = if n == 1000 { 143174 } else { 715174 };
+        assert_eq!(expected, without_root_id + 21);
         let before = test_alloc::allocation_calls();
         let start = Instant::now();
         for _ in 0..100 {

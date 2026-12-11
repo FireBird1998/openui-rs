@@ -94,7 +94,7 @@ fn replacements_need_only_the_room_for_their_retained_result() {
             let room = minimum(&p, &supplied, false);
             let work = minimum(&p, &supplied, true);
             println!("data={data} {body}: room={room} work={work}");
-            assert_eq!(room, expected);
+            assert_eq!(room, expected + 21);
             for (n, cut) in [(room, false), (room - 1, true)] {
                 let r = evaluate_tree_with_limits(
                     (&p).into(),
@@ -130,9 +130,9 @@ fn dynamic_element_work_stays_linear_under_the_default_ceiling() {
             .unwrap();
             let p = parse("root=Box(@Each($list,x,x))", &l, None);
             let expected = if data {
-                411usize.saturating_mul(n).saturating_add(199)
+                411usize.saturating_mul(n).saturating_add(199 + 21)
             } else {
-                359usize.saturating_mul(n).saturating_add(148)
+                359usize.saturating_mul(n).saturating_add(148 + 21)
             };
             let work = if n < 1000 {
                 minimum(&p, &s, true)
@@ -189,7 +189,10 @@ fn stripped_markers_and_component_wrappers_keep_one_output_reservation() {
         };
         let p = parse(&source, &l, None);
         let room = minimum(&p, &s, false);
-        assert_eq!(room, expected);
+        assert_eq!(
+            room,
+            expected + if body.starts_with("true") { 23 } else { 21 }
+        );
         let r = evaluate_tree_with_limits(
             (&p).into(),
             &s,
@@ -383,7 +386,14 @@ fn arithmetic_element_work_fits_below_the_pre_replacement_cost() {
             let b = minimum(&p, &build(200), true);
             let per = (b - a) / 100;
             let fixed = a - per * 100;
-            assert_eq!((per, fixed), if data { (416, 234) } else { (363, 165) });
+            assert_eq!(
+                (per, fixed),
+                if data {
+                    (416, 234 + 21)
+                } else {
+                    (363, 165 + 21)
+                }
+            );
             let work = per * 100_000 + fixed;
             println!(
                 "dynamic={dynamic} data={data} work100={a} work200={b} per_item={per} fixed={fixed} work100000={work}"
@@ -424,8 +434,8 @@ fn referenced_dynamic_children_need_only_their_retained_output_room() {
         // State-reference children are the ticket's regressed case. Separate
         // archive builds measured 729567f=69,032 and db80c86=101,042 bytes.
         println!("referenced children data={data} room={room}");
-        assert_eq!(room, 33_936);
-        for (room, cut) in [(33_936, false), (33_935, true)] {
+        assert_eq!(room, 33_936 + 21);
+        for (room, cut) in [(33_936 + 21, false), (33_935 + 21, true)] {
             assert_eq!(
                 evaluate_tree_with_limits((&p).into(), &s, Limits::DEFAULT.with_result_size(room))
                     .size_limited,

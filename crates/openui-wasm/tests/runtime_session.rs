@@ -1643,7 +1643,14 @@ fn draw_exports_keep_the_runtime_ceiling_and_envelope() {
         .collect::<Vec<_>>()
         .join(",");
     let k = (8 * 1024 * 1024 - 140_000 - 200) / 2000 - 3;
-    for (pad, bytes, cut) in [(470, 8_388_616, false), (4000, 8_392_146, true)] {
+    // Spend 21 bytes on the new root id at the exact ceiling, and keep
+    // the previous payload sizes to show their new side of the boundary.
+    let id_bytes = 21;
+    for (pad, bytes, cut) in [
+        (470 - id_bytes, 8_388_616, false),
+        (470, 8_388_616 + id_bytes, true),
+        (4000, 8_392_146 + id_bytes, true),
+    ] {
         let source = format!(
             "root = Box(@Each([{list}], i, \"{}\"), \"{}\", \"{}\")",
             "x".repeat(k),
@@ -1687,7 +1694,7 @@ fn draw_exports_keep_the_runtime_ceiling_and_envelope() {
     let out = session.evaluate().unwrap();
     assert_eq!(
         (out.json.len(), out.size_limited, out.depth_limited),
-        (12_312_139, false, false)
+        (12_312_139 + id_bytes, false, false)
     );
 }
 

@@ -153,12 +153,12 @@ fn runtime_container_capacity_keeps_both_review_peaks_below_main() {
                     "one-row scalar-credit peak {peak}"
                 );
                 assert!(!r.size_limited && !r.depth_limited && r.errors.is_empty());
-                assert_eq!(r.to_json().unwrap().len(), 1_225);
+                assert_eq!(r.to_json().unwrap().len(), 1_225 + 21);
             }
             if rows == 3 && depth == 8 {
                 assert!(peak <= portable_cap(3_714_336), "unique-leaf peak {peak}");
                 assert!(r.size_limited && !r.depth_limited && r.errors.is_empty());
-                assert_eq!(r.to_json().unwrap().len(), 163_573);
+                assert_eq!(r.to_json().unwrap().len(), 163_573 + 21);
             }
             println!(
                 "unique-leaf rows={rows} depth={depth} peak={peak} json={} size={} depth_cut={}",

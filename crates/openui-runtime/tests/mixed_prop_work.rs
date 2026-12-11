@@ -11,8 +11,8 @@ fn rebuilding_an_element_preserves_the_work_for_neighboring_text() {
     for n in [1000, 10_000, 100_000] {
         for data in [false, true] {
             let work = mixed::minimum("root=Box(($n>2?[$el,$s]:0))", n, data);
-            assert_eq!(work, 3 * n + if data { 525 } else { 440 });
-            assert!(work <= 3 * n + if data { 639 } else { 485 });
+            assert_eq!(work, 3 * n + if data { 525 } else { 440 } + 21);
+            assert!(work <= 3 * n + if data { 639 } else { 485 } + 21);
         }
     }
 }
@@ -24,7 +24,7 @@ fn mixed_prop_work_matches_the_recorded_program_budgets() {
     let j = mixed::schema();
     let l = Library::from_json_schema(&j);
     let f = mixed::functions(&j);
-    // Columns: generator seed, data form, archived db80c86 work, current work.
+    // Columns: seed, data form, archive work, work before ids, added id work.
     // Each row is an exact fit and a one-unit-below cut.
     for line in include_str!("support/mixed-work.tsv").lines() {
         let row = line.split('\t').collect::<Vec<_>>();
@@ -32,12 +32,17 @@ fn mixed_prop_work_matches_the_recorded_program_budgets() {
         let data = row[1] == "true";
         let main = row[2].parse::<usize>().unwrap();
         let work = row[3].parse::<usize>().unwrap();
+        let id_work = row[4].parse::<usize>().unwrap();
         let source = mixed::source(seed);
         let p = parse(&source, &l, None);
         let p = if data { mixed::shaped(p) } else { p };
         let s = mixed::supplied(1000, data);
         assert!(work <= main, "{source}");
-        for (units, cut) in [(work, false), (work - 1, true), (main, false)] {
+        for (units, cut) in [
+            (work + id_work, false),
+            (work + id_work - 1, true),
+            (main + id_work, false),
+        ] {
             let r = evaluate_tree_with_limits(
                 TreeInput::new(&p).with_library(&l).with_functions(&f),
                 &s,

@@ -27,9 +27,6 @@
 // fuzzer is unused there.
 #![cfg_attr(test, allow(dead_code, unused_imports))]
 
-#[cfg(test)]
-#[path = "../../tests/support/component_ids.rs"]
-mod component_ids;
 mod edits;
 mod engine;
 mod findings;

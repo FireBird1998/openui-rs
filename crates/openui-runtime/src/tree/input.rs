@@ -111,7 +111,8 @@ fn measure(
                     }
                     add = r#"{"type":"element","typeName":,"props":{},"partial":false,"hasDynamicProps":false}"#.len()
                     .saturating_sub(usize::from(e.partial)).saturating_sub(usize::from(e.has_dynamic_props))
-                    .saturating_add(e.props.len().saturating_mul(2).saturating_sub(1));
+                    .saturating_add(e.props.len().saturating_mul(2).saturating_sub(1))
+                    .saturating_add(e.component_id.as_ref().map_or(0, |id| id.member_size()));
                     todo.push(Item::S(&e.type_name));
                     if let Some(id) = &e.statement_id {
                         todo.push(Item::S(id));
@@ -231,6 +232,7 @@ fn measure(
                             Ast::Index { .. } => r#"{"k":"Index","obj":,"index":}"#.len(),
                             Ast::Assign { .. } => r#"{"k":"Assign","target":,"value":}"#.len(),
                         };
+                    add = add.saturating_add(a.component_id().map_or(0, |id| id.member_size()));
                     match a {
                         Ast::Str(s) | Ast::Ref(s) | Ast::Ph(s) | Ast::StateRef(s) => {
                             todo.push(Item::S(s))

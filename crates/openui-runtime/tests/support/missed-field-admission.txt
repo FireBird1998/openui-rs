@@ -53,9 +53,9 @@
 8 depth 0 Err(Cut(EvaluationFlags { size_limited: false, depth_limited: true })) 0
 8 depth 3 Ok(FieldWrite { changed: true, save_requested: false }) 1
 9 work 0 Err(Cut(EvaluationFlags { size_limited: true, depth_limited: false })) 0
-9 work 175 Ok(FieldWrite { changed: true, save_requested: false }) 1
+9 work 198 Ok(FieldWrite { changed: true, save_requested: false }) 1
 9 room 0 Err(Cut(EvaluationFlags { size_limited: true, depth_limited: false })) 0
-9 room 130 Ok(FieldWrite { changed: true, save_requested: false }) 1
+9 room 153 Ok(FieldWrite { changed: true, save_requested: false }) 1
 9 depth 0 Err(Cut(EvaluationFlags { size_limited: false, depth_limited: true })) 0
 9 depth 3 Ok(FieldWrite { changed: true, save_requested: false }) 1
 10 work 0 Err(Cut(EvaluationFlags { size_limited: true, depth_limited: false })) 0

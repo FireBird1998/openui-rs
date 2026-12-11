@@ -18,7 +18,12 @@ fn default_tree_export_keeps_the_envelope_and_raw_cut_props() {
         .collect::<Vec<_>>()
         .join(",");
     let k = (8 * 1024 * 1024 - 140_000 - 200) / 2000 - 3;
-    for (pad, bytes, cut) in [(470, 8_388_616, false), (4000, 8_392_146, true)] {
+    let id_bytes = 21;
+    for (pad, bytes, cut) in [
+        (470 - id_bytes, 8_388_616, false),
+        (470, 8_388_616 + id_bytes, true),
+        (4000, 8_392_146 + id_bytes, true),
+    ] {
         let source = format!(
             "root = Box(@Each([{list}], i, \"{}\"), \"{}\", \"{}\")",
             "x".repeat(k),

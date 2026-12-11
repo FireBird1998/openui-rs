@@ -59,7 +59,7 @@ fn limited_function_registration_keeps_the_existing_implementation_after_refusal
     assert!(evaluated.errors.is_empty());
     assert_eq!(
         evaluated.to_json().unwrap(),
-        r#"{"root":{"type":"element","typeName":"Box","props":{"a":7},"partial":false,"hasDynamicProps":true,"statementId":"root"},"errors":[]}"#
+        r#"{"root":{"type":"element","typeName":"Box","props":{"a":7},"partial":false,"hasDynamicProps":true,"componentId":"root","statementId":"root"},"errors":[]}"#
     );
 }
 

@@ -1345,7 +1345,7 @@ fn react_ui_parses_the_whole_corpus_as_json() {
         .library();
     let from_json = Library::from_json_schema(&fixture("imported/schemas/react-ui.json"));
     let cases = load_corpus().cases;
-    assert_eq!(cases.len(), 1003);
+    assert_eq!(cases.len(), 1005);
     assert_parse_equivalence(defined, from_json, &cases);
 }
 

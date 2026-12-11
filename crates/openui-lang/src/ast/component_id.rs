@@ -20,6 +20,30 @@ impl ComponentId {
         Self(Arc::new(Source { statement, inline }))
     }
 
+    /// Recognize the wire form produced by a parsed call without allocating.
+    pub(crate) fn parts(text: &str) -> Option<(&str, Option<usize>)> {
+        let (name, inline) = match text.split_once('.') {
+            Some((name, suffix)) => {
+                if suffix.starts_with('0') && suffix.len() != 1 {
+                    return None;
+                }
+                if !suffix.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                (name, Some(suffix.parse().ok()?))
+            }
+            None => (text, None),
+        };
+        let identifier = name.strip_prefix('$').unwrap_or(name);
+        let (first, rest) = identifier.as_bytes().split_first()?;
+        if !(first.is_ascii_alphabetic() || *first == b'_')
+            || !rest.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            return None;
+        }
+        Some((name, inline))
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.0.statement.len()
             + self
@@ -28,9 +52,17 @@ impl ComponentId {
                 .map_or(0, |n| n.checked_ilog10().unwrap_or(0) as usize + 2)
     }
 
-    pub(crate) fn member_size(&self) -> usize {
+    /// Size of the JSON member, including its leading comma.
+    #[doc(hidden)]
+    pub fn member_size(&self) -> usize {
         // Statement names are ASCII identifiers (with a possible leading $).
         ",\"componentId\":\"\"".len() + self.len()
+    }
+
+    pub(crate) fn to_text(&self) -> String {
+        let mut out = String::with_capacity(self.len());
+        write!(out, "{self}").expect("writing to a string");
+        out
     }
 
     pub(crate) fn write_member(&self, out: &mut String) {

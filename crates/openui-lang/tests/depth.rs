@@ -134,6 +134,40 @@ fn nested_component_calls() {
 }
 
 #[test]
+fn component_numbering_reaches_the_sibling_after_a_deep_subtree() {
+    std::thread::Builder::new()
+        .name("component_numbering_reaches_the_sibling_after_a_deep_subtree::worker".into())
+        .stack_size(stack())
+        .spawn(|| {
+            let library = library();
+            let depth = MAX_DEPTH / 4;
+            let source = format!(
+                r#"root=Stack([{}"deep"{},Text("sibling")])"#,
+                "Text(".repeat(depth),
+                ")".repeat(depth),
+            );
+            let expected = format!("root.{depth}");
+            let mut stream = StreamParser::new(library.clone(), None);
+            let streamed = stream.push(&source);
+            for result in [parse(&source, &library, None), streamed, stream.finish()] {
+                assert!(!result.size_limited && !result.depth_limited);
+                let root = result.root.unwrap();
+                let Some(openui_lang::Value::Arr(children)) = root.props.get("children") else {
+                    panic!("expected the two component children");
+                };
+                assert_eq!(children.len(), 2);
+                let openui_lang::Value::Element(sibling) = &children[1] else {
+                    panic!("expected the sibling component");
+                };
+                assert_eq!(sibling.component_id.as_ref().unwrap().to_string(), expected);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn long_unary_chain() {
     assert_limited(format!("root = Text({}$x)", "!".repeat(50_000)), 18);
 }

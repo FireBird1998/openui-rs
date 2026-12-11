@@ -195,7 +195,7 @@ fn loop_markers_are_charged_once_and_share_one_allowance() {
     };
     // Each retained Field and its 74-byte marker are reserved once,
     // including the inline Each pass.
-    let threshold = 513;
+    let threshold = 513 + 21 + 2 * 23;
     assert!(!run(threshold).size_limited);
     assert!(run(threshold - 1).size_limited);
     let cut = evaluate_tree_with_limits(
@@ -447,7 +447,7 @@ fn assignment_markers_keep_their_loop_projection_reservation() {
             Limits::DEFAULT.with_result_size(room),
         )
     };
-    let threshold = 601;
+    let threshold = 601 + 21 + 2 * 23;
     assert!(!run(threshold).size_limited);
     assert!(run(threshold - 1).size_limited);
 }
@@ -577,16 +577,16 @@ fn stripped_markers_fit_the_previous_room_and_work_allowance() {
             Limits::DEFAULT.with_result_size(room).with_work(work),
         )
     };
-    assert!(!bound(292, 338).size_limited);
-    assert!(bound(291, 338).size_limited);
-    assert!(bound(292, 337).size_limited);
-    // Independently measured on main: 292 room, 338 work. Projection of the
-    // stripped value now needs 165/179, with both exact boundaries enforced.
-    assert!(!run(292, 338).size_limited);
-    assert!(!run(165, 10000).size_limited);
-    assert!(run(164, 10000).size_limited);
-    assert!(!run(10000, 178).size_limited);
-    assert!(run(10000, 177).size_limited);
+    let root_id_bytes = 21;
+    assert!(!bound(292 + root_id_bytes, 338 + root_id_bytes).size_limited);
+    assert!(bound(291 + root_id_bytes, 338 + root_id_bytes).size_limited);
+    assert!(bound(292 + root_id_bytes, 337 + root_id_bytes).size_limited);
+    // The archived bound with the root id still fits the stripped marker.
+    assert!(!run(292 + root_id_bytes, 338 + root_id_bytes).size_limited);
+    assert!(!run(165 + root_id_bytes, 10000).size_limited);
+    assert!(run(164 + root_id_bytes, 10000).size_limited);
+    assert!(!run(10000, 178 + root_id_bytes).size_limited);
+    assert!(run(10000, 177 + root_id_bytes).size_limited);
 }
 
 #[test]
@@ -670,10 +670,10 @@ fn repeated_data_markers_fit_the_previous_allowance() {
     };
     // The same program at db80c86 needed 3030 room and 5946 work.
     assert!(!run(3030, 5946).size_limited);
-    assert!(!run(214, 100000).size_limited);
-    assert!(run(213, 100000).size_limited);
-    assert!(!run(100000, 578).size_limited);
-    assert!(run(100000, 577).size_limited);
+    assert!(!run(214 + 21, 100000).size_limited);
+    assert!(run(213 + 21, 100000).size_limited);
+    assert!(!run(100000, 578 + 21).size_limited);
+    assert!(run(100000, 577 + 21).size_limited);
 }
 
 #[test]
@@ -810,6 +810,7 @@ fn marker_string_predicates_keep_the_pre_binding_work_prices() {
             40_377,
         ),
     ] {
+        let expected = expected + 21;
         let p = parse("root=Field(null,$o)", &l, None);
         let mut s = Store::new();
         s.set("$o", Some(value(&object))).unwrap();

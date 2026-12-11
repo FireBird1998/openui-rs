@@ -332,6 +332,13 @@ guarded session from each. [check-wasm-load.mjs](../scripts/check-wasm-load.mjs)
 also pins the Disposed error message; built-package tests pin runtime throw,
 reentry and path-refusal messages exactly.
 
+The WebAssembly binding includes `componentId` on elements in
+`EvaluationOutput.json`. For a component call in the program, the id is the
+statement name or the statement name followed by a dot and its inline number
+(for example, `root.0`). Evaluation preserves it, including on elements
+produced by runtime expressions and query defaults. Element data returned by
+the host can carry its own `componentId`.
+
 For evaluation-memory sizing, profile identical inputs/callbacks in Rust with
 `Limits::with_peak_memory(usize::MAX)` and read `EvaluationMemory.accounted_peak`
 from `evaluate_tree_with_memory`, `EvaluationSession::memory` or

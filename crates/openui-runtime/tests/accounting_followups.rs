@@ -417,7 +417,7 @@ fn a_deep_part_does_not_erase_independent_supplied_credit_in_either_order() {
 }
 
 #[test]
-fn nested_element_rebuilds_keep_the_existing_room_boundary() {
+fn nested_element_rebuilds_count_ids_in_the_working_room() {
     let schema = parse_json(r#"{"$defs":{"Box":{"properties":{"a":{},"b":{},"c":{}}}}}"#).unwrap();
     let library = openui_lang::Library::from_json_schema(&schema);
     let program = openui_lang::parse(
@@ -427,7 +427,7 @@ fn nested_element_rebuilds_keep_the_existing_room_boundary() {
     );
     let mut store = openui_runtime::Store::new();
     store.set("$s", Some(Value::Str("x".repeat(1000)))).unwrap();
-    for room in [10734, 10735] {
+    for room in [11169, 11170] {
         let out = openui_runtime::evaluate_tree_with_limits(
             openui_runtime::TreeInput::new(&program).with_library(&library),
             &store,
@@ -435,15 +435,15 @@ fn nested_element_rebuilds_keep_the_existing_room_boundary() {
                 .with_work(100_000_000)
                 .with_result_size(room),
         );
-        assert_eq!(out.size_limited, room == 10734);
+        assert_eq!(out.size_limited, room == 11169);
         assert!(!out.depth_limited);
         assert!(out.errors.is_empty());
-        if room == 10735 {
+        if room == 11170 {
             assert_eq!(
                 openui_runtime::value_to_json(out.root.as_ref().unwrap())
                     .unwrap()
                     .len(),
-                3921
+                4149
             );
         }
     }
@@ -465,23 +465,24 @@ fn false_projection_moves_only_the_documented_corpus_room_edges() {
         cases.extend(m["cases"].as_array().unwrap().clone());
     }
     let binding_sources = load("bindings.json");
+    // The exact edges include each component id in the projected result.
     for (name, room, work, persisted) in [
-        ("hand/20-operator-precedence", 515, None, false),
-        ("hand/66-lexer-operators", 536, None, false),
-        ("spec/evaluation/005-op-coerce-values", 547, None, false),
-        ("runtime/descriptor-fields-types", 7461, None, false),
-        ("runtime/each-state-kinds", 1010, None, false),
-        ("runtime/query-supplied-false", 115, None, false),
-        ("runtime/binding-non-string-target", 2200, None, false),
-        ("runtime/action-steps", 669, None, false),
-        ("hand/20-operator-precedence", 516, Some(565), true),
+        ("hand/20-operator-precedence", 628, None, false),
+        ("hand/66-lexer-operators", 649, None, false),
+        ("spec/evaluation/005-op-coerce-values", 627, None, false),
+        ("runtime/descriptor-fields-types", 7482, None, false),
+        ("runtime/each-state-kinds", 1238, None, false),
+        ("runtime/query-supplied-false", 136, None, false),
+        ("runtime/binding-non-string-target", 2221, None, false),
+        ("runtime/action-steps", 690, None, false),
+        ("hand/20-operator-precedence", 629, Some(678), true),
         (
             "hand/107-operands-that-need-parentheses",
-            699,
-            Some(739),
+            810,
+            Some(850),
             true,
         ),
-        ("runtime/binding-function-value", 245, Some(281), true),
+        ("runtime/binding-function-value", 266, Some(302), true),
     ] {
         let case = cases
             .iter()

@@ -7,6 +7,28 @@ pub(super) fn shaped_element(o: &JsObject<Value>) -> bool {
         && matches!(o.get("partial"), Some(Value::Bool(_)))
 }
 pub(super) fn own_fields(v: &Value) -> std::borrow::Cow<'_, JsObject<Value>> {
+    fields(v, None)
+}
+
+/// Enumerate typed props as the reference does when a value uses an element
+/// or expression itself as its props object.
+pub(super) fn own_fields_with_ids<'v>(
+    v: &'v Value,
+    eval: &ExpressionEvaluator<'_>,
+) -> Option<std::borrow::Cow<'v, JsObject<Value>>> {
+    let id = match v {
+        Value::Element(e) => e.component_id.as_ref(),
+        Value::Ast(a) => a.component_id(),
+        _ => None,
+    };
+    let id = match id {
+        Some(id) => Some(eval.copy_component_id(id)?),
+        None => None,
+    };
+    Some(fields(v, id))
+}
+
+fn fields(v: &Value, component_id: Option<Value>) -> std::borrow::Cow<'_, JsObject<Value>> {
     let mut o = JsObject::new();
     match v {
         Value::Obj(obj) => return std::borrow::Cow::Borrowed(obj.as_ref()),
@@ -21,6 +43,9 @@ pub(super) fn own_fields(v: &Value) -> std::borrow::Cow<'_, JsObject<Value>> {
             o.define("props", Value::Obj(Arc::new(e.props.clone())));
             o.define("partial", Value::Bool(e.partial));
             o.define("hasDynamicProps", Value::Bool(e.has_dynamic_props));
+            if let Some(id) = component_id {
+                o.define("componentId", id);
+            }
             if let Some(id) = &e.statement_id {
                 o.define("statementId", Value::Str(id.clone()));
             }
@@ -114,6 +139,9 @@ pub(super) fn own_fields(v: &Value) -> std::borrow::Cow<'_, JsObject<Value>> {
                     o.define("args", list(args));
                     if *function {
                         o.define("fn", Value::Bool(true));
+                    }
+                    if let Some(id) = component_id {
+                        o.define("componentId", id);
                     }
                     if let Some(p) = mapped_props {
                         o.define(

@@ -1,12 +1,8 @@
 //! Goldens on the component-id pending list, `conformance/pending/component-id.txt`.
 //!
-//! lang-core 1.3 puts a component id on every element (`"componentId":"root"`,
-//! `"root.1"`). Evaluated output is pending in #490. A golden file the list names
-//! is read with every `,"componentId":"…"` taken out, at whatever level of
-//! JSON escaping the file holds it; nothing else changes, so the rest of each
-//! comparison stays exact. Once the core writes component ids, every such
-//! comparison fails until the file comes off the list, and a listed file that
-//! holds no component id fails as soon as it is read.
+//! A listed golden is read without component ids at every level of JSON
+//! escaping. The stripping helper also compares archived parser divergences
+//! recorded before lang-core added the field.
 //!
 //! Std only, so every crate's tests can include it with `#[path]`.
 #![allow(dead_code)] // each test binary uses a different subset

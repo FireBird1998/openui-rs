@@ -165,7 +165,7 @@ fn eager_defaults_work_thresholds() {
                 hi = mid
             }
         }
-        assert_eq!(lo, expected, "{source}");
+        assert_eq!(lo, expected + 21, "{source}");
         assert!(!run(lo).size_limited);
         assert!(run(lo - 1).size_limited);
     }

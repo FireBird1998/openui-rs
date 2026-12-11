@@ -86,7 +86,7 @@ impl Value {
     #[doc(hidden)]
     pub fn to_runtime_json(&self) -> String {
         let mut out = String::new();
-        write_value(&mut out, self, false);
+        write_value(&mut out, self, true);
         out
     }
 

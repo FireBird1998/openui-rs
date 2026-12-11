@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The component id survives from the parse result to what a host draws
+  (#490, spec #482): the evaluator keeps each element's id, including on
+  elements produced by a runtime expression or a query's result, the
+  session's results carry it, and the wasm binding and the C API return
+  `componentId` inside the JSON they already return. All 1,048 runtime
+  cases pending for it now pass, and no pending entry for the component id
+  remains.
 - The corpus and the react-ui real library are re-imported at lang-core
   1.3.0's commit (#489, spec #482): 7 upstream cases added, 2 removed (docs
   code upstream deleted) and 16 inputs changed, for 1,003 parse cases. A

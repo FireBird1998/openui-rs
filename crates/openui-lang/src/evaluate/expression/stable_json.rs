@@ -9,6 +9,7 @@ enum Item<'a> {
     Ast(&'a Ast),
     AstField(Field<'a>),
     AstEntry(&'a str, &'a Ast),
+    ComponentId(&'a ComponentId),
 }
 
 impl Item<'_> {
@@ -93,6 +94,14 @@ impl Writer {
             Item::Js(Js::Props(element)) => self.data_object(&element.props),
             Item::Js(Js::Ast(ast)) | Item::Data(Value::Ast(ast)) => self.ast(ast),
             Item::Ast(ast) => self.ast(ast),
+            Item::ComponentId(id) => {
+                let bytes = id.len().saturating_add(2);
+                if !spend(bytes) || !memory::text(bytes) {
+                    return None;
+                }
+                use std::fmt::Write as _;
+                write!(self.0, "\"{id}\"").ok()
+            }
             Item::AstField(field) => self.ast_field(field),
             Item::AstEntry(key, ast) => {
                 self.array([Item::AstField(Field::Text(key)), Item::Ast(ast)].into_iter())
@@ -105,7 +114,15 @@ impl Writer {
     }
 
     fn ast(&mut self, ast: &Ast) -> Option<()> {
-        self.object(fields(ast).into_iter().map(|(k, v)| (k, Item::AstField(v))))
+        self.object(
+            fields(ast)
+                .into_iter()
+                .map(|(k, v)| (k, Item::AstField(v)))
+                .chain(
+                    ast.component_id()
+                        .map(|id| ("componentId", Item::ComponentId(id))),
+                ),
+        )
     }
 
     fn ast_field(&mut self, field: Field<'_>) -> Option<()> {
@@ -139,6 +156,12 @@ impl Writer {
                 ),
             ]
             .into_iter()
+            .chain(
+                element
+                    .component_id
+                    .as_ref()
+                    .map(|id| ("componentId", Item::ComponentId(id))),
+            )
             .chain(
                 element
                     .statement_id

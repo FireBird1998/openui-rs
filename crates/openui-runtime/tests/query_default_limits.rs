@@ -36,7 +36,7 @@ fn unread_default_room_and_depth_cuts_are_local_but_work_cuts_are_shared() {
         let r = evaluate_tree_with_limits(
             TreeInput::new(&p),
             &Store::new(),
-            Limits::DEFAULT.with_result_size(120),
+            Limits::DEFAULT.with_result_size(120 + 21), // Parsed root id.
         );
         assert_eq!(r.size_limited, read);
         assert!(!r.depth_limited);

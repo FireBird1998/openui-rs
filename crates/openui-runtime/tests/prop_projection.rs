@@ -31,6 +31,8 @@ fn string_props_keep_the_work_needed_on_main() {
                 Limits::DEFAULT.with_work(work),
             )
         };
+        let id_bytes = 21 + (0..count).map(|i| 22 + i.to_string().len()).sum::<usize>();
+        let expected = expected + id_bytes;
         assert!(!run(expected).size_limited, "{count} strings at {expected}");
         assert!(
             run(expected - 1).size_limited,

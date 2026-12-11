@@ -941,6 +941,32 @@ impl ExpressionEvaluator<'_> {
         (self.operate)(&mut || ok = memory::object_fields(value));
         ok
     }
+    /// Read the id when enumerating a typed object's fields into plain data.
+    #[doc(hidden)]
+    pub fn copy_component_id(&self, id: &ComponentId) -> Option<Value> {
+        let mut value = None;
+        (self.operate)(&mut || {
+            if memory::container(1) && memory::text("componentId".len()) {
+                value = component_id_text(id).map(Value::Str);
+            }
+        });
+        value
+    }
+    /// Retain an id from a call already projected to the parsed wire form.
+    #[doc(hidden)]
+    pub fn recover_component_id(&self, text: &str) -> Option<ComponentId> {
+        let mut id = None;
+        (self.operate)(&mut || {
+            if step(text.len())
+                && let Some((name, inline)) = ComponentId::parts(text)
+                && memory::container(1)
+                && memory::text(name.len())
+            {
+                id = Some(ComponentId::new(Arc::from(name), inline));
+            }
+        });
+        id
+    }
     /// Admit a shallow element rebuild before copying its props or text.
     /// Its descendants are admitted separately. No work/room charge is added.
     pub fn reserve_element_storage(&self, element: &Element) -> bool {
@@ -3040,7 +3066,7 @@ fn literal_identity_element(value: &Js) -> bool {
     match value.as_ref() {
         Value::Element(e) => e.has_dynamic_props && props(&e.props),
         Value::Obj(o) => {
-            o.len() <= 6
+            o.len() <= 7
                 && o.iter().all(|(key, _)| {
                     matches!(
                         key.as_str(),
@@ -3050,8 +3076,11 @@ fn literal_identity_element(value: &Js) -> bool {
                             | "partial"
                             | "hasDynamicProps"
                             | "statementId"
+                            | "componentId"
                     )
                 })
+                && o.get("componentId")
+                    .is_none_or(|v| matches!(v, Value::Str(_)))
                 && matches!(o.get("type"),Some(Value::Str(s)) if s=="element")
                 && matches!(o.get("typeName"), Some(Value::Str(_)))
                 && matches!(o.get("partial"), Some(Value::Bool(_)))
@@ -4314,7 +4343,7 @@ fn measure_data_with_memo<const MEMO: bool>(value: &Value, input: bool) -> usize
             if el.statement_id.is_some() {
                 n += "statementId".len() + 4;
             }
-            n
+            n + el.component_id.as_ref().map_or(0, ComponentId::member_size)
         }
         Value::Ast(node) => {
             // Supplied syntax earns its measurement work incrementally, just
@@ -4610,8 +4639,12 @@ pub(super) fn expand(value: &Js) -> Js {
                 "props",
                 "partial",
                 "hasDynamicProps",
+                "componentId",
                 "statementId",
             ] {
+                if key == "componentId" && el.component_id.is_none() {
+                    continue;
+                }
                 let field = data_property(value, key);
                 if key != "statementId" || el.statement_id.is_some() {
                     out.define(key, field);
@@ -4634,6 +4667,9 @@ pub(super) fn data_property(value: &Value, key: &str) -> Js {
             "props" => Js::Props(el.clone()),
             "partial" => Js::Bool(el.partial),
             "hasDynamicProps" => Js::Bool(el.has_dynamic_props),
+            "componentId" => el.component_id.as_ref().map_or(Js::Undefined, |id| {
+                component_id_value(id).unwrap_or(Js::Null)
+            }),
             "statementId" => el
                 .statement_id
                 .as_ref()
@@ -4794,7 +4830,9 @@ fn measure_ast(node: &Ast, input: bool) -> usize {
     if !step(1) {
         return 0;
     }
-    let mut bytes = 2usize;
+    let id_bytes = node.component_id().map_or(0, ComponentId::member_size);
+    data_bytes(id_bytes, input);
+    let mut bytes = 2usize.saturating_add(id_bytes);
     for (i, (key, field)) in fields(node).into_iter().enumerate() {
         let header = key.len() + 3 + usize::from(i != 0);
         data_bytes(header, input);

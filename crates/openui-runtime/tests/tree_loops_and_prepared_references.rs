@@ -31,6 +31,8 @@ fn data_items_release_substitution_reservations() {
             &library(),
             None,
         );
+        // The parsed root reserves its 21-byte componentId member.
+        let room = room + 21;
         for (size, cut) in [(room, false), (room - 1, true)] {
             let r = evaluate_tree_with_limits(
                 (&p).into(),
@@ -207,4 +209,72 @@ fn descriptor_calls_capture_array_props_before_the_hook() {
     assert!(
         matches!(props.get("0"),Some(Value::Ast(a)) if matches!(a.as_ref(),openui_runtime::Ast::Num(n) if *n==7.0))
     );
+}
+
+#[test]
+fn repeated_runtime_components_share_long_ids_until_export() {
+    let library = library();
+    let mut store = Store::new();
+    let limits = Limits::DEFAULT.with_result_size(16 * 1024 * 1024);
+    for count in [32, 128, 256] {
+        store
+            .set(
+                "$items",
+                Some(Value::Arr(Arc::new(vec![Value::Num(1.0); count]))),
+            )
+            .unwrap();
+        let mut heap = Vec::new();
+        let mut json_lengths = Vec::new();
+        let mut room = Vec::new();
+        for id in ["list".to_owned(), "l".repeat(16 * 1024)] {
+            let parsed = parse(
+                &format!("root={id}\n{id}=$show?Box(@Each($items,i,Box(i))):Box(0)"),
+                &library,
+                None,
+            );
+            assert!(!parsed.size_limited && !parsed.depth_limited);
+            store.set("$show", Some(Value::Bool(true))).unwrap();
+            let input = TreeInput::new(&parsed);
+            let _ = evaluate_tree_with_limits(input.clone(), &store, limits);
+            test_alloc::reset_peak();
+            let start = test_alloc::peak();
+            let draw = evaluate_tree_with_limits(input.clone(), &store, limits);
+            heap.push(test_alloc::peak().saturating_sub(start));
+            assert!(!draw.size_limited && !draw.depth_limited, "{count}");
+            let json = draw.to_json().unwrap();
+            assert_eq!(
+                json.matches(&format!(r#""componentId":"{id}.1""#)).count(),
+                count
+            );
+            json_lengths.push(json.len());
+            assert_eq!(
+                draw.to_json_with_limits(limits.with_result_size(json.len()))
+                    .unwrap(),
+                json,
+            );
+            assert!(
+                draw.to_json_with_limits(limits.with_result_size(json.len() - 1))
+                    .is_err()
+            );
+
+            let mut low = 0;
+            let mut high = limits.result_size();
+            while low < high {
+                let mid = (low + high) / 2;
+                let r =
+                    evaluate_tree_with_limits(input.clone(), &store, limits.with_result_size(mid));
+                if r.size_limited {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            assert!(low < limits.result_size());
+            room.push(low);
+        }
+        let added_id_bytes = (count + 1) * (16 * 1024 - "list".len());
+        assert_eq!(json_lengths[1] - json_lengths[0], added_id_bytes);
+        assert!(room[1] - room[0] >= added_id_bytes, "{room:?}");
+        assert!(heap[1] <= heap[0] + 16 * 1024, "{count} elements: {heap:?}");
+    }
 }

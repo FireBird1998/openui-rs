@@ -2086,6 +2086,41 @@
    "source": "hand-written"
   },
   {
+   "name": "hand/280-component-id-from-expression",
+   "schema": "hand",
+   "file": "cases/hand/280-component-id-from-expression.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/281-component-id-from-query-result",
+   "schema": "hand",
+   "file": "cases/hand/281-component-id-from-query-result.oui",
+   "source": "hand-written",
+   "referenceValues": {
+    "r": {
+     "type": "element",
+     "typeName": "Root",
+     "props": {
+      "children": {
+       "k": "Comp",
+       "name": "Text",
+       "args": [],
+       "componentId": "tool-child",
+       "mappedProps": {
+        "value": {
+         "k": "StateRef",
+         "n": "$title"
+        }
+       }
+      }
+     },
+     "partial": false,
+     "hasDynamicProps": true,
+     "componentId": "tool-result"
+    }
+   }
+  },
+  {
    "name": "library-definition/01-every-component",
    "schema": "library-definition",
    "file": "cases/library-definition/01-every-component.oui",

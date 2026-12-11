@@ -208,7 +208,8 @@ pub(super) fn syntax(node: &Ast) -> bool {
     }
     crate::stack::grow_stack!(syntax(node), budget else false);
     let fields = fields(node);
-    if !container(fields.len()) {
+    let has_id = node.component_id().is_some();
+    if !container(fields.len() + usize::from(has_id)) || (has_id && !text("componentId".len())) {
         return false;
     }
     fields.into_iter().all(|(key, field)| {
