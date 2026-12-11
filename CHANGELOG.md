@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The core conforms to lang-core 1.3.0 at `fa0fc413`, the way it conformed
+  to 1.1.0 (#492, spec #482): every golden comes from the reference at that
+  commit, regenerating them changes nothing, and nothing is pending.
+  Upstream's 12 interaction fixtures pass through the session and the
+  WebAssembly package. CONFORMANCE.md and the README name 1.3.0; the state
+  that conformed to 1.1.0 stays the local tag `lang-core-1.1.0`. A pending
+  entry now needs a cause: a name in a pending list with no comment above it
+  saying why fails its test.
 - A library definition written by the core puts each named type once
   under `$defs`, as lang-core 1.3 writes it (#491, spec #482): the first use
   of a name takes the entry and a later use of the same type shares it. Two

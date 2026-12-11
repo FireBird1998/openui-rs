@@ -5,7 +5,7 @@ The `openui-lang` crate is a port of the OpenUI Lang language layer in `@openuid
 - **Parse results:** `ParseResult::to_json()` equals `JSON.stringify` of the reference's result, for one-shot parsing and after every push of a streaming parse, with both sides cutting the text at the same code points.
 - **Everything else:** the same system prompt string, the same merged program text, the same source from `jsonToOpenUI`, the same enriched errors. Where the reference throws, the core returns an error.
 
-The reference is lang-core 1.3.0, and the core is moving to it (spec #482). What it doesn't match yet is listed case by case in `conformance/pending/`, each list grouped by cause, and counted below. The quirks and divergences below were checked against 1.1.0 on 2026-11-06, quirks 21 and 22 added on 2026-11-07, and are reviewed against 1.3 at the end of the move; three quirks were fixed upstream in 1.1, and the core follows. The core matched 1.1.0 on every case before the move; that state is the local tag `lang-core-1.1.0`. The core conformed to 1.0.1 and to 0.3.0 before that; those states are the local tags `lang-core-1.0.1` and `lang-core-0.3.0`. None is kept up.
+The reference is lang-core 1.3.0 at commit `fa0fc413`, and the core matches it on every case: every golden comes from the reference at that commit, and nothing is pending (spec #482). The divergences below hold against 1.3.0, whose goldens pin them. The cases that pin each quirk are among those the core matches, but QUIRKS.md is still worded as checked against 1.1.0 on 2026-11-06, with quirks 21 and 22 added on 2026-11-07: the changes 1.3 makes to it (quirk 9 fixed upstream, quirks 10 and 13 narrowed, new entries) are proposed to the maintainer on spec #482. Three quirks were fixed upstream in 1.1, and the core follows. The core matched 1.1.0 on every case before the move; that state is the local tag `lang-core-1.1.0`. The core conformed to 1.0.1 and to 0.3.0 before that; those states are the local tags `lang-core-1.0.1` and `lang-core-0.3.0`. None is kept up.
 
 Behaviour that looks wrong in the reference is reproduced anyway and recorded as a [quirk](conformance/QUIRKS.md) with a draft upstream report. The core and runtime depart from the reference only where the list of [divergences](#divergences) below says so. The runtime representation divergences include nested undefined and function-valued state.
 
@@ -30,7 +30,7 @@ Not matched yet, listed in `conformance/pending/`: none.
 <!-- /counts -->
 
 
-Cases the core doesn't match yet are listed in `conformance/pending/`, one list per test, grouped by cause; the line above counts them, and the runtime lines below count the runtime cases. A listed case may fail, and one that matches again fails its test until it's taken off the list. Parse results carry component ids. Evaluated output is pending in #490. The golden files in `pending/component-id.txt` and runtime cases pending for `component-id` are compared with every `componentId` member taken out. Fingerprinted runtime streams remain pending.
+Cases the core doesn't match yet are listed in `conformance/pending/`, one list per test, grouped by cause; the line above counts them, and the runtime lines below count the runtime cases. A listed case may fail, and one that matches again fails its test until it's taken off the list. Every entry needs a cause: in a text list, a name must come under a paragraph of comments saying why it is pending, and a name with none fails its test (`a_pending_entry_without_a_cause_fails` in `openui-lang/tests/conformance.rs`); in `pending/runtime.json`, each case's reason must be a feature that both the core and the reference's evidence find in its program. The golden files in `pending/component-id.txt` are compared with every `componentId` member taken out. Every list is empty now. `pending/runtime-divergences.json` is not a pending list: it names the runtime cases of the documented [divergences](#divergences), each pinned to its exact difference.
 
 A chart's data with an item that fails its schema is in the parse corpus, on react-ui's BarChart, LineChart and PieChart (`hand/252` to `hand/260`, #381). Written literally, `[1, "bad", 9]` loses its bad item: the values become `[1, 9]` and the parse reports `/values/1` "expects number but got string", so 9 moves under the second label, as upstream does. The same data from `$vals` or from a Query column is not validated and reaches the chart as `[1, "bad", 9]`, with no error. The parse goldens hold the literal cases; the element-tree goldens in `conformance/golden/runtime/hand/` hold all nine as drawn.
 
@@ -160,7 +160,7 @@ Tree and action evaluation still accept embedder-supplied results.
 
 ### Query manager and tool provider
 
-The runtime ports lang-core 1.1.0's query manager. The standalone
+The runtime ports lang-core's query manager, whose behaviour 1.3.0 keeps from 1.1.0 (its new `getCall` waits for the host-facing spec). The standalone
 reference adapter parses each program with the vendored parser, initializes
 lang-core's Store, and runs its real `createQueryManager`. The scripted tool
 provider records each dispatch and holds its promise until the scenario
@@ -270,7 +270,7 @@ Retry in between. The adapter records `blocked` in each of the 25 rows of
 `blocked` in both bindings matches it.
 [Renderer context value](https://github.com/thesysdev/openui/blob/47b9cae0d3b26a8c9d7514d5887a6d6608801ac9/packages/react-lang/src/hooks/useOpenUIState.ts#L478-L494)
 
-| Session behaviour (#124) | lang-core 1.1.0 and the Rust session | Conformance evidence |
+| Session behaviour (#124) | lang-core 1.3.0 and the Rust session | Conformance evidence |
 |---|---|---|
 | A bare program B streams over registered program A | B draws A’s query results by statement id. A query only in B draws null. A query only in A stays in the snapshot until settlement. A direct click on B’s mutation calls A’s tool with B’s arguments and continues the plan on success. `@Run(q)` uses A’s registered tool and arguments. When B settles, an unchanged key keeps its data and a changed key shows A’s data while refetching. The stock react-ui button is disabled while streaming. | Conforming. [Scenario and paused variant](conformance/session-blocked.json) · [Reference observations](conformance/golden/session-blocked.jsonl) · [Session replay](crates/openui-session/tests/response_bundles.rs) · [Stock button](https://github.com/thesysdev/openui/blob/47b9cae0d3b26a8c9d7514d5887a6d6608801ac9/packages/react-ui/src/genui-lib/Button/index.tsx#L28-L41) |
 | B replaces A while queries are paused | B draws A’s fetched value for the shared id until resume registers B. The new tool refetches with the previous value on screen. | Conforming. `replacing-a-program-while-queries-are-paused` in the same replay. |
@@ -985,7 +985,7 @@ A difference confined to the change flag has its own row. Each status list
 includes a query once while its status applies, including when a statement uses
 the list's name.
 
-| Force | Situation and pin | lang-core 1.1.0 | openui-rs | Deciding sentence | Random steps |
+| Force | Situation and pin | lang-core 1.3.0 | openui-rs | Deciding sentence | Random steps |
 |---|---|---|---|---|---:|
 | Bound | `remove-statement-before-registering-its-replacement` | Removal of the former holder can delete the entry before the replacement is registered in the same evaluate. | Keeps the entry, including its data or outstanding call, if the final registrations hold the key. | 1 | 24667 |
 | Bound, loading | `idle-reader-takes-an-abandoned-call` | An idle reader with borrowed data and no fetch history can attach to an abandoned call with loading clear. | Starts a new call and shows loading. | 1, 2 | 593 |
@@ -1070,7 +1070,7 @@ on an already-fetched key (three more, covered by `return-to-finished-key`).
 With dispatch deferred, 476 observations differ because of the final holders,
 278 because of waiting status and three because of a return to a finished key.
 
-| Force | Situation and pin | lang-core 1.1.0 | openui-rs | Deciding sentence |
+| Force | Situation and pin | lang-core 1.3.0 | openui-rs | Deciding sentence |
 |---|---|---|---|---|
 | Loading | `reader-of-a-sharing-query-is-pending` | Only the starter is loading. A reader waiting for the other holder is absent from the loading list. | Both holders and the waiting reader are loading. The same completion dispatches the reader on both sides. | 2 and the spec’s transitive pending rule |
 | Loading | `a-waiting-reader-leaves-its-own-pending-key` | A call abandoned by the reader can leave it marked loading even after its last pending input fails. | A waiting reader with an idle current entry leaves the loading list when its inputs stop loading. | 2 |
@@ -1084,7 +1084,7 @@ With dispatch deferred, 476 observations differ because of the final holders,
 | Reader wait | `audit_accepts_a_reader_of_an_incomplete_query` | On a fresh manager, setting only the source query's public `complete` flag to false leaves its reader at its default of 42. Evaluate and invalidate-all each issue zero calls. | The reader shows 42, the loading, refetching and error lists are empty, and the cache audit accepts both commands. | ADR 0013 rule 4 (#210) |
 | Reader wait | `a_retained_reader_is_auditable_when_its_source_delivers` | With the source call pending, a registered reader that becomes incomplete keeps its default of 42. When the source delivers 1, loading clears and the reader issues no call until it becomes complete again. | Calls and snapshots match after each command, including when both statements become incomplete. | ADR 0013 rule 4 (#210) |
 | Reader admission | `admitted-success-exhausts-the-reader-allowance` | Stores the result and requests the reader with the concatenated input. | With a 1,024-byte result allowance, accepts the source, suspends the reader and reports its limit. | #79’s bounded evaluation and visible limit decisions |
-| Reader admission | `an_incomplete_reader_keeps_its_limit_error_and_diagnostic` | Lang-core 1.1.0 keeps incomplete registrations and has no result-size limit. | An incomplete reader keeps its suspension, error and propagation diagnostic across evaluation and source delivery. It issues no replacement call. Once complete, it requests the admitted arguments. | ADR 0013 rule 4 (#223) |
+| Reader admission | `an_incomplete_reader_keeps_its_limit_error_and_diagnostic` | Lang-core 1.3.0 keeps incomplete registrations and has no result-size limit. | An incomplete reader keeps its suspension, error and propagation diagnostic across evaluation and source delivery. It issues no replacement call. Once complete, it requests the admitted arguments. | ADR 0013 rule 4 (#223) |
 
 A further 128 seeded graphs complete the previous-key call with the same
 primitive the reader saw before moving. All 128 deliveries wake the reader.
@@ -1214,7 +1214,7 @@ The transcript includes each evaluated tree, snapshot and dispatched call.
 
 Upstream publishes the tool result object itself. The WebAssembly driver runs its chosen `toJSON` once per position and refuses the lossy projections it can identify without running provider code.
 
-| Situation | lang-core 1.1.0 | openui-rs | Decision and two-sided pin |
+| Situation | lang-core 1.3.0 | openui-rs | Decision and two-sided pin |
 |---|---|---|---|
 | Unconverted `Date`, `Map`, `Set`, `WeakMap`, `WeakSet`, `ArrayBuffer`, `SharedArrayBuffer` or boxed symbol whose prototype chain does not reach this realm's original prototype for its type: a plain, class or `null` prototype, or any prototype from another realm | Keeps the original object. | Publishes its enumerable own string-keyed fields under the usual result rules, so `{}` when it has none. The date, entries or bytes are lost. | Telling these from a record needs a brand check that throws on every record, or a `Symbol.toStringTag` lookup that can run a Proxy trap. On this realm's original chains, subclasses included, each of these except `WeakMap` and `WeakSet` fails by name, and an ordinary valid `Date` publishes its ISO string. `WeakMap` and `WeakSet` publish their fields on any chain. [Upstream snapshot identity](reference/tool-provider.test.ts) · [Driver publication](crates/openui-wasm/js/tool-provider.test.ts) |
 | Boxed `Number` whose prototype was replaced, or from another realm | Keeps the Number object. | A conversion to a non-finite number fails with a `tool-error` naming `Number`, on any prototype chain, including a `null`-prototype Number whose own `valueOf` returns `NaN`. A finite conversion publishes its number, and a chain with no conversion method fails with the engine's conversion error. | The driver uses the result of its single JSON conversion, which only a boxed Number can turn into JSON `null`. [Upstream snapshot identity](reference/tool-provider.test.ts) · [Driver publication](crates/openui-wasm/js/tool-provider.test.ts) |
@@ -1281,7 +1281,7 @@ refetches. A clock advance processes due timers without continuing a bounded
 reader cascade. The timed NaN case compares the readers left stale by the upstream
 loop with the Rust round-cut flag. [Timed scenarios](conformance/query-refresh.json)
 
-| Situation | lang-core 1.1.0 | openui-rs | Decision and two-sided pin |
+| Situation | lang-core 1.3.0 | openui-rs | Decision and two-sided pin |
 |---|---|---|---|
 | Positive timer delay below the minimum, including platform delay overflow | Passes the delay to the host. Bun and Node warn and use 1 ms above 2,147,483,647 ms. Browsers take a Web IDL signed 32-bit integer, so 2³² + 5,000 ms becomes 5,000 ms. | Uses 1 ms for finite overflow on every host, then raises any delay below the configured minimum to that minimum. This keeps the driver delay representable and bounds the polling rate across hosts. First fetch and Run dispatch immediately. | #79 polling floor. [Default, configured and overflow pins](conformance/divergences/refresh-lifecycle.json) · [Node timers](https://nodejs.org/api/timers.html#setintervalcallback-delay-args) · [HTML timers](https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers) · [Web IDL integer conversion](https://webidl.spec.whatwg.org/#es-long) |
 | Infinite interval | Passes Infinity to the host. The Bun reference timer uses 1 ms. | Leaves the timer absent. | #79 infinite interval. [Infinity pin](conformance/divergences/refresh-lifecycle.json) |
@@ -1306,7 +1306,7 @@ Run with `cargo test -p openui-runtime --test query_refresh -- --ignored --nocap
 
 ### Provider-managed mutations
 
-The manager and session transcripts compare every command with lang-core 1.1.0.
+The manager and session transcripts compare every command with lang-core 1.3.0.
 Registration keeps the evaluated tool name for mutation identity and diagnostics.
 As for queries, a wanted call exposes the name in JavaScript string form.
 The renderer evaluates arguments at the Run
@@ -1343,7 +1343,7 @@ the query succeeds, the reader evaluates its arguments against the successful
 mutation. The shared-id scenarios supply the two statement lists independently,
 since the surface parser keeps only the last declaration of a name.
 
-| Situation and two-sided pin | lang-core 1.1.0 and renderer | openui-rs | Decision |
+| Situation and two-sided pin | lang-core 1.3.0 and renderer | openui-rs | Decision |
 |---|---|---|---|
 | [Mutation named for a status list](conformance/divergences/mutation-status-list-names.json) | The result overwrites the list. Reporting an error after overwriting `__openui_errors` rejects the fire promise when upstream tries to append to that object. | Snapshot lists keep their loading, refetching and error contents. Program references still read the mutation, and a change visible through that reference requests a redraw. | ADR 0013 rules 2 and 3, and #79's separate loading, refetching and error lists. |
 | [Non-string mutation tool name](conformance/divergences/numeric-mutation-tool-name.json) | For `Mutation(7)`, a custom provider receives the number `7` in `callTool`. | The wanted call exposes the string `"7"`. Both sides keep the number `7` in the structured error's `toolName`. | The binding's tool names are strings, as for queries and JavaScript function-map lookup. A custom provider can observe the argument type. |
@@ -1381,13 +1381,13 @@ A refused result is delivered as the call's failure: a `tool-error` whose
 message names the limit, on every query of the key, or the mutation's error.
 The call is consumed. Nothing already held is evicted or changed.
 
-lang-core 1.1.0 has no limits, so every refusal is a divergence. Each pair of
+lang-core 1.3.0 has no limits, so every refusal is a divergence. Each pair of
 scenarios in `conformance/result-limits.json` runs through lang-core's own
 `createQueryManager` (`reference/result-limits.ts`): the one at the limit
 matches upstream byte for byte, and the one a byte or level over is pinned
 with both sides' outputs (`tests/result_limit_scenarios.rs`).
 
-| Situation and pin | lang-core 1.1.0 | openui-rs | Decision |
+| Situation and pin | lang-core 1.3.0 | openui-rs | Decision |
 |---|---|---|---|
 | `query-result-one-byte-over-the-size-limit` | Stores the 1,025-byte result and shows it; a later run is refetching. | The query shows its default and a `tool-error`, `tool result exceeds the result size limit of 1024 bytes`; a run fetches again with no fetch history. | #90, ADR 0001: a result past the result-size limit is refused. |
 | `query-result-one-level-over-the-depth-limit` | Stores and shows the five-level result. | The query shows its default and a `tool-error` naming the depth limit of 4. | #90, ADR 0001: a result nested past the depth limit is refused. |
@@ -1442,7 +1442,7 @@ neither schedules a poll. Rust continues to show the error beside the draw.
 [Polling query first](conformance/golden/refused-refresh-tool-name.jsonl) ·
 [Throwing query first](conformance/golden/refused-refresh-tool-name-first.jsonl)
 
-| Refused registration and pin | lang-core 1.1.0 | openui-rs | Decision |
+| Refused registration and pin | lang-core 1.3.0 | openui-rs | Decision |
 |---|---|---|---|
 | Tool name that cannot become text | The state write's query effect and a fresh draw both throw in `queryManager.ts` when `buildCacheKey` concatenates the tool name. | Both expose the same evaluation error beside a successful draw. The registered program keeps its data and a different program draws its defaults. | #187, `refused_tool_name_draws_with_the_state_writes_error` in each binding and a two-sided replay in `queries.test.ts`. |
 | Click after a state write in one settled program | The mutation's tool is evaluated when the mutation registers (a new parse or a settle); a state write reruns only the query effect. Updating `$t` from `"save"` to `"delete"` redraws `delete`, and the click evaluates the arguments and calls `save` once with `{"shown":"delete"}`. Lang-core has no registration limit, so nothing is refused. | Same: a state write registers queries only, never mutations. The Rust session and WebAssembly binding produce that redraw and click call when the write's query registration is accepted, refused by the 2,048-byte result limit, or refused for a non-limit reason (a query tool name that cannot become text, #187). | Matches upstream for #205. The non-limit refusal has no upstream row, since lang-core's query effect throws on that write; its call is pinned to the one upstream sends after a write of `$t` alone. [Reference replay](reference/mutation-after-state-write.ts) · [Golden](conformance/golden/mutation-after-state-write.json) |
@@ -1509,7 +1509,7 @@ A mutation's data is charged while its status is `success`; the idle
 `data: null` a rename shows is upstream's reset marker, not a result. A rename
 makes the registration idle while its earlier call runs on, so it can be
 submitted again, as upstream allows. A stale success or failure replaces the
-newer result, as in lang-core 1.1.0, and a refused result behaves as a failed
+newer result, as in lang-core 1.3.0, and a refused result behaves as a failed
 call, including when stale: its `tool-error` replaces the newer result. A call
 whose registration was removed settles nothing (#88). The manager discards its
 payload before admission and consumes the receipt even for over-limit failure
