@@ -1,4 +1,3 @@
-root = Stack([title, pie, followups])
-title = TextContent("Revenue by Category", "large-heavy")
-pie = PieChart(["Laptops", "Phones", "Audio", "Tablets"], [236800, 521700, 149200, 104100], "donut")
-followups = Buttons([Button("Show as a bar chart", null, "secondary"), Button("Break down by quarter", null, "secondary")])
+root = Col([Title("Revenue by Category"), chart, followups])
+chart = Chart("donut", [{category: "Laptops", revenue: 236800}, {category: "Phones", revenue: 521700}, {category: "Audio", revenue: 149200}, {category: "Tablets", revenue: 104100}], "category", ["revenue"])
+followups = Row([Button("Show as a bar chart", @ToAssistant("Show as a bar chart"), "outline"), Button("Break down by quarter", @ToAssistant("Break down by quarter"), "outline")])

@@ -654,7 +654,7 @@ BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun --no-install --preload ./react-ui-stubs.
 cmp "$scratch/intelligent-ui.json" ../conformance/real-libraries/intelligent-ui.json
 ```
 
-At the lang-core pin `47b9cae`, the react-ui fixture holds the converter's
+At the lang-core pin `fa0fc41`, the react-ui fixture holds the converter's
 plain data and upstream's default prompt and cloud config. Its schema, spec
 and prompt and cloud oracles with the package's options are in
 `conformance/imported/schemas`, `conformance/prompts` and
@@ -675,7 +675,7 @@ and the cloud config, both with default options and with the package's options.
 `react_ui_matches_upstream_byte_for_byte` checks those outputs for the
 defined library, including all 82 components. A schema or spec difference
 names its first differing entry. `react_ui_parses_the_whole_corpus_as_json`
-compares all 998 programs one-shot, after each five-character push and at
+compares all 1003 programs one-shot, after each five-character push and at
 finish. Both tests run from the checked-in data with
 `cargo test -p openui-lang --test library_definition react_ui_`.
 

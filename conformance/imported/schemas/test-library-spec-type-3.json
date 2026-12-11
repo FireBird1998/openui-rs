@@ -1,0 +1,95 @@
+{
+ "properties": {
+  "Box": {
+   "$ref": "#/$defs/Box"
+  }
+ },
+ "$defs": {
+  "Box": {
+   "type": "object",
+   "properties": {
+    "shape": {
+     "$ref": "#/$defs/Shape"
+    },
+    "size": {
+     "$ref": "#/$defs/Size"
+    },
+    "style": {
+     "$ref": "#/$defs/Style"
+    },
+    "child": {
+     "$ref": "#/$defs/Node"
+    }
+   },
+   "required": [
+    "shape",
+    "size"
+   ],
+   "additionalProperties": false,
+   "id": "Box"
+  },
+  "Shape": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "const": "circle"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "const": "square"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    }
+   ],
+   "id": "Shape"
+  },
+  "Size": {
+   "enum": [
+    "auto",
+    1,
+    2
+   ],
+   "id": "Size"
+  },
+  "Style": {
+   "allOf": [
+    {
+     "type": "object",
+     "properties": {
+      "color": {
+       "type": "string"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "properties": {
+      "border": {
+       "type": "boolean"
+      }
+     }
+    }
+   ],
+   "id": "Style"
+  },
+  "Node": {
+   "id": "Node"
+  }
+ }
+}

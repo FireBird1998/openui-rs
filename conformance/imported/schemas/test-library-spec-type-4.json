@@ -1,0 +1,80 @@
+{
+ "properties": {
+  "Box": {
+   "$ref": "#/$defs/Box"
+  }
+ },
+ "$defs": {
+  "Box": {
+   "properties": {
+    "shape": {
+     "oneOf": [
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "circle"
+        }
+       },
+       "required": [
+        "kind"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string",
+         "const": "square"
+        }
+       },
+       "required": [
+        "kind"
+       ],
+       "additionalProperties": false
+      }
+     ],
+     "id": "Shape"
+    },
+    "size": {
+     "enum": [
+      "auto",
+      1,
+      2
+     ],
+     "id": "Size"
+    },
+    "style": {
+     "allOf": [
+      {
+       "type": "object",
+       "properties": {
+        "color": {
+         "type": "string"
+        }
+       }
+      },
+      {
+       "type": "object",
+       "properties": {
+        "border": {
+         "type": "boolean"
+        }
+       }
+      }
+     ],
+     "id": "Style"
+    },
+    "child": {
+     "id": "Node"
+    }
+   },
+   "required": [
+    "shape",
+    "size"
+   ]
+  }
+ }
+}

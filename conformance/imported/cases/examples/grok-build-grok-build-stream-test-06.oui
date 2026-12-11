@@ -1,1 +1,1 @@
-root = NotAComponent()
+root = Col([old])
