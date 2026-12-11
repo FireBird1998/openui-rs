@@ -30,13 +30,13 @@ fn parsed_root(value: &JsonValue) -> ParseResult {
     };
     {
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "Box".into(),
-            props: props.as_ref().clone(),
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        });
+        p.root = Some(Element::new(
+            "Box".into(),
+            props.as_ref().clone(),
+            false,
+            true,
+            None,
+        ));
         p
     }
 }

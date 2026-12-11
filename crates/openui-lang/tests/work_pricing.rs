@@ -1,6 +1,9 @@
 //! Exact public work and result-size boundaries for evaluator pricing.
 use openui_lang::{Library, Limits, ParseResult, parse_with_limits};
 
+// The prepended root writes this member before the evaluator claims its room.
+const ROOT_ID_BYTES: usize = r#","componentId":"root""#.len();
+
 /// `program` under these limits, after a root: without one the `no-root`
 /// error, written after the defaults, would be what's cut first.
 fn under(program: &str, work: usize, room: usize) -> ParseResult {
@@ -108,7 +111,7 @@ fn amplified_values_pin_work_and_room_independently() {
         let values = vec![value; 100].join(",");
         let items = vec!["0"; 100].join(",");
         let program = format!("$v = [{values}]\n$a = @Each([{items}], \"x\", $v)");
-        edges(&program, work, Some(room));
+        edges(&program, work, Some(room + ROOT_ID_BYTES));
     }
 }
 
@@ -177,6 +180,7 @@ fn text_operations_charge_both_operands_and_nested_arrays() {
         ("$a = \"\" + [[1, 22], [333, null], []]", 53, 397),
     ] {
         edges(program, work, None);
+        let room = room + ROOT_ID_BYTES;
         assert_eq!(threshold(program, false), room);
         assert_eq!(
             under(program, 2_000_000, room),
@@ -222,6 +226,6 @@ fn a_depth_cut_default_still_consumes_result_room() {
     };
     let whole = run(20000);
     assert!(whole.depth_limited && !whole.size_limited);
-    assert_eq!(run(1888), whole);
-    assert!(run(1887).size_limited);
+    assert_eq!(run(1888 + ROOT_ID_BYTES), whole);
+    assert!(run(1887 + ROOT_ID_BYTES).size_limited);
 }

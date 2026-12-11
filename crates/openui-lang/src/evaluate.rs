@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::ast::{Ast, Field, fields, json_shaped_ast};
+use crate::ast::{Ast, ComponentId, Field, fields, json_shaped_ast};
 use crate::builtins::builtin_function_params;
 use crate::js::{self, JsObject, OBJECT_PROTOTYPE_KEYS, array_index, number_to_string};
 use crate::result::{Element, Value, json_number_value};
@@ -267,6 +267,7 @@ const VALUE_LEVELS_PER_LEVEL: usize = 3;
 /// every coercion would touch nearly every function here.
 #[derive(Clone)]
 struct EvalLimits {
+    component_ids: Cell<bool>,
     memory: Cell<Option<memory::Account>>,
     /// About how many bytes may still be built.
     room: Cell<usize>,
@@ -319,6 +320,7 @@ struct PropertyRead {
 thread_local! {
     static LIMITS: EvalLimits = const {
         EvalLimits {
+            component_ids: Cell::new(false),
             room: Cell::new(usize::MAX),
             work: Cell::new(usize::MAX),
             command_work: Cell::new(None),
@@ -580,6 +582,8 @@ pub(crate) fn state_defaults(
         l.depth.set(0);
         l.max_depth.set(max_depth);
     });
+    // Defaults are part of the parse result and can read an element or its id.
+    let previous_ids = LIMITS.with(|l| l.component_ids.replace(true));
     let mut scratch = Reuse::default();
     // Cached runs have work/room receipts, not memory reservations. The
     // opt-in path evaluates afresh so every push accounts the same way.
@@ -670,6 +674,7 @@ pub(crate) fn state_defaults(
         reuse.records.push(record);
     }
     LIMITS.with(|l| {
+        l.component_ids.set(previous_ids);
         l.room.set(usize::MAX);
         l.work.set(usize::MAX);
     });
@@ -1287,6 +1292,7 @@ fn same(then: &Value, now: &Value, pairs: &mut Aliases) -> bool {
                 && a.partial == b.partial
                 && a.has_dynamic_props == b.has_dynamic_props
                 && a.statement_id == b.statement_id
+                && (pairs.registration || a.component_id == b.component_id)
                 && same_entries(&a.props, &b.props, pairs, same)
         }),
         (Value::Ast(a), Value::Ast(b)) => pairs.shared(a, b, true, same_ast),
@@ -1318,7 +1324,8 @@ fn same_entries<T>(
 fn same_ast(a: &Ast, b: &Ast, pairs: &mut Aliases) -> bool {
     crate::stack::grow_stack!(same_ast(a, b, pairs));
     let (fa, fb) = (fields(a), fields(b));
-    fa.len() == fb.len()
+    (pairs.registration || a.component_id() == b.component_id())
+        && fa.len() == fb.len()
         && fa
             .iter()
             .zip(&fb)
@@ -1503,6 +1510,9 @@ fn from_value_in(value: &Value, limits: &EvalLimits) -> Js {
                     }
                     out.define(key.to_owned(), value);
                 }
+                if let Some(id) = element.component_id.as_ref().and_then(component_id_text) {
+                    out.define_component_id(Js::Str(id.into()));
+                }
                 if let Some(id) = &element.statement_id {
                     if !step("statementId".len()) {
                         return Js::Null;
@@ -1537,7 +1547,15 @@ fn from_object(object: &JsObject<Value>) -> Js {
         }
         out.define(key.clone(), from_value(value));
     }
+    out.keep_component_id(object);
     Js::Obj(Arc::new(out))
+}
+
+fn component_id_text(id: &ComponentId) -> Option<String> {
+    (LIMITS.with(|l| l.component_ids.get())
+        && step("componentId".len() + id.len())
+        && memory::text(id.len()))
+    .then(|| id.to_string())
 }
 
 /// A runtime expression read as a value, built whole: the object its JSON
@@ -1546,7 +1564,7 @@ fn whole_ast(node: &Ast) -> Js {
     if !memory::syntax(node) {
         return Js::Null;
     }
-    out_of_work(|| from_value(&json_shaped_ast(node)))
+    out_of_work(|| from_value(&json_shaped_ast(node, &mut component_id_text)))
 }
 
 /// `node[key]`, the node read as the plain object its JSON is: a step, and
@@ -1557,6 +1575,12 @@ fn ast_property(node: &Arc<Ast>, key: &str) -> Option<Js> {
         PROPERTIES.with(|r| r.borrow().get(&cache_key).map(|read| read.value.clone()))
     {
         return Some(value);
+    }
+    if key == "componentId" {
+        return node
+            .component_id()
+            .and_then(component_id_text)
+            .map(|id| Js::Str(id.into()));
     }
     let (_, field) = fields(node).into_iter().find(|(k, _)| *k == key)?;
     if !memory::field(&field) {
@@ -1719,6 +1743,7 @@ fn to_value_mode<const PRESERVE: bool, const CHARGE: bool>(
                     out.define(key.clone(), v);
                 }
             }
+            out.keep_component_id(o);
             Value::Obj(Arc::new(out))
         }
         // The boxed values `String.prototype` and the rest are.
@@ -1917,7 +1942,7 @@ fn evaluate_in<S: Names>(node: &Ast, scope: &Scope<S>, limits: &EvalLimits) -> J
             mapped_props,
             ..
         } => {
-            if name == "Each" {
+            if name.as_ref() == "Each" {
                 return each(args, scope);
             }
             let Some(params) = builtin_function_params(name) else {
@@ -2370,12 +2395,14 @@ fn same_ast_body(a: &Ast, b: &Ast) -> bool {
                 args: aa,
                 function: af,
                 mapped_props: ap,
+                ..
             },
             Ast::Comp {
                 name: b,
                 args: ba,
                 function: bf,
                 mapped_props: bp,
+                ..
             },
         ) => {
             a == b

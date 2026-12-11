@@ -28,24 +28,24 @@ impl EvaluationScope for Capture {
 fn mapped(body: Ast) -> Ast {
     let mut props = JsObject::new();
     props.define("value", body.clone());
-    Ast::Comp {
-        name: "Box".into(),
-        args: Arc::new(vec![body]),
-        function: false,
-        mapped_props: Some(Arc::new(props)),
-    }
+    Ast::call(
+        "Box".into(),
+        Arc::new(vec![body]),
+        false,
+        Some(Arc::new(props)),
+    )
 }
 fn each(template: Ast) -> Ast {
-    Ast::Comp {
-        name: "Each".into(),
-        args: Arc::new(vec![
+    Ast::call(
+        "Each".into(),
+        Arc::new(vec![
             Ast::Arr(Arc::new(vec![Ast::Num(7.)])),
             Ast::Ref("i".into()),
             template,
         ]),
-        function: true,
-        mapped_props: None,
-    }
+        true,
+        None,
+    )
 }
 
 #[test]
@@ -66,16 +66,16 @@ fn unchanged_typed_lists_allocate_independently_of_their_width() {
     let measure = |width| {
         let unchanged = Ast::Arr(Arc::new(vec![Ast::Str("unchanged".into()); width]));
         // Nested call argument lists, object entries and arrays all stay unchanged.
-        let template = Ast::Comp {
-            name: "Capture".into(),
-            args: Arc::new(vec![
+        let template = Ast::call(
+            "Capture".into(),
+            Arc::new(vec![
                 Ast::Obj(Arc::new(vec![("key".into(), unchanged.clone())])),
                 mapped(unchanged),
                 Ast::Ref("i".into()),
             ]),
-            function: false,
-            mapped_props: None,
-        };
+            false,
+            None,
+        );
         let ast = each(template);
         let session = EvaluationSession::with_limits(
             &Capture(false),
@@ -187,15 +187,15 @@ fn positional_arguments_precede_mapped_props_at_every_work_cut() {
 #[test]
 fn unchanged_descriptor_lists_keep_their_eager_scratch_allocation() {
     let measure = |width| {
-        let ast = each(Ast::Comp {
-            name: "Capture".into(),
-            args: Arc::new(vec![
+        let ast = each(Ast::call(
+            "Capture".into(),
+            Arc::new(vec![
                 Ast::Arr(Arc::new(vec![Ast::Num(1.); width])),
                 Ast::Ref("i".into()),
             ]),
-            function: false,
-            mapped_props: None,
-        });
+            false,
+            None,
+        ));
         let value = data(&ast);
         let scope = Capture(false);
         let session = EvaluationSession::with_limits(

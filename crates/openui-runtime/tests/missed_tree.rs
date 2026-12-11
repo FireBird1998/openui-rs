@@ -102,25 +102,25 @@ fn observation(case: usize, data: bool, dimension: &str, allowance: usize) -> St
         .unwrap();
     let actions = parse_json(r#"{"Probe":{"params":{"properties":{"v":{}}}}}"#).unwrap();
     let (mut store, mut refs) = reuse::supplied(8);
-    let static_element = Value::Element(Arc::new(Element {
-        type_name: "Static".into(),
-        props: JsObject::new(),
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    }));
+    let static_element = Value::Element(Arc::new(Element::new(
+        "Static".into(),
+        JsObject::new(),
+        false,
+        false,
+        None,
+    )));
     store.set("$static", Some(static_element)).unwrap();
     let marker =
         value(r#"{"__reactive":"assign","target":"$n","expr":{"k":"StateRef","n":"$value"}}"#);
     let mut boundprops = JsObject::new();
     boundprops.define("a", Value::Arr(Arc::new(vec![marker])));
-    let bound = Value::Element(Arc::new(Element {
-        type_name: "Box".into(),
-        props: boundprops,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    }));
+    let bound = Value::Element(Arc::new(Element::new(
+        "Box".into(),
+        boundprops,
+        false,
+        true,
+        None,
+    )));
     store
         .set(
             "$boundElements",
@@ -159,13 +159,13 @@ fn observation(case: usize, data: bool, dimension: &str, allowance: usize) -> St
         if case == 40 {
             let mut childprops = JsObject::new();
             childprops.define("a-very-long-inner-property", Value::Num(1.));
-            let child = Value::Element(Arc::new(Element {
-                type_name: "Inner".into(),
-                props: childprops,
-                partial: false,
-                has_dynamic_props: true,
-                statement_id: None,
-            }));
+            let child = Value::Element(Arc::new(Element::new(
+                "Inner".into(),
+                childprops,
+                false,
+                true,
+                None,
+            )));
             let warning = value(r#"{"k":"Comp","name":"Warn","args":[{"k":"Num","v":7}]}"#);
             root.props
                 .define("a", Value::Arr(Arc::new(vec![child, warning])));
@@ -254,13 +254,7 @@ fn descriptor_mapped_props_use_javascript_truthiness_and_keep_numeric_keys() {
         call.define("mappedProps", mapped.clone());
         props.define(i.to_string(), Value::Obj(Arc::new(call)));
     }
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let r = evaluate_tree(TreeInput::new(&p), &Store::new());
     assert!(!r.size_limited && !r.depth_limited && r.errors.is_empty());
     let Some(Value::Element(ref root)) = r.root else {
@@ -338,13 +332,7 @@ fn undeclared_prepared_supplies_cannot_be_read_by_runtime_descriptors() {
         "a",
         value(r#"{"k":"RuntimeRef","n":"not-declared","refType":"query"}"#),
     );
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let mut values = JsObject::new();
     values.define("not-declared", Value::Num(123.));
     let prepared = PreparedReferenceValues::new(&values);
@@ -370,13 +358,7 @@ fn typed_state_references_in_descriptor_props_keep_binding_authority() {
     call.define("name", Value::Str("Other".into()));
     call.define("mappedProps", Value::Obj(Arc::new(mapped)));
     props.define("a", Value::Obj(Arc::new(call)));
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let mut bindings = BindingProps::new();
     bindings.insert("Other", "a").unwrap();
     let mut store = Store::new();
@@ -399,13 +381,7 @@ fn array_like_action_arguments_keep_their_first_expression_and_ordered_steps() {
     let mut p = ParseResult::default();
     let mut props = JsObject::new();
     props.define("a",value(r#"{"k":"Comp","name":"Action","args":{"length":1,"0":{"k":"Arr","els":[{"k":"Comp","name":"OpenUrl","args":[{"k":"Str","v":"first"}]},{"k":"Comp","name":"OpenUrl","args":[{"k":"Str","v":"second"}]}]}}}"#));
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let mut store = Store::new();
     let tree = evaluate_tree(TreeInput::new(&p), &store);
     assert!(
@@ -463,13 +439,7 @@ fn array_mapped_props_do_not_copy_a_temporary_property_map() {
         let mut props = JsObject::new();
         props.define("a", Value::Obj(Arc::new(call)));
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        });
+        p.root = Some(Element::new("Box".into(), props, false, true, None));
         let store = Store::new();
         let start = test_alloc::allocation_calls();
         let tree = evaluate_tree(TreeInput::new(&p), &store);
@@ -490,13 +460,7 @@ fn shaped_element_diagnostics_retain_their_statement_id() {
     let mut props = JsObject::new();
     props.define("a",value(r#"{"type":"element","typeName":"Other","props":{"bad":{"k":"Comp","name":"Throw","args":[]}},"partial":false,"hasDynamicProps":true,"statementId":"shaped-id"}"#));
     let mut p = ParseResult::default();
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let tree = evaluate_tree(TreeInput::new(&p).with_functions(&functions), &Store::new());
     assert!(!tree.size_limited && !tree.depth_limited);
     assert_eq!(tree.errors.len(), 1);
@@ -568,40 +532,34 @@ fn deferred_set_syntax_keeps_positional_and_mapped_bodies_independent() {
     let body = Arc::new(vec![Ast::Ref("i".into())]);
     let mut mapped = JsObject::new();
     mapped.define("v", Ast::Arr(body.clone()));
-    let component = Ast::Comp {
-        name: "Other".into(),
-        args: Arc::new(vec![Ast::Arr(body)]),
-        function: false,
-        mapped_props: Some(Arc::new(mapped)),
-    };
+    let component = Ast::call(
+        "Other".into(),
+        Arc::new(vec![Ast::Arr(body)]),
+        false,
+        Some(Arc::new(mapped)),
+    );
     // Public typed descriptors can carry both representations on a deferred
     // call too. Its unexecuted valueAST remains inspectable by the host.
-    let set = Ast::Comp {
-        name: "Set".into(),
-        args: Arc::new(vec![Ast::StateRef("$n".into()), component]),
-        function: true,
-        mapped_props: Some(Arc::new(JsObject::new())),
-    };
-    let each = Ast::Comp {
-        name: "Each".into(),
-        args: Arc::new(vec![
+    let set = Ast::call(
+        "Set".into(),
+        Arc::new(vec![Ast::StateRef("$n".into()), component]),
+        true,
+        Some(Arc::new(JsObject::new())),
+    );
+    let each = Ast::call(
+        "Each".into(),
+        Arc::new(vec![
             Ast::Arr(Arc::new(vec![Ast::Num(1.)])),
             Ast::Ref("i".into()),
             set,
         ]),
-        function: true,
-        mapped_props: None,
-    };
+        true,
+        None,
+    );
     let mut props = JsObject::new();
     props.define("a", Value::Ast(Arc::new(each)));
     let mut p = ParseResult::default();
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     let tree = evaluate_tree(TreeInput::new(&p), &Store::new());
     assert!(
         !tree.size_limited && !tree.depth_limited && tree.errors.is_empty(),

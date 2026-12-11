@@ -126,24 +126,24 @@ fn reentry_from_calls_keeps_bindings_and_lookups_use_the_root() {
     let scope = Scope(Cell::new(None));
     let session = EvaluationSession::new(&scope, 600);
     scope.0.set(Some(&session));
-    let expression = Ast::Comp {
-        name: "Each".into(),
-        function: false,
-        mapped_props: None,
-        args: std::sync::Arc::new(vec![
+    let expression = Ast::call(
+        "Each".into(),
+        std::sync::Arc::new(vec![
             Ast::Arr(std::sync::Arc::new(vec![Ast::Num(4.0), Ast::Num(8.0)])),
             Ast::Str("i".into()),
-            Ast::Comp {
-                name: "Echo".into(),
-                function: true,
-                mapped_props: None,
-                args: std::sync::Arc::new(vec![Ast::RuntimeRef {
+            Ast::call(
+                "Echo".into(),
+                std::sync::Arc::new(vec![Ast::RuntimeRef {
                     n: "i".into(),
                     ref_type: openui_lang::RefType::Query,
                 }]),
-            },
+                true,
+                None,
+            ),
         ]),
-    };
+        false,
+        None,
+    );
     let result = session.evaluate(&expression);
     assert!(!result.size_limited && !result.depth_limited);
     assert_eq!(
@@ -167,21 +167,16 @@ fn capturing_long_loop_bindings_costs_work_in_bytes() {
         }
     }
     let scope = Calls(Cell::new(0));
-    let expression = Ast::Comp {
-        name: "Each".into(),
-        function: false,
-        mapped_props: None,
-        args: std::sync::Arc::new(vec![
+    let expression = Ast::call(
+        "Each".into(),
+        std::sync::Arc::new(vec![
             Ast::Arr(std::sync::Arc::new(vec![Ast::Num(1.0); 1000])),
             Ast::Str("i".repeat(100_000)),
-            Ast::Comp {
-                name: "Call".into(),
-                function: true,
-                mapped_props: None,
-                args: std::sync::Arc::new(vec![]),
-            },
+            Ast::call("Call".into(), std::sync::Arc::new(vec![]), true, None),
         ]),
-    };
+        false,
+        None,
+    );
     let result = openui_runtime::evaluate_expression_with_limits(
         &expression,
         &scope,

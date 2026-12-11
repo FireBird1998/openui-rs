@@ -35,7 +35,7 @@ impl ParsedMessage {
         let mut out = String::from("{\"content\":");
         write_json_string(&mut out, &self.content);
         out.push_str(",\"context\":");
-        crate::result::write_value(&mut out, &self.context);
+        crate::result::write_value(&mut out, &self.context, false);
         out.push_str(",\"attributes\":{");
         for (i, (key, value)) in self.attributes.iter().enumerate() {
             if i != 0 {

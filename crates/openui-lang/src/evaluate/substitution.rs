@@ -199,8 +199,10 @@ impl Template for &Ast {
             name, mapped_props, ..
         } = self
         {
-            let mapped =
-                P::SHARE && name != "Each" && mapped_props.is_some() && policy.mapped_only(name);
+            let mapped = P::SHARE
+                && name.as_ref() != "Each"
+                && mapped_props.is_some()
+                && policy.mapped_only(name);
             (mapped, policy.at_call(name, mapped))
         } else {
             (false, policy)
@@ -341,6 +343,7 @@ impl Template for &Ast {
             args,
             function,
             mapped_props,
+            component_id,
         } = self
         else {
             return None;
@@ -365,6 +368,7 @@ impl Template for &Ast {
             args: new_args.map_or_else(|| args.clone(), Arc::new),
             function: *function,
             mapped_props: new_props.or_else(|| mapped_props.clone()),
+            component_id: component_id.clone(),
         })
     }
 }

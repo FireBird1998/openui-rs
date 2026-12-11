@@ -713,6 +713,7 @@ impl<'a> Object<'a> {
                         args,
                         function,
                         mapped_props,
+                        ..
                     } => {
                         fields.extend([
                             ("name", Text(name)),

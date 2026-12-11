@@ -396,6 +396,24 @@ fn cut_alias_references_keep_heap_proportional_to_result_room() {
     }
 }
 
+const ROOT_STATEMENT: &str = r#","statementId":"root""#;
+const ROOT_ID: &str = r#","componentId":"root""#;
+
+fn with_root_id(archived: &str) -> String {
+    archived.replacen(ROOT_STATEMENT, &format!("{ROOT_ID}{ROOT_STATEMENT}"), 1)
+}
+
+/// Check the new root member in place before comparing archived fingerprints.
+fn archived_root_bytes(result: &openui_lang::ParseResult) -> String {
+    let json = result.to_json();
+    if result.root.is_none() {
+        return json;
+    }
+    let member = format!("{ROOT_ID}{ROOT_STATEMENT}");
+    assert!(json.contains(&member));
+    json.replacen(&member, ROOT_STATEMENT, 1)
+}
+
 /// These bytes came from archived main, including the unchanged cut paths.
 #[test]
 fn alias_limit_results_keep_their_main_bytes() {
@@ -407,7 +425,7 @@ fn alias_limit_results_keep_their_main_bytes() {
         let n = fields[0].parse().unwrap();
         let repeated = fields[1].parse().unwrap();
         let depth = fields[2].parse().unwrap();
-        let room = fields[3].parse().unwrap();
+        let room = fields[3].parse::<usize>().unwrap() + ROOT_ID.len();
         let text = scaling_cases::aliases(n, repeated);
         let result = openui_lang::parse_with_limits(
             &text,
@@ -417,9 +435,11 @@ fn alias_limit_results_keep_their_main_bytes() {
                 .with_depth(depth)
                 .with_result_size(room),
         );
-        let hash = result.to_json().bytes().fold(2166136261_u32, |h, b| {
-            (h ^ u32::from(b)).wrapping_mul(16777619)
-        });
+        let hash = archived_root_bytes(&result)
+            .bytes()
+            .fold(2166136261_u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(16777619)
+            });
         assert_eq!(format!("{hash:08x}"), fields[4], "{line}");
         checks += 1;
     }
@@ -435,7 +455,7 @@ fn cached_depth_cuts_respect_open_paths_depth_and_stream_changes() {
         .with_result_size(65536);
     for case in pins.as_array().unwrap() {
         let text = case["program"].as_str().unwrap();
-        let expected = case["expected"].as_str().unwrap();
+        let expected = with_root_id(case["expected"].as_str().unwrap());
         assert_eq!(
             openui_lang::parse_with_limits(text, &library(), None, limits).to_json(),
             expected,
@@ -526,7 +546,7 @@ fn raised_alias_depth_cuts_keep_small_results_and_input_sized_heap() {
     assert!(result.depth_limited && result.size_limited);
     assert_eq!(
         result.to_json().trim(),
-        include_str!("support/raised-alias-main.json").trim()
+        with_root_id(include_str!("support/raised-alias-main.json").trim())
     );
     assert!(peak < 48 * 1024 * 1024, "peak={peak}");
     println!("32,000 raised aliases: {peak} peak heap bytes");
@@ -544,9 +564,13 @@ fn raised_alias_cuts_preserve_reference_prices_at_each_boundary() {
         let n = f[0].parse().unwrap();
         let repeated = f[1].parse().unwrap();
         let expression: bool = f[2].parse().unwrap();
+        let room = f[4].parse::<usize>().unwrap();
+        // Rooms below the Stack call's 39-byte header cut before any id
+        // can be written. Keep those refusal probes at their original sizes.
+        let id_bytes = if room >= 39 { ROOT_ID.len() } else { 0 };
         let limits = openui_lang::Limits::default()
             .with_depth(f[3].parse().unwrap())
-            .with_result_size(f[4].parse().unwrap());
+            .with_result_size(room + id_bytes);
         let mut text = scaling_cases::aliases(n, repeated);
         if expression {
             text = text
@@ -554,9 +578,11 @@ fn raised_alias_cuts_preserve_reference_prices_at_each_boundary() {
                 .replacen("])\n", "]))\n", 1);
         }
         let result = openui_lang::parse_with_limits(&text, &lib, None, limits);
-        let hash = result.to_json().bytes().fold(2166136261u32, |h, b| {
-            (h ^ u32::from(b)).wrapping_mul(16777619)
-        });
+        let hash = archived_root_bytes(&result)
+            .bytes()
+            .fold(2166136261u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(16777619)
+            });
         assert_eq!(format!("{hash:08x}"), f[5], "{line}");
         assert_eq!(
             result.depth_limited,
@@ -577,17 +603,15 @@ fn raised_alias_cuts_keep_failed_lookup_marks_flags_and_required_checks() {
     let rows: serde_json::Value =
         serde_json::from_str(include_str!("support/raised-alias-edges-main.json")).unwrap();
     for row in rows.as_array().unwrap() {
+        let archived = row["expected"].as_str().unwrap();
+        let expected = with_root_id(archived);
+        let id_bytes = expected.len() - archived.len();
         let limits = openui_lang::Limits::default()
             .with_depth(row["depth"].as_u64().unwrap() as usize)
-            .with_result_size(row["room"].as_u64().unwrap() as usize);
+            .with_result_size(row["room"].as_u64().unwrap() as usize + id_bytes);
         let text = row["program"].as_str().unwrap();
         let result = openui_lang::parse_with_limits(text, &library(), None, limits);
-        assert_eq!(
-            result.to_json(),
-            row["expected"].as_str().unwrap(),
-            "{}",
-            row["name"]
-        );
+        assert_eq!(result.to_json(), expected, "{}", row["name"]);
         assert_eq!(
             result.depth_limited,
             row["depth_limited"].as_bool().unwrap()
@@ -611,7 +635,17 @@ fn empty_memoized_error_records_preserve_later_reach_suppression() {
         let limits =
             openui_lang::Limits::default().with_depth(case["depth"].as_u64().unwrap() as usize);
         let result = openui_lang::parse_with_limits(text, &lib, None, limits);
-        assert_eq!(result.to_json(), case["expected"].as_str().unwrap());
+        // Both direct and aliased Text nodes came from the single call in x.
+        let expected = with_root_id(case["expected"].as_str().unwrap())
+            .replace(
+                r#""hasDynamicProps":false,"statementId":"x""#,
+                r#""hasDynamicProps":false,"componentId":"x","statementId":"x""#,
+            )
+            .replace(
+                r#""hasDynamicProps":false,"statementId":"a0""#,
+                r#""hasDynamicProps":false,"componentId":"x","statementId":"a0""#,
+            );
+        assert_eq!(result.to_json(), expected);
         assert_eq!(
             result.depth_limited,
             case["depth_limited"].as_bool().unwrap()

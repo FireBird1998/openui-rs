@@ -39,13 +39,13 @@ fn dynamic_elements_retain_one_output_reservation() {
                 let Some(Value::Obj(props)) = o.get("props") else {
                     panic!("props")
                 };
-                Value::Element(Arc::new(openui_lang::Element {
-                    type_name: "Box".into(),
-                    props: props.as_ref().clone(),
-                    partial: false,
-                    has_dynamic_props: true,
-                    statement_id: None,
-                }))
+                Value::Element(Arc::new(openui_lang::Element::new(
+                    "Box".into(),
+                    props.as_ref().clone(),
+                    false,
+                    true,
+                    None,
+                )))
             } else {
                 raw
             };
@@ -170,13 +170,13 @@ fn item_projection_of_native_props_keeps_the_props_object() {
     let Value::Obj(inner) = &element(None) else {
         panic!("element")
     };
-    let outer = openui_lang::Element {
-        type_name: "Container".into(),
-        props: inner.as_ref().clone(),
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    };
+    let outer = openui_lang::Element::new(
+        "Container".into(),
+        inner.as_ref().clone(),
+        false,
+        true,
+        None,
+    );
     let mut store = Store::new();
     store
         .set("$outer", Some(Value::Element(Arc::new(outer))))
@@ -235,12 +235,12 @@ fn typed_and_data_inherited_calls_fail_before_the_component_hook() {
             };
             let mut props = JsObject::new();
             props.define("a", Ast::StateRef("$z".into()));
-            let ast = Ast::Comp {
-                name: name.into(),
-                args: Arc::new(vec![Ast::StateRef("$z".into())]),
-                function: false,
-                mapped_props: mapped.then(|| Arc::new(props)),
-            };
+            let ast = Ast::call(
+                name.into(),
+                Arc::new(vec![Ast::StateRef("$z".into())]),
+                false,
+                mapped.then(|| Arc::new(props)),
+            );
             let extra = if mapped {
                 r#", "mappedProps":{"a":{"k":"StateRef","n":"$z"}}"#
             } else {

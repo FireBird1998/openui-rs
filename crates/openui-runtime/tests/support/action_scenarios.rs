@@ -78,7 +78,7 @@ fn corpus_action_scenarios_match_the_renderer() {
         for (k, v) in entries(get(m, "schemas")) {
             schemas.insert(k.as_str(), text(v));
         }
-        cases.extend(arr(get(m, "cases")));
+        cases.extend(runtime_cases(m));
     }
     let bindings_manifest = load(&dir.join("bindings.json"));
     let pending = load(&dir.join("pending/runtime.json"));

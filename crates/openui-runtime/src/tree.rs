@@ -277,25 +277,9 @@ impl TreeResult {
     }
 }
 
-// Reuse the core's stack-safe, JS-compatible serializer without adding a
-// second number/string/AST serializer or a dependency. The wrapper is fixed.
+// Reuse the core's stack-safe, JS-compatible serializer.
 pub(crate) fn value_json(value: &Value) -> String {
-    let mut props = JsObject::new();
-    props.define("v", value.clone());
-    let mut result = ParseResult::default();
-    result.root = Some(Element {
-        type_name: String::new(),
-        props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    });
-    let json = result.to_json();
-    let prefix = "{\"root\":{\"type\":\"element\",\"typeName\":\"\",\"props\":{\"v\":";
-    let suffix = "},\"partial\":false,\"hasDynamicProps\":false},\"meta\":";
-    json.strip_prefix(prefix)
-        .and_then(|s| s.rfind(suffix).map(|n| s[..n].to_owned()))
-        .unwrap_or_else(|| "null".into())
+    value.to_runtime_json()
 }
 
 /// Evaluate with default limits, using one shared core session.
@@ -602,7 +586,7 @@ impl EvaluationScope for TreeScope<'_> {
         eval: &ExpressionEvaluator<'_>,
     ) -> openui_lang::ExpressionOutput {
         if let Ast::Comp { name, .. } = call
-            && name == "Action"
+            && name.as_ref() == "Action"
         {
             let value = Value::Ast(Arc::new(call.clone()));
             if let Some(output) = self.aggregate(&own_fields(&value), eval) {
@@ -755,13 +739,13 @@ impl EvaluationScope for TreeScope<'_> {
     fn call(&self, call: &Ast, eval: &ExpressionEvaluator<'_>) -> Option<Value> {
         if let Ast::Comp { name, .. } = call
             && (matches!(
-                name.as_str(),
+                name.as_ref(),
                 "Action" | "Run" | "Set" | "Reset" | "ToAssistant" | "OpenUrl"
             ) || self.functions.is_some_and(|f| f.get(name).is_some())
                 || self
                     .actions
                     .and_then(|a| a.as_object())
-                    .is_some_and(|a| a.contains_key(name)))
+                    .is_some_and(|a| a.contains_key(name.as_ref())))
         {
             let value = Value::Ast(Arc::new(call.clone()));
             let node = own_fields(&value);
@@ -786,7 +770,7 @@ impl EvaluationScope for TreeScope<'_> {
         };
         eval.with_temporary_results(|| {
             self.component(
-                Some(Value::Str(name.clone())),
+                Some(Value::Str(name.to_string())),
                 name,
                 mapped.iter().map(|(k, v)| (k.clone(), CallProp::Typed(v))),
                 eval,
@@ -934,13 +918,13 @@ impl TreeScope<'_> {
             props
         })?;
         if let Some(Value::Str(name)) = &name {
-            return Some(Value::Element(Arc::new(Element {
-                type_name: name.clone(),
+            return Some(Value::Element(Arc::new(Element::new(
+                name.clone(),
                 props,
-                partial: false,
-                has_dynamic_props: true,
-                statement_id: None,
-            })));
+                false,
+                true,
+                None,
+            ))));
         }
         let mut out = JsObject::new();
         out.define("type", Value::Str("element".into()));
@@ -1505,10 +1489,13 @@ impl TreeScope<'_> {
             }
             let stable = self.inline.get() && props.iter().all(|(key, v)| self.stable_value(v, eval)
                 || (owner.bindings.is_some_and(|b| b.contains(key)) && bindings::is_marker(v)));
-            let value = Value::Element(Arc::new(Element {
-                type_name: e.type_name.clone(), props, partial: e.partial,
-                has_dynamic_props: e.has_dynamic_props, statement_id: e.statement_id.clone(),
-            }));
+            let value = Value::Element(Arc::new(Element::new(
+                e.type_name.clone(),
+                props,
+                e.partial,
+                e.has_dynamic_props,
+                e.statement_id.clone(),
+            )));
             self.remember_stable(&value, stable, eval);
             value
         })

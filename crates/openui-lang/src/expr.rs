@@ -289,12 +289,7 @@ impl<'a> ExprParser<'a> {
         self.pos += 1;
         self.eat(&Token::LParen);
         let args = Arc::new(self.list_until(&Token::RParen));
-        Ast::Comp {
-            name: name.to_owned(),
-            args,
-            function,
-            mapped_props: None,
-        }
+        Ast::call(name.to_owned(), args, function, None)
     }
 
     /// `[el, el, ...]`, with the cursor on `[`.

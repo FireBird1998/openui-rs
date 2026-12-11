@@ -450,7 +450,7 @@ mod tests {
                 assert_eq!(UNCAP_BASE.get(), SEGMENTS.get());
                 let mut out = String::new();
                 // A finished-tree serializer may grow while policy is lifted.
-                on_new_segment(|| crate::result::write_value(&mut out, &crate::Value::Null));
+                on_new_segment(|| crate::result::write_value(&mut out, &crate::Value::Null, false));
                 assert_eq!(out, "null");
                 self.0.set(true);
                 Some(crate::Value::Null)

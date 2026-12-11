@@ -112,7 +112,7 @@ fn each_reserves_its_result_vector_before_building_items() {
     }
     impl EvaluationScope for Items {
         fn call(&self, call: &Ast, eval: &ExpressionEvaluator<'_>) -> Option<Value> {
-            if matches!(call, Ast::Comp { name, .. } if name == "Items") {
+            if matches!(call, Ast::Comp { name, .. } if name.as_ref() == "Items") {
                 Some(self.data.clone())
             } else {
                 if self.first.get().is_none() {
@@ -607,13 +607,13 @@ fn shaped_element_props_are_admitted_before_the_fields_helper_copies_them() {
     let mut props = JsObject::new();
     props.define("a", Value::Str("x".repeat(256 * 1024)));
     // Object props borrow their map. Element props need an owned fields copy.
-    let copied_props = Value::Element(Arc::new(openui_lang::Element {
-        type_name: "Box".into(),
+    let copied_props = Value::Element(Arc::new(openui_lang::Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    }));
+        false,
+        true,
+        None,
+    )));
     let variants = [
         copied_props,
         Value::Arr(Arc::new(vec![Value::Str("x".repeat(256 * 1024))])),

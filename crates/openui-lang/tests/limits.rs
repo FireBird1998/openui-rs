@@ -104,7 +104,9 @@ fn the_result_size_limit_can_be_lowered_and_raised() {
     assert!(cut.size_limited);
     assert!(cut.to_json().len() < 9 * 1024);
 
-    let raised = lowered.with_result_size(64 * 1024);
+    // Keep the original room for other fields and allow all 301 ids.
+    let ids = 21 + 10 * 23 + 90 * 24 + 200 * 25;
+    let raised = lowered.with_result_size(64 * 1024 + ids);
     assert_eq!(parse_with_limits(&program, &lib, None, raised), whole);
 }
 
@@ -521,37 +523,39 @@ static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(test_a
 fn materialization_prices_exact_result_size_edges() {
     let lib = library();
     let cases = [
-        ("root = Stack([1, 2])", 104),
-        ("root = Stack([$state + \"abc\", 2])", 254),
+        ("root = Stack([1, 2])", 125),
+        ("root = Stack([$state + \"abc\", 2])", 275),
         // An unresolved reference's placeholder counts, 31 bytes (#19).
-        ("root = Stack([$state ? ?unknown : null, 2])", 297),
-        ("root = Stack([$state ? true : false, 2])", 277),
-        ("root = Stack([Text(null), 2])", 320),
-        ("root = Stack([Text(), 2])", 298),
-        ("root = Stack([Text(\"abc\"), 2])", 198),
+        ("root = Stack([$state ? ?unknown : null, 2])", 318),
+        ("root = Stack([$state ? true : false, 2])", 298),
+        ("root = Stack([Text(null), 2])", 364),
+        ("root = Stack([Text(), 2])", 342),
+        ("root = Stack([Text(\"abc\"), 2])", 242),
         (
             "root = Stack([$state ? Text(\"abc\") : Text(\"def\"), 2])",
-            449,
+            516,
         ),
-        ("root = Stack([true, false, null, ?missing, 2])", 119),
-        ("root = Stack([\"abc\", 2])", 85),
+        ("root = Stack([true, false, null, ?missing, 2])", 140),
+        ("root = Stack([\"abc\", 2])", 106),
         // A space is the first character written as itself, not escaped.
-        ("root = Stack([\"     \", 2])", 87),
-        ("root = Stack([{longkey: 1}, 2])", 118),
-        ("root = Stack([$state, 2])", 189),
-        ("root = Stack([@Sum([1, 2]), 2])", 351),
-        ("root = Stack([$state.longfield, 2])", 234),
-        ("root = Stack([$state = 1, 2])", 164),
-        ("root = Stack([$state ? Text(\"abc\") : null, 2])", 353),
-        ("root = Stack([$state + {longkey: 1}, 2])", 313),
-        ("root = Stack([missing, 2])", 95),
+        ("root = Stack([\"     \", 2])", 108),
+        ("root = Stack([{longkey: 1}, 2])", 139),
+        ("root = Stack([$state, 2])", 210),
+        ("root = Stack([@Sum([1, 2]), 2])", 372),
+        ("root = Stack([$state.longfield, 2])", 255),
+        ("root = Stack([$state = 1, 2])", 185),
+        ("root = Stack([$state ? Text(\"abc\") : null, 2])", 397),
+        ("root = Stack([$state + {longkey: 1}, 2])", 334),
+        ("root = Stack([missing, 2])", 116),
         // Each reference followed counts 32 bytes of its own (#26).
-        ("leaf = Text(\"abc\")\nroot = Stack([leaf, leaf, 2])", 425),
-        ("root = Stack([Text(1), 2])", 217),
-        ("q = Query(\"x\")\nroot = Stack([q, 2])", 318),
+        ("leaf = Text(\"abc\")\nroot = Stack([leaf, leaf, 2])", 488),
+        ("root = Stack([Text(1), 2])", 261),
+        ("q = Query(\"x\")\nroot = Stack([q, 2])", 339),
     ];
     // These constants price materialization, not the serialized result's length:
     // scalar/AST overhead, keys, duplicated mapped args, errors and inlining.
+    // "root" and "leaf" ids each take 21 bytes, and "root.0" takes 23.
+    // Calls that fail validation still have to fit while being materialized.
     // The last array item forces a fit check after earlier unchecked charges.
     // A `$state` never declared is declared null, and a query is written as a
     // statement: both are checked after the root, against all it was charged.
@@ -678,18 +682,18 @@ fn a_cached_reference_at_the_depth_edge_is_walked_again() {
 fn statement_and_iterator_prices_have_exact_result_size_edges() {
     let lib = library();
     for (program, edge) in [
-        ("root = Stack([$s ? @Sum([1]) : 0, 2])", 454),
-        ("root = Stack([@Each($xs, item, item), 2])", 269),
-        ("root = Stack([@Each($xs, \"item\", item), 2])", 269),
-        ("root = Stack([])\nunused = 1\nother = 2", 137),
-        ("root = Stack([])\nm = Mutation(\"tool\", {})", 220),
-        ("root = Stack([])\nq = Query(\"tool\", {a: $state})", 349),
-        ("root = Stack([])\na = Query(b)\nb = Query(a)", 657),
+        ("root = Stack([$s ? @Sum([1]) : 0, 2])", 475),
+        ("root = Stack([@Each($xs, item, item), 2])", 290),
+        ("root = Stack([@Each($xs, \"item\", item), 2])", 290),
+        ("root = Stack([])\nunused = 1\nother = 2", 158),
+        ("root = Stack([])\nm = Mutation(\"tool\", {})", 241),
+        ("root = Stack([])\nq = Query(\"tool\", {a: $state})", 370),
+        ("root = Stack([])\na = Query(b)\nb = Query(a)", 678),
         (
             "root = Stack([])\na = Query(b, c)\nb = Query(a)\nc = Query(c)",
-            1072,
+            1093,
         ),
-        ("root = Stack([])\n$x = 1 + 2", 250),
+        ("root = Stack([])\n$x = 1 + 2", 271),
     ] {
         let whole = parse(program, &lib, None);
         for (limit, cut) in [(edge, false), (edge - 1, true)] {
@@ -714,11 +718,11 @@ fn function_action_and_branched_cycle_prices_have_exact_edges() {
     "actions": {"Ping": {"params": {"properties": {"target": {"type": "string"}}, "required": ["target"]}}}});
     let lib = Library::from_json_schema(&schema);
     for (program, edge) in [
-        ("root = Stack([$s ? @Twice(1) : 0, 2])", 416),
-        ("root = Stack([@Ping(), 2])", 347),
+        ("root = Stack([$s ? @Twice(1) : 0, 2])", 437),
+        ("root = Stack([@Ping(), 2])", 368),
         (
             "root = Stack([])\na = Query(b, c)\nb = Query(\"t\")\nc = Query(a)",
-            834,
+            855,
         ),
     ] {
         let whole = parse(program, &lib, None);
@@ -743,8 +747,8 @@ fn function_action_and_branched_cycle_prices_have_exact_edges() {
 fn an_exactly_full_array_attempts_its_first_child() {
     let lib = library();
     for (limit, children) in [
-        (53, serde_json::json!(null)),
-        (54, serde_json::json!([null])),
+        (74, serde_json::json!(null)),
+        (75, serde_json::json!([null])),
     ] {
         let limits = Limits::default().with_result_size(limit);
         let result = parse_with_limits("root = Stack([1, 2])", &lib, None, limits);
@@ -755,4 +759,87 @@ fn an_exactly_full_array_attempts_its_first_child() {
         stream.push("root = Stack([1, 2])");
         assert_eq!(stream.finish(), result);
     }
+}
+
+#[test]
+fn component_ids_share_long_statement_names_and_fit_the_result_budget() {
+    let lib = library();
+    let name = "n".repeat(16 * 1024);
+    let calls = "Text(1),".repeat(12_000);
+    let program = |name: &str| format!("root = {name}\n{name} = Stack([{calls}])\n");
+    let source = program(&name);
+    let control = program("n");
+    let room = 4 * name.len();
+    let limits = Limits::default().with_result_size(room);
+    for streaming in [false, true] {
+        let measure = |input: &str| {
+            test_alloc::reset_peak();
+            let before = test_alloc::peak();
+            let result = if streaming {
+                let mut stream = StreamParser::with_limits(lib.clone(), None, limits);
+                stream.push(input);
+                stream.finish()
+            } else {
+                parse_with_limits(input, &lib, None, limits)
+            };
+            (test_alloc::peak() - before, result)
+        };
+        let (control_peak, _) = measure(&control);
+        let (peak, result) = measure(&source);
+        // Both programs build the same wide AST. Allow copies of the two
+        // identifier tokens and buffers, and catch growth with name length
+        // times call count. Eager copies would cost over 180 MiB.
+        assert!(
+            peak <= control_peak + 32 * name.len(),
+            "long name: {peak}, control: {control_peak}"
+        );
+        assert!(result.size_limited);
+        assert!(!result.depth_limited);
+        let json = result.to_json();
+        assert!(json.len() <= room + 4096, "{} bytes", json.len());
+        let root = result.root.unwrap();
+        assert_eq!(root.component_id.unwrap().to_string(), name);
+        let openui_lang::Value::Arr(children) = root.props.get("children").unwrap() else {
+            panic!("the first children fit")
+        };
+        let openui_lang::Value::Element(first) = &children[0] else {
+            panic!("the first child fits")
+        };
+        assert_eq!(
+            first.component_id.as_ref().unwrap().to_string(),
+            format!("{name}.0")
+        );
+        assert!(children.len() < 12_000);
+    }
+}
+
+#[test]
+fn component_ids_are_numbered_within_the_existing_depth_limit() {
+    let lib = library();
+    let source = format!(
+        "root = {}Text(1){}",
+        "Stack([".repeat(2_000),
+        "])".repeat(2_000)
+    );
+    let limits = Limits::DEFAULT.with_depth(40);
+    let one = parse_with_limits(&source, &lib, None, limits);
+    assert!(one.depth_limited);
+    assert!(!one.size_limited);
+    let mut id = "root".to_owned();
+    let mut element = one.root.as_ref().unwrap();
+    for depth in 0..19 {
+        assert_eq!(element.component_id.as_ref().unwrap().to_string(), id);
+        let openui_lang::Value::Arr(children) = element.props.get("children").unwrap() else {
+            panic!("children at depth {depth}")
+        };
+        let openui_lang::Value::Element(child) = &children[0] else {
+            panic!("child at depth {depth}")
+        };
+        element = child;
+        id = format!("root.{depth}");
+    }
+    assert_eq!(element.component_id.as_ref().unwrap().to_string(), id);
+    let mut stream = StreamParser::with_limits(lib, None, limits);
+    stream.push(&source);
+    assert_eq!(stream.finish(), one);
 }

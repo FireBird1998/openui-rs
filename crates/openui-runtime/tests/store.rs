@@ -421,12 +421,7 @@ fn typed_asts_compare_their_own_fields_without_copying_children() -> TestResult 
             n: "q".into(),
             ref_type: openui_lang::RefType::Query,
         },
-        Ast::Comp {
-            name: "F".into(),
-            args: args.clone(),
-            function: true,
-            mapped_props: Some(Arc::new(props)),
-        },
+        Ast::call("F".into(), args.clone(), true, Some(Arc::new(props))),
         Ast::Arr(args),
         Ast::Obj(Arc::new(vec![("a".into(), Ast::Null)])),
         Ast::BinOp {
@@ -485,13 +480,13 @@ fn typed_asts_compare_their_own_fields_without_copying_children() -> TestResult 
 
 #[test]
 fn typed_elements_keep_identity_and_distinct_props_are_a_change() -> TestResult {
-    let element = Arc::new(openui_lang::Element {
-        type_name: "Text".into(),
-        props: JsObject::new(),
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    });
+    let element = Arc::new(openui_lang::Element::new(
+        "Text".into(),
+        JsObject::new(),
+        false,
+        false,
+        None,
+    ));
     let mut store = Store::new();
     store.set("$x", shared(Value::Element(element.clone())))?;
     assert!(!store.set("$x", shared(Value::Element(element.clone())))?);

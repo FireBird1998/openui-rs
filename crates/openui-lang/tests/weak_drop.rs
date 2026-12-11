@@ -53,13 +53,7 @@ fn watched<T: Send + Sync + 'static>(watch: &mut Watch, value: T) -> Arc<T> {
 }
 
 fn element(props: JsObject<Value>) -> Element {
-    Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: false,
-        statement_id: None,
-    }
+    Element::new("Box".into(), props, false, false, None)
 }
 
 /// A chain of runtime expressions, each holding the next.
@@ -156,21 +150,16 @@ fn ast_chain(shape: Shape, depth: usize, watch: &mut Watch) -> Ast {
             },
             Shape::Array => Ast::Arr(watched(watch, vec![ast])),
             Shape::Object => Ast::Obj(watched(watch, vec![("k".to_string(), ast)])),
-            Shape::CallArgs => Ast::Comp {
-                name: "C".into(),
-                args: watched(watch, vec![ast]),
-                function: false,
-                mapped_props: None,
-            },
+            Shape::CallArgs => Ast::call("C".into(), watched(watch, vec![ast]), false, None),
             Shape::CallMappedProps => {
                 let mut props = JsObject::new();
                 props.set("p", ast);
-                Ast::Comp {
-                    name: "C".into(),
-                    args: watched(watch, Vec::new()),
-                    function: false,
-                    mapped_props: Some(watched(watch, props)),
-                }
+                Ast::call(
+                    "C".into(),
+                    watched(watch, Vec::new()),
+                    false,
+                    Some(watched(watch, props)),
+                )
             }
         };
     }

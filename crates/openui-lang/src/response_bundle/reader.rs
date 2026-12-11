@@ -1858,7 +1858,7 @@ impl ResponseReader {
             },
         };
         let mut out = String::from("{\"context\":");
-        crate::result::write_value(&mut out, &context);
+        crate::result::write_value(&mut out, &context, false);
         out.push_str(",\"attributes\":{");
         for (i, (key, value)) in read_attributes(&outcome.query).iter().enumerate() {
             if i != 0 {

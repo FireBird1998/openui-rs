@@ -80,23 +80,7 @@ fn mixed_prop_work_matches_the_recorded_program_budgets() {
     }
 }
 fn root_bytes(root: &Option<openui_runtime::Value>) -> usize {
-    use openui_lang::{Element, JsObject, ParseResult};
-    let mut props = JsObject::new();
-    props.define("v", root.clone().unwrap_or(openui_runtime::Value::Null));
-    let json = {
-        let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "".into(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        });
-        p
-    }
-    .to_json();
-    let start = json.find("\"v\":").unwrap() + 4;
-    json.rfind("},\"partial\":false,\"hasDynamicProps\":false},\"meta\":")
+    openui_runtime::value_to_json(root.as_ref().unwrap_or(&openui_runtime::Value::Null))
         .unwrap()
-        - start
+        .len()
 }

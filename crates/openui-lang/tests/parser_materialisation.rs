@@ -260,7 +260,7 @@ fn nested_action_keeps_its_mapped_props_and_all_errors_under_the_result_floor() 
     let library = std::sync::Arc::new(Library::from_json_schema(&row["schema"]));
     let program = row["program"].as_str().unwrap();
     let expected = row["expected"].as_str().unwrap();
-    assert_eq!((program.len(), expected.len()), (287, 10_697));
+    assert_eq!((program.len(), expected.len()), (287, 10_718));
     let result = parse(program, &library, None);
     assert_eq!(result.meta.errors.len(), 50);
     assert!(!result.size_limited && !result.depth_limited);

@@ -14,13 +14,13 @@ fn element(props: Vec<Value>) -> Value {
     for (key, value) in ["a", "b", "c"].into_iter().zip(props) {
         fields.define(key, value);
     }
-    Value::Element(Arc::new(Element {
-        type_name: "Box".into(),
-        props: fields,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    }))
+    Value::Element(Arc::new(Element::new(
+        "Box".into(),
+        fields,
+        false,
+        true,
+        None,
+    )))
 }
 fn expr(source: &str) -> Value {
     Value::Ast(Arc::new(openui_lang::parse_expression(
@@ -31,13 +31,7 @@ fn shaped_value(value: &Value) -> Value {
     let mut props = JsObject::new();
     props.define("a", value.clone());
     let mut p = ParseResult::default();
-    p.root = Some(Element {
-        type_name: "Box".into(),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("Box".into(), props, false, true, None));
     Value::from_json(&parse_json(&p.to_json()).unwrap()["root"]["props"]["a"])
 }
 fn minimum(p: &ParseResult, s: &Store, work: bool) -> usize {

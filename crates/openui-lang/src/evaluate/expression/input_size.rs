@@ -308,6 +308,7 @@ impl InputSize {
                 args,
                 function,
                 mapped_props,
+                ..
             } => {
                 self.add(r#"{"k":"Comp","name":,"args":}"#.len());
                 self.text(name);

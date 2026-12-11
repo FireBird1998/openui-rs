@@ -13,26 +13,20 @@ static ALLOCATOR: test_alloc::Allocator = test_alloc::Allocator::with_cap(64 * 1
 fn element(width: usize) -> Value {
     let mut props = JsObject::new();
     props.define("a", Value::Str("x".repeat(width)));
-    Value::Element(Arc::new(Element {
-        type_name: "Box".into(),
+    Value::Element(Arc::new(Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    }))
+        false,
+        true,
+        None,
+    )))
 }
 fn bytes(value: &Value) -> usize {
     let mut props = JsObject::new();
     props.define("v", value.clone());
     let json = {
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "".into(),
-            props,
-            partial: false,
-            has_dynamic_props: false,
-            statement_id: None,
-        });
+        p.root = Some(Element::new("".into(), props, false, false, None));
         p
     }
     .to_json();
@@ -54,7 +48,7 @@ impl EvaluationScope for Scope {
         v.property("type").as_str() == Some("element")
     }
     fn call(&self, call: &Ast, eval: &ExpressionEvaluator<'_>) -> Option<Value> {
-        if matches!(call,Ast::Comp{name,..} if name=="Panic") {
+        if matches!(call,Ast::Comp{name,..} if name.as_ref()=="Panic") {
             eval.reserve_result(17);
             panic!("caught embedder panic");
         }

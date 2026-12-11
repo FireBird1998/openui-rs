@@ -68,13 +68,13 @@ pub fn supplied(n: usize, data: bool) -> Store {
             &openui_lang::tokenize("$n+1"),
         ))),
     );
-    let el = Value::Element(Arc::new(Element {
-        type_name: "Box".into(),
+    let el = Value::Element(Arc::new(Element::new(
+        "Box".into(),
         props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    }));
+        false,
+        true,
+        None,
+    )));
     s.set("$el", Some(if data { shaped_value(el) } else { el }))
         .unwrap();
     let mut marker = JsObject::new();
@@ -93,9 +93,13 @@ pub fn supplied(n: usize, data: bool) -> Store {
     s
 }
 pub fn shaped(mut p: ParseResult) -> ParseResult {
-    let j = parse_json(&p.to_json()).unwrap();
-    if let (Some(root), Value::Obj(o)) = (&mut p.root, &Value::from_json(&j["root"]["props"])) {
-        root.props = o.as_ref().clone();
+    if let Some(root) = &mut p.root {
+        let props = Value::Obj(Arc::new(root.props.clone()));
+        let json = openui_runtime::value_to_json(&props).unwrap();
+        let Value::Obj(props) = &Value::from_json(&parse_json(&json).unwrap()) else {
+            unreachable!("runtime props JSON is an object");
+        };
+        root.props = props.as_ref().clone();
     }
     p
 }
@@ -104,13 +108,7 @@ fn shaped_value(value: Value) -> Value {
     props.define("a", value);
     let p = shaped({
         let mut p = ParseResult::default();
-        p.root = Some(Element {
-            type_name: "Box".into(),
-            props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        });
+        p.root = Some(Element::new("Box".into(), props, false, true, None));
         p
     });
     p.root.unwrap().props.get("a").unwrap().clone()

@@ -22,21 +22,11 @@ fn shared() -> ParseResult {
     let mut props = JsObject::new();
     props.define("a", bin);
     let props = Arc::new(props);
-    let call = Ast::Comp {
-        name: "Box".into(),
-        args: args.clone(),
-        function: false,
-        mapped_props: Some(props.clone()),
-    };
+    let call = Ast::call("Box".into(), args.clone(), false, Some(props.clone()));
     let root = Ast::Arr(Arc::new(vec![
         call.clone(),
         call,
-        Ast::Comp {
-            name: "Other".into(),
-            args,
-            function: true,
-            mapped_props: Some(props),
-        },
+        Ast::call("Other".into(), args, true, Some(props)),
     ]));
     let mut p = ParseResult::default();
     p.root_expression = Some(Arc::new(root));

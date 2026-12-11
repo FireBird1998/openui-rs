@@ -225,13 +225,13 @@ fn chain_tree(depth: usize, expressions: usize) -> ParseResult {
     for _ in 0..depth {
         let mut props = JsObject::new();
         props.define("a", v);
-        v = Value::Element(Arc::new(Element {
-            type_name: "Box".into(),
+        v = Value::Element(Arc::new(Element::new(
+            "Box".into(),
             props,
-            partial: false,
-            has_dynamic_props: true,
-            statement_id: None,
-        }));
+            false,
+            true,
+            None,
+        )));
     }
     {
         let mut p = ParseResult::default();
@@ -448,13 +448,7 @@ fn error_bytes_are_bounded_before_formatting_many_large_diagnostics() {
         props.define(format!("p{i}"), Value::Ast(expression.clone()));
     }
     let mut p = ParseResult::default();
-    p.root = Some(Element {
-        type_name: "T".repeat(32_000),
-        props,
-        partial: false,
-        has_dynamic_props: true,
-        statement_id: None,
-    });
+    p.root = Some(Element::new("T".repeat(32_000), props, false, true, None));
     let mut bad = JsObject::new();
     bad.define("toString", Value::Null);
     let mut s = Store::new();

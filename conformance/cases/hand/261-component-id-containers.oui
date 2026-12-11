@@ -1,0 +1,2 @@
+leaf = Box("reference")
+root = Box([Box([Box({nested: Box("object"), array: [Box("array"), leaf]})]), Box("sibling")])

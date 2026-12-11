@@ -414,8 +414,9 @@ fn a_prop_default_keeps_its_serde_byte_charge() {
         )
     };
     // Measured before #215. JS renders several of these scalars with different lengths.
-    assert!(parse_at(120).size_limited);
-    assert!(!parse_at(121).size_limited);
+    // The root's component id adds 21 bytes to both sides of the edge.
+    assert!(parse_at(120 + 21).size_limited);
+    assert!(!parse_at(121 + 21).size_limited);
 }
 
 #[test]

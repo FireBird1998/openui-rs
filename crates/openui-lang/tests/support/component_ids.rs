@@ -1,7 +1,7 @@
 //! Goldens on the component-id pending list, `conformance/pending/component-id.txt`.
 //!
 //! lang-core 1.3 puts a component id on every element (`"componentId":"root"`,
-//! `"root.1"`), which the core doesn't do yet. A golden file the list names
+//! `"root.1"`). Evaluated output is pending in #490. A golden file the list names
 //! is read with every `,"componentId":"…"` taken out, at whatever level of
 //! JSON escaping the file holds it; nothing else changes, so the rest of each
 //! comparison stays exact. Once the core writes component ids, every such
