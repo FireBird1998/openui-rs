@@ -1,5 +1,6 @@
 //! Immutable schema indexes for runtime validation; parsing does not use them.
 use super::*;
+use crate::js::json_entries;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -242,7 +243,7 @@ impl ObjectSchema<'_> {
         self.projects_number_fields
             && self.prop(key).and_then(Json::as_object).is_some_and(|s| {
                 s.get("type").and_then(Json::as_str) == Some("number")
-                    && !is_composite(s)
+                    && !is_composite(|key| s.contains_key(key))
                     && !s.contains_key("enum")
                     && !s.contains_key("const")
             })

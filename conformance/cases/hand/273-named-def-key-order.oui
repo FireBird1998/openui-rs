@@ -1,0 +1,1 @@
+q = Query("sample", {value: @Order("bogus")})

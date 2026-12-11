@@ -1,0 +1,206 @@
+{
+ "type": "object",
+ "properties": {},
+ "$defs": {
+  "Format": {
+   "type": "string",
+   "enum": [
+    "number",
+    "percent"
+   ]
+  },
+  "DefaultFormat": {
+   "type": "string",
+   "enum": [
+    "number",
+    "percent"
+   ],
+   "description": "target description",
+   "default": "number"
+  },
+  "Empty": {},
+  "False": false,
+  "Metrics": {
+   "type": "object",
+   "properties": {
+    "format": {
+     "$ref": "#/$defs/Format"
+    },
+    "rate": {
+     "type": "number"
+    }
+   }
+  },
+  "Recursive": {
+   "type": "object",
+   "properties": {
+    "next": {
+     "$ref": "#/$defs/Recursive"
+    },
+    "format": {
+     "$ref": "#/$defs/Format"
+    }
+   }
+  },
+  "Ordered": {
+   "10": "target ten",
+   "02": "target padded",
+   "same": "target",
+   "4": "target four",
+   "tail": "target tail"
+  },
+  "Metadata": {
+   "source": "target",
+   "description": "target description"
+  }
+ },
+ "functions": {
+  "Kpi": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string"
+     },
+     "value": {
+      "type": "number"
+     },
+     "format": {
+      "$ref": "#/$defs/Format"
+     }
+    },
+    "required": []
+   }
+  },
+  "Hint": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "label": {
+      "type": "string"
+     },
+     "format": {
+      "$ref": "#/$defs/Format"
+     }
+    },
+    "required": [
+     "label"
+    ]
+   }
+  },
+  "Beside": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "$ref": "#/$defs/Format",
+      "description": "sibling description",
+      "default": "number"
+     },
+     "metadata": {
+      "type": "number",
+      "default": {
+       "$ref": "#/$defs/Metadata",
+       "description": "sibling description"
+      }
+     }
+    },
+    "required": []
+   }
+  },
+  "Override": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "$ref": "#/$defs/DefaultFormat",
+      "description": "overriding description",
+      "default": "percent",
+      "enum": [
+       "percent"
+      ]
+     }
+    },
+    "required": []
+   }
+  },
+  "EmptyBody": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "$ref": "#/$defs/Empty",
+      "type": "number",
+      "default": 7
+     }
+    },
+    "required": []
+   }
+  },
+  "FalseBody": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "$ref": "#/$defs/False",
+      "type": "number",
+      "default": 8
+     }
+    },
+    "required": []
+   }
+  },
+  "Nested": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "metrics": {
+      "$ref": "#/$defs/Metrics"
+     }
+    },
+    "required": []
+   }
+  },
+  "Inherited": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "$ref": "#/$defs/DefaultFormat"
+     }
+    },
+    "required": []
+   }
+  },
+  "Cycle": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "$ref": "#/$defs/Recursive"
+     }
+    },
+    "required": []
+   }
+  },
+  "Order": {
+   "params": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "enum": [
+       {
+        "$ref": "#/$defs/Ordered",
+        "3": "sibling three",
+        "10": "sibling ten",
+        "same": "sibling",
+        "4294967295": "sibling non-index",
+        "1": "sibling one"
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

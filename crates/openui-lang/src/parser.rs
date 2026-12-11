@@ -507,6 +507,9 @@ pub(crate) fn build_result(
     } = against;
     let entry = pick_entry(table, root_name);
     let entry_id = entry.map(|(slot, _)| table.name(slot).to_owned());
+    let schema_work = library
+        .has_data_shapes()
+        .then(|| crate::library::SchemaWork::new(limits.work_for(0)));
     let mut ctx = Ctx {
         table,
         cache,
@@ -519,6 +522,7 @@ pub(crate) fn build_result(
         stack_cut: false,
         size: 0,
         limits,
+        schema_work: schema_work.as_ref(),
         cuts: 0,
         cut_inside: false,
         frame: Frame::default(),
@@ -547,10 +551,8 @@ pub(crate) fn build_result(
         }
     }
 
-    // Fixed for this program by `Limits::for_program`, whatever the length.
-    let work = limits.work_for(0);
     let (state_declarations, undefined_state_declarations, query_statements, mutation_statements) =
-        extract_statements(ctx.table, &mut ctx, partial.as_ref(), work, reuse);
+        extract_statements(ctx.table, &mut ctx, partial.as_ref(), reuse);
 
     // `no-root`, which streaming consumers read only once the stream ends.
     ctx.current_statement_id = entry_id;
@@ -574,6 +576,7 @@ pub(crate) fn build_result(
         ctx.push_issue(root_name.unwrap_or(""), "", Issue::NoRoot { reason });
     }
 
+    ctx.schema_work_cut();
     let room = ctx.limits.result_size().saturating_sub(ctx.size);
     let Ctx { mut frame, .. } = ctx;
     // With no entry nothing is reachable, and `no-root` says so: no orphans.
@@ -655,7 +658,6 @@ fn extract_statements(
     table: &Table,
     ctx: &mut Ctx,
     partial: Option<&PartialRef>,
-    work: usize,
     reuse: Option<&mut Reuse>,
 ) -> Statements {
     let mut state = JsObject::new();
@@ -730,6 +732,12 @@ fn extract_statements(
         .limits
         .result_size()
         .saturating_sub(ctx.size - expressions_size);
+    // Fixed for this program by `Limits::for_program`, less any schema work
+    // already spent materializing the root and these statements.
+    let work = ctx.schema_work.map_or_else(
+        || ctx.limits.work_for(0),
+        crate::library::SchemaWork::remaining,
+    );
     let evaluated = state_defaults(
         state,
         room,

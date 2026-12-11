@@ -148,16 +148,17 @@ impl Limits {
         }
     }
 
-    /// How many steps evaluating a program's state defaults may take, for a
-    /// program of `program_bytes`: the limit set with [`Limits::with_work`],
+    /// How many steps reading referenced schemas and evaluating a program's
+    /// state defaults may take, for a program of `program_bytes`: the limit set with [`Limits::with_work`],
     /// or by default the larger of a million steps and 1,000 steps per byte,
     /// never above 64 million.
     ///
     /// A step is one expression evaluated, one item sorted, filtered or
     /// copied into an `@Each` template, one node of a component or runtime
-    /// expression read as a value, or one byte built. Past the limit the
-    /// default being evaluated is null, as is every expression default after
-    /// it, and the result is flagged `size_limited`.
+    /// expression read as a value, or one byte built. Referenced schema work
+    /// also pays for traversal and for temporary data it expands. Past the
+    /// limit the result is flagged `size_limited`. Schema validation stops,
+    /// and any expression defaults that still need work evaluate to null.
     pub const fn work_for(&self, program_bytes: usize) -> usize {
         match self.work {
             Some(steps) => steps,

@@ -28,7 +28,8 @@
   "shadow-components": "schemas/shadow-components.json",
   "shadow-precedence": "schemas/shadow-precedence.json",
   "inherited-properties": "schemas/inherited-properties.json",
-  "library-definition": "schemas/library-definition.json"
+  "library-definition": "schemas/library-definition.json",
+  "named-defs": "schemas/named-defs.json"
  },
  "cases": [
   {
@@ -2102,6 +2103,66 @@
    "file": "cases/library-definition/03-root-by-name.oui",
    "source": "hand-written",
    "root": "Page"
+  },
+  {
+   "name": "hand/264-named-def-enum",
+   "schema": "named-defs",
+   "file": "cases/hand/264-named-def-enum.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/265-named-def-hint",
+   "schema": "named-defs",
+   "file": "cases/hand/265-named-def-hint.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/266-named-def-siblings",
+   "schema": "named-defs",
+   "file": "cases/hand/266-named-def-siblings.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/267-named-def-overrides",
+   "schema": "named-defs",
+   "file": "cases/hand/267-named-def-overrides.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/268-named-def-empty",
+   "schema": "named-defs",
+   "file": "cases/hand/268-named-def-empty.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/269-named-def-false",
+   "schema": "named-defs",
+   "file": "cases/hand/269-named-def-false.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/270-named-def-nested",
+   "schema": "named-defs",
+   "file": "cases/hand/270-named-def-nested.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/271-named-def-inherited-default",
+   "schema": "named-defs",
+   "file": "cases/hand/271-named-def-inherited-default.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/272-named-def-cycle",
+   "schema": "named-defs",
+   "file": "cases/hand/272-named-def-cycle.oui",
+   "source": "hand-written"
+  },
+  {
+   "name": "hand/273-named-def-key-order",
+   "schema": "named-defs",
+   "file": "cases/hand/273-named-def-key-order.oui",
+   "source": "hand-written"
   }
  ]
 }

@@ -47,6 +47,30 @@ fn one_shot_parse_matches_the_core_on_every_case() {
     );
 }
 
+#[test]
+fn named_defs_match_the_reference_through_the_binding() {
+    let corpus = common::load_corpus();
+    let cases = corpus
+        .cases
+        .iter()
+        .filter(|case| case.name.contains("-named-def-"));
+    let mut checked = 0;
+    for case in cases {
+        let expected =
+            common::read(&common::golden_dir().join(format!("{}.oneshot.json", case.name)));
+        let library = library(case);
+        let result = parse(case.input.clone(), library.clone(), case.root.clone());
+        assert_eq!(result.json, expected, "{}", case.name);
+        let session = StreamSession::new(library, case.root.clone());
+        for chunk in chunks_of(&case.input, 1) {
+            session.push(chunk);
+        }
+        assert_eq!(session.finish().json, expected, "{}", case.name);
+        checked += 1;
+    }
+    assert_eq!(checked, 10);
+}
+
 /// Every step of every case, under several chunk sizes: one character at a
 /// time where the corpus streams the case that way (large cases don't).
 #[test]

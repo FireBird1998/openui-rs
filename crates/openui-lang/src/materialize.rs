@@ -40,6 +40,7 @@ pub(crate) struct Ctx<'a> {
     pub size: usize,
     /// The parse's limits.
     pub limits: Limits,
+    pub schema_work: Option<&'a crate::library::SchemaWork>,
     /// How many times something was cut so far, at the result-size limit or
     /// the depth limit: what tells a value the limits made null from one the
     /// program wrote as null.
@@ -315,7 +316,7 @@ fn runtime_ref_size(name: &str) -> usize {
 /// The size charged for a default is its compact serde_json length. Serde
 /// spells some numbers and strings differently from the JS result writer.
 /// Grow the stack at each container and let serde format only scalar values.
-fn default_json_len(value: &serde_json::Value) -> usize {
+pub(crate) fn default_json_len(value: &serde_json::Value) -> usize {
     crate::stack::grow_stack!(default_json_len(value));
     use serde_json::Value as Json;
     match value {
@@ -345,6 +346,9 @@ impl Ctx<'_> {
     /// result flagged: an item costing a few bytes of program can cost a
     /// hundred of error message, which would otherwise amplify without bound.
     pub(crate) fn push_issue(&mut self, component: &str, path: &str, issue: Issue) {
+        if self.schema_work_cut() {
+            return;
+        }
         let message = issue.message(component, path);
         let statement_len = self
             .current_statement_id
@@ -472,10 +476,72 @@ impl Ctx<'_> {
     /// out and the result flagged, so no more than that is written past the
     /// limit for each list still open.
     pub(crate) fn full(&mut self) -> bool {
+        self.schema_work_cut();
         let full = self.size > self.limits.result_size();
         self.frame.size_limited |= full;
         self.cuts += usize::from(full);
         full
+    }
+
+    /// Space for the current expansion. Every copy also pays the parse-wide
+    /// schema work allowance, including copies discarded before they reach the result.
+    pub(crate) fn schema_room(&self) -> usize {
+        self.limits.result_size().saturating_sub(self.size)
+    }
+
+    fn schema_expansion_cut(&mut self) {
+        self.cut(self.schema_room().saturating_add(1));
+    }
+
+    fn schema_work_left(&self) -> usize {
+        self.schema_work
+            .map_or(0, crate::library::SchemaWork::remaining)
+    }
+
+    fn replay_schema_work(&self, steps: usize) -> bool {
+        steps == 0
+            || self
+                .schema_work
+                .is_some_and(|work| work.remaining() >= steps && work.charge(steps))
+    }
+
+    pub(crate) fn schema_work_cut(&mut self) -> bool {
+        let cut = self
+            .schema_work
+            .is_some_and(crate::library::SchemaWork::exhausted);
+        if cut && self.size <= self.limits.result_size() {
+            self.size = self.limits.result_size().saturating_add(1);
+            self.frame.size_limited = true;
+            self.cuts += 1;
+        }
+        cut
+    }
+
+    pub(crate) fn schema_data<'s>(
+        &mut self,
+        schema: &crate::library::SchemaNode<'s>,
+    ) -> Option<crate::library::SchemaData<'s>> {
+        if self.schema_work_cut() {
+            return None;
+        }
+        self.schema_data_in(schema, &mut self.schema_room())
+    }
+
+    pub(crate) fn schema_data_in<'s>(
+        &mut self,
+        schema: &crate::library::SchemaNode<'s>,
+        room: &mut usize,
+    ) -> Option<crate::library::SchemaData<'s>> {
+        let data = schema.data(room);
+        if data.is_none() {
+            self.schema_expansion_cut();
+        } else {
+            // A cached statement must have room for the temporary expansion
+            // at the same point in its walk, even when it later discards it.
+            let used = self.schema_room().saturating_sub(*room);
+            self.frame.peak = self.frame.peak.max(self.size.saturating_add(used));
+        }
+        data
     }
 
     /// Count a library default written in place of what the program gave,
@@ -707,6 +773,7 @@ fn resolve_ref(name: &str, ctx: &mut Ctx, mode: Mode) -> Resolved {
             None => ctx.depth + entry.r_max < ctx.limits.depth(),
         }
         && ctx.would_fit(entry.peak)
+        && ctx.replay_schema_work(entry.schema_work)
     {
         // Replay only a whole subtree that fits. Otherwise walk it afresh:
         // the remaining room may hold a prefix, and keys, errors and element
@@ -734,6 +801,7 @@ fn resolve_ref(name: &str, ctx: &mut Ctx, mode: Mode) -> Resolved {
     // each reuse, as a walk afresh does.
     let start_size = ctx.size;
     let start_cuts = ctx.cuts;
+    let start_work = ctx.schema_work_left();
     if !ctx.grow(REFERENCE_SIZE) {
         return cut_reference(ctx, mode);
     }
@@ -764,7 +832,7 @@ fn resolve_ref(name: &str, ctx: &mut Ctx, mode: Mode) -> Resolved {
         output,
         slot,
         expr,
-        (start_depth, start_size, ctx.cuts - start_cuts),
+        (start_depth, start_size, ctx.cuts - start_cuts, start_work),
         ctx,
     );
     resolved
@@ -914,7 +982,7 @@ fn finish(
     output: Output,
     slot: Slot,
     expr: bool,
-    (start_depth, start_size, cuts): (usize, usize, usize),
+    (start_depth, start_size, cuts, start_work): (usize, usize, usize, usize),
     ctx: &mut Ctx,
 ) {
     let side_size = frame.side_size;
@@ -937,6 +1005,7 @@ fn finish(
         size: ctx.size - start_size,
         side_size,
         peak,
+        schema_work: start_work - ctx.schema_work_left(),
         context: None,
         depth_cut,
     };
@@ -958,6 +1027,7 @@ pub(crate) fn materialize_state(slot: Slot, init: &Ast, ctx: &mut Ctx) -> Value 
         && entry.context == ctx.current_statement_id
         && ctx.would_fit(entry.peak)
         && let Output::Value(value) = &entry.output
+        && ctx.replay_schema_work(entry.schema_work)
     {
         // Its errors stand where they were met, in order: not memoized, so
         // they're reported here every time, as inline ones are.
@@ -972,6 +1042,7 @@ pub(crate) fn materialize_state(slot: Slot, init: &Ast, ctx: &mut Ctx) -> Value 
 
     let outer = std::mem::take(&mut ctx.frame);
     let (start_depth, start_size) = (ctx.depth, ctx.size);
+    let start_work = ctx.schema_work_left();
     let value = materialize_value(init, ctx);
     let frame = std::mem::replace(&mut ctx.frame, outer);
     let side_size = frame.side_size;
@@ -986,6 +1057,7 @@ pub(crate) fn materialize_state(slot: Slot, init: &Ast, ctx: &mut Ctx) -> Value 
     // both, so a stream whose pending text is closed at one push and not the
     // next still takes the same value (see `evaluate::Reuse`).
     let either_way = folded.reached_nothing && !folded.partial_read;
+    let schema_work = start_work - ctx.schema_work_left();
     let entry = |value: &Value| Entry {
         output: Output::Value(value.clone()),
         reach: folded.reach.clone(),
@@ -995,6 +1067,7 @@ pub(crate) fn materialize_state(slot: Slot, init: &Ast, ctx: &mut Ctx) -> Value 
         size: ctx.size - start_size,
         side_size,
         peak,
+        schema_work,
         context: ctx.current_statement_id.clone(),
         depth_cut: None,
     };
@@ -1233,7 +1306,7 @@ fn map_call_args(name: &str, args: &[Ast], def: &Call, ctx: &mut Ctx) -> Option<
     let errors_before = ctx.frame.errors.len();
     let mut invalid = false;
     for param in params {
-        if ctx.stack_cut {
+        if ctx.stack_cut || ctx.schema_work_cut() {
             break;
         }
         let arg = mapped.get(&param.name);
@@ -1258,12 +1331,12 @@ fn map_call_args(name: &str, args: &[Ast], def: &Call, ctx: &mut Ctx) -> Option<
         let value = match literal {
             Some(value) if !matches!(value, Value::Null) => value,
             _ => {
-                if !param.required || param.default.is_some() {
+                if !param.required || ctx.library.param_default(param, ctx.schema_work).is_some() {
                     continue;
                 }
                 // Not the program's mistake where a limit cut the args.
-                if !ctx.cut_inside {
-                    let signature = Some(params_signature(ctx.library, name, params));
+                if !ctx.cut_inside && !ctx.schema_work_cut() {
+                    let signature = params_signature(ctx, name, params);
                     let issue = if arg.is_some() {
                         Issue::NullRequired { signature }
                     } else {
@@ -1283,7 +1356,11 @@ fn map_call_args(name: &str, args: &[Ast], def: &Call, ctx: &mut Ctx) -> Option<
             continue;
         }
         if rejected {
-            match (&param.default, param.required) {
+            let default = ctx
+                .library
+                .param_default(param, ctx.schema_work)
+                .and_then(|node| ctx.schema_data(&node));
+            match (default.as_deref(), param.required) {
                 (Some(default), _) => {
                     // Written as literal nodes, each no longer than this.
                     ctx.default_used(default, json_size(&Ast::Num(0.0), true));
@@ -1422,14 +1499,14 @@ fn add_prop(
     let path = format!("/{}", param.name);
     let invalid = validate_schema_value(&mut value, &param.schema, component, &path, ctx);
     props.set(param.name.clone(), value);
-    invalid
-        && resolve_invalid_value(
-            props,
-            &param.name,
-            param.required,
-            param.default.as_ref(),
-            ctx,
-        )
+    if !invalid {
+        return false;
+    }
+    let default = ctx
+        .library
+        .param_default(param, ctx.schema_work)
+        .and_then(|node| ctx.schema_data(&node));
+    resolve_invalid_value(props, &param.name, param.required, default.as_deref(), ctx)
 }
 
 /// Excess args, missing required props (defaults first), and the element.
@@ -1461,19 +1538,23 @@ fn finish_component(
         .collect();
     let mut still_missing = Vec::new();
     for p in missing {
-        if ctx.stack_cut {
+        if ctx.stack_cut || ctx.schema_work_cut() {
             break;
         }
-        match &p.default {
+        match ctx
+            .library
+            .param_default(p, ctx.schema_work)
+            .and_then(|node| ctx.schema_data(&node))
+        {
             Some(default) => {
-                ctx.default_used(default, 1);
-                props.set(p.name.clone(), Value::from_json(default));
+                ctx.default_used(&default, 1);
+                props.set(p.name.clone(), Value::from_json(&default));
             }
             None => still_missing.push(p),
         }
     }
     if !still_missing.is_empty() {
-        let signature = params_signature(ctx.library, name, params);
+        let signature = params_signature(ctx, name, params);
         for p in still_missing {
             if ctx.stack_cut {
                 break;
@@ -1483,7 +1564,14 @@ fn finish_component(
             if cut.iter().any(|c| c.name == p.name) {
                 continue;
             }
-            let signature = Some(signature.clone());
+            if ctx
+                .schema_work
+                .is_some_and(|work| !work.charge(signature.as_ref().map_or(0, String::len)))
+            {
+                ctx.schema_work_cut();
+                break;
+            }
+            let signature = signature.clone();
             let issue = if props.has(&p.name) {
                 Issue::NullRequired { signature }
             } else {
@@ -1834,6 +1922,7 @@ mod stack_cut_tests {
             size: 1,
             peak: 1,
             side_size: 0,
+            schema_work: 0,
             context: None,
             depth_cut: None,
         };

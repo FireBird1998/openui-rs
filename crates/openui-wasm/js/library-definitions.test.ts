@@ -106,7 +106,7 @@ const corpus = readdirSync(corpusDir).filter(f => f.endsWith('.oui')).map(f => r
 
 test('a defined library parses, one shot and streamed, as the same library supplied as JSON', () => {
   expect(corpus.length).toBe(3);
-  for (const s of samples.filter(s => s.schema !== undefined && !pendingDefinitions.has(s.name))) {
+  for (const s of samples.filter(s => s.schema !== undefined)) {
     const defined = define(s.definition), upstream = fromUpstream(s);
     const root =typeof s.definition.root === 'string' ? s.definition.root : undefined;
     const names = s.definition.components.map((c: any) => c.name);

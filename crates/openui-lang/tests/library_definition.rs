@@ -821,24 +821,63 @@ fn object_fields_come_in_javascript_order_whatever_order_they_are_listed_in() {
     );
 }
 
-/// Every sample's defined library is the library the parser compiles from
-/// upstream's own JSON Schema for it, but for the samples pending in
-/// `conformance/pending/library-definition.txt`, whose upstream schema the
-/// test above holds to the list.
+/// Compare compiled libraries structurally where the schema writer matches.
+/// The five named-type writer cases compare how both libraries parse instead.
 #[test]
 fn every_sample_compiles_to_the_library_of_upstreams_schema() {
     let pending = Pending::load("library-definition");
+    let corpus = load_corpus();
+    let programs: Vec<_> = corpus
+        .cases
+        .iter()
+        .filter(|case| case.name.starts_with("library-definition/"))
+        .map(|case| case.input.clone())
+        .collect();
+    assert_eq!(programs.len(), 3);
     for case in golden().iter().filter(|c| c.get("schema").is_some()) {
         let name = case["name"].as_str().unwrap();
-        if pending.contains(name) {
+        let defined = define(&case["definition"]).unwrap().library();
+        let upstream = Library::from_json_schema(&case["schema"]);
+        if !pending.contains(name) {
+            assert_eq!(defined, upstream, "{name}");
             continue;
         }
-        let defined = define(&case["definition"]).unwrap().library();
+
         assert_eq!(
-            defined,
-            Library::from_json_schema(&case["schema"]),
+            defined.component_names().collect::<Vec<_>>(),
+            upstream.component_names().collect::<Vec<_>>(),
             "{name}"
         );
+        let root = case["definition"]["root"].as_str();
+        let defined = Arc::new(defined);
+        let upstream = Arc::new(upstream);
+        let calls = defined.component_names().flat_map(|component| [
+            format!("root = {component}()"),
+            format!("x = Action([@ToAssistant(\"hi\")])\nroot = {component}(\"a\", 1, true, [x], {{k: null}})"),
+        ]);
+        for program in programs.iter().cloned().chain(calls) {
+            assert_eq!(
+                parse(&program, &defined, root).to_json(),
+                parse(&program, &upstream, root).to_json(),
+                "{name}: {program}"
+            );
+            let mut a = StreamParser::new(Arc::clone(&defined), root);
+            let mut b = StreamParser::new(Arc::clone(&upstream), root);
+            for c in program.chars() {
+                let mut utf8 = [0; 4];
+                let chunk = c.encode_utf8(&mut utf8);
+                assert_eq!(
+                    a.push(chunk).to_json(),
+                    b.push(chunk).to_json(),
+                    "{name}: {program}"
+                );
+            }
+            assert_eq!(
+                a.finish().to_json(),
+                b.finish().to_json(),
+                "{name}: {program}"
+            );
+        }
     }
 }
 
@@ -1225,7 +1264,7 @@ fn react_ui_parses_the_whole_corpus_as_json() {
         .library();
     let from_json = Library::from_json_schema(&fixture("imported/schemas/react-ui.json"));
     let cases = load_corpus().cases;
-    assert_eq!(cases.len(), 988);
+    assert_eq!(cases.len(), 998);
     assert_parse_equivalence(defined, from_json, &cases);
 }
 

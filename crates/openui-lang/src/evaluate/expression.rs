@@ -1364,6 +1364,7 @@ impl ExpressionEvaluator<'_> {
                 stack_cut: false,
                 size: 0,
                 limits,
+                schema_work: None,
                 cuts: 0,
                 cut_inside: false,
                 frame: crate::materialize::Frame::default(),

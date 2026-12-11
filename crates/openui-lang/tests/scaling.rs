@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use openui_lang::{Library, StreamParser, parse};
+use openui_lang::{Library, StreamParser, Value, parse};
 
 const RUNS: usize = 5;
 const BOUND: f64 = 8.0;
@@ -655,4 +655,155 @@ fn empty_memoized_error_records_preserve_later_reach_suppression() {
         stream.push(text);
         assert_eq!(stream.finish(), result);
     }
+}
+
+fn named_item(defs: serde_json::Value, items: serde_json::Value) -> Library {
+    use serde_json::json;
+    let mut schema = json!({"properties": {"Box": {}}, "$defs": defs});
+    schema["$defs"]["Box"] = json!({"properties": {"v": {"type": "array", "items": items}}});
+    Library::from_json_schema(&schema)
+}
+
+fn enum_with_shared_pairs(depth: usize) -> Library {
+    use serde_json::json;
+    let mut defs = json!({"P0": {"value": "leaf"}});
+    for i in 1..=depth {
+        let child = format!("#/$defs/P{}", i - 1);
+        defs[format!("P{i}")] = json!({"a": {"$ref": child}, "b": {"$ref": child}});
+    }
+    named_item(
+        defs,
+        json!({"enum": [{"$ref": format!("#/$defs/P{depth}")}, "x"]}),
+    )
+}
+
+fn chain_with_siblings(depth: usize, nested: bool) -> Library {
+    use serde_json::json;
+    let mut defs = json!({"K0": {"type": "string"}});
+    for i in 1..=depth {
+        let mut body = json!({"$ref": format!("#/$defs/K{}", i - 1)});
+        body[format!("k{i}")] = json!(i);
+        defs[format!("K{i}")] = body;
+    }
+    let chain = json!({"$ref": format!("#/$defs/K{depth}")});
+    let items = if nested {
+        json!({"type": "array", "items": chain})
+    } else {
+        chain
+    };
+    named_item(defs, items)
+}
+
+fn named_item_cost(
+    library: &Library,
+    items: &str,
+    n: usize,
+) -> (openui_lang::ParseResult, (usize, usize)) {
+    let program = format!("root = Box([{items}{}])", format!(",{items}").repeat(n - 1));
+    let allocations = test_alloc::allocation_calls();
+    let bytes = test_alloc::allocated_bytes();
+    let started = std::time::Instant::now();
+    let parsed = parse(&program, library, None);
+    let elapsed = started.elapsed();
+    let cost = (
+        test_alloc::allocation_calls() - allocations,
+        test_alloc::allocated_bytes() - bytes,
+    );
+    eprintln!(
+        "{n} values: {} allocations, {} bytes, {elapsed:?}, limited={}",
+        cost.0, cost.1, parsed.size_limited
+    );
+    (parsed, cost)
+}
+
+fn assert_named_item_growth([small, large]: [(usize, usize); 2]) {
+    assert!(
+        large.0 < 3 * small.0,
+        "allocation requests: {small:?} to {large:?}"
+    );
+    assert!(
+        large.1 < 3 * small.1,
+        "allocated bytes: {small:?} to {large:?}"
+    );
+}
+
+/// Each valid scalar used to copy the whole tree before finding "x". Even
+/// as the expanded enum grows fourfold, doubling the input costs about twice
+/// as much and keeps every argument.
+#[test]
+fn named_item_enum_scaling() {
+    let costs = [(12, 1000), (14, 2000)].map(|(depth, n)| {
+        let (parsed, cost) = named_item_cost(&enum_with_shared_pairs(depth), "\"x\"", n);
+        assert!(!parsed.size_limited && !parsed.depth_limited);
+        assert!(parsed.meta.errors.is_empty());
+        let Some(Value::Arr(items)) = parsed.root.as_ref().unwrap().props.get("v") else {
+            panic!("Box must keep its array");
+        };
+        assert_eq!(items.len(), n);
+        assert!(
+            items
+                .iter()
+                .all(|item| matches!(item, Value::Str(s) if s == "x"))
+        );
+        cost
+    });
+    assert_named_item_growth(costs);
+}
+
+/// A chain used within every inner array is subject to the same work limit
+/// as the first array. Doubling the chain and the program cannot multiply
+/// their costs. A shared item schema directly under Box resolves once and
+/// admits every value of the same program.
+#[test]
+fn named_item_chain_scaling() {
+    let costs = [(10_000, 100), (20_000, 200)].map(|(depth, n)| {
+        let (parsed, cost) = named_item_cost(&chain_with_siblings(depth, true), "[\"x\"]", n);
+        assert!(parsed.size_limited);
+        assert!(!parsed.depth_limited);
+        assert!(parsed.meta.errors.is_empty());
+
+        let program = format!("root = Box([{}1])", "\"x\",".repeat(n));
+        let parsed = parse(&program, &chain_with_siblings(depth, false), None);
+        assert!(!parsed.size_limited && !parsed.depth_limited);
+        let Some(Value::Arr(items)) = parsed.root.as_ref().unwrap().props.get("v") else {
+            panic!("Box must keep its array");
+        };
+        assert_eq!(items.len(), n);
+        assert_eq!(parsed.meta.errors.len(), 1);
+        assert_eq!(parsed.meta.errors[0].path, format!("/v/{n}"));
+        cost
+    });
+    assert_named_item_growth(costs);
+}
+
+#[test]
+fn named_item_diagnostics_spend_the_same_work_as_earlier_diagnostics() {
+    let library = enum_with_shared_pairs(5);
+    let limits = openui_lang::Limits::DEFAULT.with_work(10_000);
+    let one = openui_lang::parse_with_limits("root = Box([\"y\"])", &library, None, limits);
+    assert!(!one.size_limited);
+    assert_eq!(one.meta.errors.len(), 1);
+
+    let program = format!("root = Box([{}\"y\"])", "\"y\",".repeat(99));
+    let many = openui_lang::parse_with_limits(&program, &library, None, limits);
+    assert!(many.size_limited);
+    assert!(!many.depth_limited);
+    assert_eq!(many.meta.errors[0], one.meta.errors[0]);
+    assert!(many.meta.errors.len() < 100);
+}
+
+#[test]
+fn named_item_work_is_charged_when_materialization_is_reused() {
+    let library = Arc::new(enum_with_shared_pairs(5));
+    let limits = openui_lang::Limits::DEFAULT.with_work(10_000);
+    let mut stream = StreamParser::with_limits(Arc::clone(&library), None, limits);
+    let statement = "a = Box([\"y\"])\n";
+    let warm = stream.set(&format!("{statement}root = a\n"));
+    assert!(!warm.size_limited);
+    let program = format!("{statement}root = [{}a]\n", "a,".repeat(99));
+    stream.set(&program);
+    let streamed = stream.finish();
+    let fresh = openui_lang::parse_with_limits(&program, &library, None, limits);
+    assert!(fresh.size_limited);
+    assert_eq!(streamed.to_json(), fresh.to_json());
 }

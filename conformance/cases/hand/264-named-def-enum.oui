@@ -1,0 +1,1 @@
+q = Query("sample", {value: @Kpi("x", 1, "bogus")})
